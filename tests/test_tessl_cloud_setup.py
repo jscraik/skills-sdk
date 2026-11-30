@@ -208,7 +208,11 @@ esac
     commands = Path(environment["PROOF_LOG"])
     if mode == "working":
         assert result.returncode == 0, result.stderr
-        assert commands.read_text(encoding="utf-8").splitlines()[:2] == ["signed-probe", "project-pr-create"]
+        assert commands.read_text(encoding="utf-8").splitlines()[:3] == [
+            "signed-probe",
+            "project-pr-create",
+            "bootstrap",
+        ]
     else:
         assert result.returncode == 1
         assert "requires a working native Git signer" in result.stderr

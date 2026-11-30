@@ -9,8 +9,12 @@ source_root="$(sudo -n /usr/bin/mktemp -d /opt/sdk-dots-source.XXXXXXXX)"
 trap 'sudo -n /usr/bin/rm -rf -- "$source_root"' EXIT
 
 sudo -n /usr/bin/git -C "$source_root" init -q
-sudo -n /usr/bin/git -C "$source_root" fetch --quiet --depth 1 \
-  https://github.com/jscraik/dots.git "$dots_revision"
+sudo -n /usr/bin/timeout --kill-after=5s 120s /usr/bin/git -C "$source_root" fetch --quiet --depth 1 \
+  https://github.com/jscraik/dots.git "$dots_revision" || {
+  fetch_status=$?
+  printf 'SDK Tessl could not fetch the pinned Dots source (exit %s).\n' "$fetch_status" >&2
+  exit "$fetch_status"
+}
 sudo -n /usr/bin/git -C "$source_root" checkout --quiet --detach FETCH_HEAD
 if [[ "$(sudo -n /usr/bin/git -C "$source_root" rev-parse HEAD)" != "$dots_revision" ]]; then
   printf '%s\n' 'SDK Tessl could not verify its pinned Dots source.' >&2
