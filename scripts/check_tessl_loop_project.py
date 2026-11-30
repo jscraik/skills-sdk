@@ -36,7 +36,10 @@ def check_loop_project(revision: str, loop_id: str) -> str:
         raise ValueError(f"Tessl project identifiers are missing for {locator}")
 
     loop = _read_json("tessl", "loop", "view", loop_id, "--json")["data"]["attributes"]
-    actual = (loop["workspaceId"], loop["projectId"])
+    if "workspace" in loop or "project" in loop:
+        actual = (loop["workspace"]["id"], loop["project"]["id"])
+    else:
+        actual = (loop["workspaceId"], loop["projectId"])
     if actual != expected:
         raise ValueError(f"loop {loop_id} belongs to workspace/project IDs {actual}, expected {expected} for {locator}")
     return locator

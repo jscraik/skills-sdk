@@ -63,3 +63,43 @@ Preserve the owner's 20,000-credit reserve and check the current allowance,
 revision, environment and stop conditions before any authorised launch.
 Do not enable automatic triggers merely to verify this hook. Keep local,
 hosted CI, cloud preparation and actual task validation results separate.
+
+## Issue-to-PR delivery
+
+Apply the `tessl` label only after verifying the live loop against the committed
+manifest with `scripts/check_tessl_loop_project.py`. Check that the active loop
+watches `github:issues.labeled` for `tessl`, uses the intended environment,
+and targets the repository's current default branch.
+
+For an environment dedicated to signed PR delivery, provision an authorised
+native Git signer for the worker identity. Set `SDK_TESSL_REQUIRE_SIGNED_PR=1`
+in that environment after the signer is available to the setup hook. The hook
+requires `commit.gpgsign=true` and performs a signing probe in a disposable
+object directory before dependency preparation. The probe does not write to
+the checkout index, create a branch, or verify GitHub's recognition of the
+signature. Leave the setting unset for read-only checks.
+
+To configure native SSH signing through the hook, supply the dedicated key
+as the sealed `SDK_TESSL_SIGNING_KEY_B64` environment value. Bind the configured
+GitHub signing identity through `SDK_TESSL_SIGNING_NAME` and
+`SDK_TESSL_SIGNING_EMAIL`. Register the public key as a GitHub signing key.
+The hook keeps the private key outside the checkout and removes the value
+from the dependency setup process. On setup failure, the hook removes its Git
+configuration include and the temporary key. Limit this environment to approved
+project work. A worker with the key can sign commits as that identity.
+
+After preparation, retain the image dependencies. If a sync is necessary,
+run `mise exec -- uv sync --frozen --extra images` with checkout-scoped trust.
+Use focused proof before PR creation and the hosted aggregate before merge.
+
+Prepare the PR body from the target base template. Copy both
+`.github/PULL_REQUEST_TEMPLATE.md` and `.github/scripts/validate_pr_template_body.py`
+from the verified base commit with `git show`. Run
+`python3 "$validator" --template "$template" --body-file "$body"` before publishing.
+Use the same body file to create the PR. Preserve the normal create-readiness
+receipt and independent review requirements in
+[CONTRIBUTING.md](../CONTRIBUTING.md). Count delivery only when GitHub shows
+the linked PR, the exact candidate head and a verified signature. If any
+publishing prerequisite is missing, report the blocker and verify that the
+proposed patch is retrievable through an authorised handoff. A file that only
+exists on the worker does not establish retrieval.
