@@ -538,3 +538,40 @@ def test_generated_schema_enforces_raw_status_invariants(tmp_path: Path) -> None
     missing_candidate["candidate"] = None
     with pytest.raises(ContractError):
         registry.validate("skill-package-validation.v1", missing_candidate)
+
+
+@pytest.mark.parametrize(
+    "frontmatter",
+    [
+        "license: [MIT]",
+        "compatibility: {tool: x}",
+        "allowed-tools: [Read]",
+        "metadata: {owner: 5}",
+        "metadata: {tags: [a]}",
+        "metadata: [owner]",
+    ],
+)
+def test_validation_blocks_invalid_portable_frontmatter_types(tmp_path: Path, frontmatter: str) -> None:
+    root = tmp_path / "fixture-skill"
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        f"---\nname: fixture-skill\ndescription: Valid fixture.\n{frontmatter}\n---\n\n# Fixture\n",
+        encoding="utf-8",
+    )
+
+    validation = validate_skill_package(root, source_revision=REVISION)
+
+    assert validation.status == "blocked"
+    assert [finding.code for finding in validation.findings] == ["invalid_frontmatter_value"]
+
+
+def test_validation_accepts_valid_portable_frontmatter_types(tmp_path: Path) -> None:
+    root = _write_skill(
+        tmp_path / "fixture-skill",
+        extra_frontmatter='  owner: "5"\nlicense: MIT\ncompatibility: Needs git\nallowed-tools: Read Bash',
+    )
+
+    validation = validate_skill_package(root, source_revision=REVISION)
+
+    assert validation.status == "pass"
+    assert validation.findings == ()
