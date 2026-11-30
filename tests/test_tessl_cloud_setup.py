@@ -230,7 +230,16 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
         check=True,
     )
     subprocess.run(["git", "init", "-q"], cwd=checkout, env=environment, check=True)
-    subprocess.run(["git", "config", "--local", "user.name", "Original"], cwd=checkout, env=environment, check=True)
+    prior_settings = {
+        "user.name": "Original signer",
+        "user.email": "original@example.test",
+        "user.signingkey": str(key),
+        "gpg.format": "ssh",
+        "gpg.ssh.program": "ssh-keygen",
+        "commit.gpgsign": "true",
+    }
+    for setting, value in prior_settings.items():
+        subprocess.run(["git", "config", "--local", setting, value], cwd=checkout, env=environment, check=True)
     config = checkout / ".git/config"
     original_config = config.read_bytes()
     if failure == "sync":
@@ -247,6 +256,11 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
         assert Path(environment["PROOF_LOG"]).exists() == (failure == "sync")
         assert not list(checkout.parent.glob("scratch.*"))
         assert config.read_bytes() == original_config
+        environment.pop("SDK_TESSL_SIGNING_KEY_B64")
+        environment.pop("FAIL_SYNC", None)
+        retry = _run(worker)
+        assert retry.returncode == 0, retry.stderr
+        assert config.read_bytes() == original_config
         return
     assert result.returncode == 0, result.stderr
     configured_key = Path(
@@ -258,6 +272,7 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
         ).strip()
     )
     assert not configured_key.is_relative_to(checkout)
+    assert configured_key != key
     assert configured_key.read_bytes() == key.read_bytes()
     assert configured_key.stat().st_mode & 0o777 == 0o600
     assert sorted(path.name for path in (checkout / ".git/objects").iterdir()) == ["info", "pack"]
