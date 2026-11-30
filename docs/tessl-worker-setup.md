@@ -77,7 +77,10 @@ in that environment after the signer is available to the setup hook. The hook
 requires `commit.gpgsign=true` and performs a signing probe in a disposable
 object directory before dependency preparation. The probe does not write to
 the checkout index, create a branch, or verify GitHub's recognition of the
-signature. Leave the setting unset for read-only checks.
+signature. The signed worker then installs the pinned Dots Linux PR-create
+profile in the same checkout. Its preflight verifies the protected tools,
+the GitHub origin, the worker-owned checkout and the ignored receipt path.
+Leave the signing setting unset for checks that do not need this profile.
 
 To configure native SSH signing through the hook, supply the dedicated key
 as the sealed `SDK_TESSL_SIGNING_KEY_B64` environment value. Bind the configured
@@ -87,6 +90,13 @@ The hook keeps the private key outside the checkout and removes the value
 from the dependency setup process. On setup failure, the hook removes its Git
 configuration include and the temporary key. Limit this environment to approved
 project work. A worker with the key can sign commits as that identity.
+
+For a rollout check, use this signed environment and the same repository,
+project, checkout and agent family as the publication loop. Verify the setup
+log reports a successful native signer probe and profile admission. Confirm
+the launcher rejects a sibling checkout and a receipt outside the admitted
+path. A live setup check requires its own paid-run approval. Preserve the
+20,000-credit reserve and apply the issue label only after setup is verified.
 
 After preparation, retain the image dependencies. If a sync is necessary,
 run `mise exec -- uv sync --frozen --extra images` with checkout-scoped trust.
