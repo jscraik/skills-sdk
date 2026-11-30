@@ -18,12 +18,16 @@ if [[ "$(sudo -n /usr/bin/git -C "$source_root" rev-parse HEAD)" != "$dots_revis
 fi
 
 profile_scripts="$source_root/codex/scripts"
-payload="$source_root/hook-toolchain"
-sudo -n /usr/bin/python3 -I -B "$profile_scripts/prepare-hook-toolchain.py" \
-  --platform linux-amd64 --output "$payload"
-digest="$(sudo -n /usr/bin/python3 -I -S -B "$profile_scripts/install-hook-toolchain.py" --payload "$payload" --inspect)"
-sudo -n /usr/bin/python3 -I -S -B "$profile_scripts/install-hook-toolchain.py" \
-  --payload "$payload" --reviewed-sha256 "$digest" --select
+# Reuse the existing selection on repeat. The Dots installer verifies its
+# identity and compares the installed profile with this reviewed source.
+if [[ ! -e /opt/dots-pr-create ]]; then
+  payload="$source_root/hook-toolchain"
+  sudo -n /usr/bin/python3 -I -B "$profile_scripts/prepare-hook-toolchain.py" \
+    --platform linux-amd64 --output "$payload"
+  digest="$(sudo -n /usr/bin/python3 -I -S -B "$profile_scripts/install-hook-toolchain.py" --payload "$payload" --inspect)"
+  sudo -n /usr/bin/python3 -I -S -B "$profile_scripts/install-hook-toolchain.py" \
+    --payload "$payload" --reviewed-sha256 "$digest" --select
+fi
 launcher="$(sudo -n /usr/bin/python3 -I -B "$profile_scripts/install-worker-pr-create.py" \
   --worker-uid "$(id -u)" --checkout "$repo_root" --repository jscraik/skills-sdk)"
 
