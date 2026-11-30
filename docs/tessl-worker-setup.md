@@ -84,7 +84,8 @@ as the sealed `SDK_TESSL_SIGNING_KEY_B64` environment value. Bind the configured
 GitHub signing identity through `SDK_TESSL_SIGNING_NAME` and
 `SDK_TESSL_SIGNING_EMAIL`. Register the public key as a GitHub signing key.
 The hook keeps the private key outside the checkout and removes the value
-from the dependency setup process. Limit this environment to approved
+from the dependency setup process. On setup failure, the hook removes its Git
+configuration include and the temporary key. Limit this environment to approved
 project work. A worker with the key can sign commits as that identity.
 
 After preparation, retain the image dependencies. If a sync is necessary,

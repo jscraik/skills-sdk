@@ -27,12 +27,17 @@ fi
 
 scratch="$(mktemp -d /var/tmp/sdk-cloud-setup.XXXXXXXX)"
 signing_dir=
+signing_config_installed=0
 keep_signing_key=0
 cleanup() {
-  rm -rf -- "$scratch"
   if [[ "$keep_signing_key" == 0 && -n "$signing_dir" ]]; then
+    if [[ "$signing_config_installed" == 1 ]] &&
+       ! git config --local --fixed-value --unset-all include.path "$signing_config"; then
+      printf '%s\n' 'SDK Tessl could not remove its temporary Git signing configuration.' >&2
+    fi
     rm -rf -- "$signing_dir"
   fi
+  rm -rf -- "$scratch"
 }
 trap cleanup EXIT
 
@@ -47,12 +52,23 @@ if [[ "$require_signed_pr" == 1 ]]; then
     signing_key="$signing_dir/signing-key"
     (umask 077; printf '%s' "$signing_material" | base64 -d > "$signing_key")
     unset signing_material
-    git config --local user.name "$SDK_TESSL_SIGNING_NAME"
-    git config --local user.email "$SDK_TESSL_SIGNING_EMAIL"
-    git config --local gpg.format ssh
-    git config --local gpg.ssh.program ssh-keygen
-    git config --local user.signingKey "$signing_key"
-    git config --local commit.gpgsign true
+    # Add one removable include, leaving the existing Git settings in place.
+    signing_config="$signing_dir/gitconfig"
+    (
+      umask 077
+      git config --file "$signing_config" user.name "$SDK_TESSL_SIGNING_NAME"
+      git config --file "$signing_config" user.email "$SDK_TESSL_SIGNING_EMAIL"
+      git config --file "$signing_config" gpg.format ssh
+      git config --file "$signing_config" gpg.ssh.program ssh-keygen
+      git config --file "$signing_config" user.signingKey "$signing_key"
+      git config --file "$signing_config" commit.gpgsign true
+    )
+    git config --local --add include.path "$signing_config"
+    signing_config_installed=1
+    if [[ "$(git config --get user.signingKey)" != "$signing_key" ]]; then
+      printf '%s\n' 'SDK Tessl signing key is overridden by another Git setting.' >&2
+      exit 1
+    fi
   fi
   # Test the configured signer without writing a commit into the checkout
   # object store, moving any ref, or touching the index.
@@ -90,5 +106,5 @@ mise install python uv ruff vale
 mise exec -- uv sync --frozen --extra images
 mise exec -- python --version
 mise exec -- uv --version
-keep_signing_key=1
 printf '%s\n' 'SDK dependency preparation completed; validation has not run.'
+keep_signing_key=1

@@ -212,8 +212,9 @@ esac
     assert not list(checkout.parent.glob("scratch.*"))
 
 
+@pytest.mark.parametrize("failure", [None, "signing", "sync"])
 def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
-    worker: tuple[Path, Path, dict[str, str]],
+    worker: tuple[Path, Path, dict[str, str]], failure: str | None
 ) -> None:
     checkout, _, environment = worker
     for name in ("git", "ssh-keygen", "base64"):
@@ -229,16 +230,28 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
         check=True,
     )
     subprocess.run(["git", "init", "-q"], cwd=checkout, env=environment, check=True)
+    subprocess.run(["git", "config", "--local", "user.name", "Original"], cwd=checkout, env=environment, check=True)
+    config = checkout / ".git/config"
+    original_config = config.read_bytes()
+    if failure == "sync":
+        environment["FAIL_SYNC"] = "1"
     environment["SDK_TESSL_REQUIRE_SIGNED_PR"] = "1"
-    environment["SDK_TESSL_SIGNING_KEY_B64"] = base64.b64encode(key.read_bytes()).decode("ascii")
+    key_bytes = b"invalid synthetic key" if failure == "signing" else key.read_bytes()
+    environment["SDK_TESSL_SIGNING_KEY_B64"] = base64.b64encode(key_bytes).decode("ascii")
     environment["SDK_TESSL_SIGNING_NAME"] = "Fixture signer"
     environment["SDK_TESSL_SIGNING_EMAIL"] = "fixture@example.test"
 
     result = _run(worker)
+    if failure:
+        assert result.returncode == 1, result.stderr
+        assert Path(environment["PROOF_LOG"]).exists() == (failure == "sync")
+        assert not list(checkout.parent.glob("scratch.*"))
+        assert config.read_bytes() == original_config
+        return
     assert result.returncode == 0, result.stderr
     configured_key = Path(
         subprocess.check_output(
-            ["git", "config", "--local", "--get", "user.signingkey"],
+            ["git", "config", "--get", "user.signingkey"],
             cwd=checkout,
             env=environment,
             text=True,
