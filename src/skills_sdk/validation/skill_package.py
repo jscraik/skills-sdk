@@ -417,6 +417,27 @@ def _restore_path_findings(files: list[PackageManifestFile]) -> list[SkillPackag
     return []
 
 
+def _frontmatter_type_findings(frontmatter: dict[str, object]) -> list[SkillPackageFinding]:
+    """Check the portable types of optional frontmatter fields."""
+    findings: list[SkillPackageFinding] = []
+    for key in ("license", "compatibility", "allowed-tools"):
+        if key in frontmatter and not isinstance(frontmatter[key], str):
+            findings.append(_finding("invalid_frontmatter_value", f"frontmatter {key} must be a string", "SKILL.md"))
+    metadata = frontmatter.get("metadata")
+    if "metadata" in frontmatter and (
+        not isinstance(metadata, dict)
+        or any(not isinstance(key, str) or not isinstance(value, str) for key, value in metadata.items())
+    ):
+        findings.append(
+            _finding(
+                "invalid_frontmatter_value",
+                "frontmatter metadata must map string keys to string values",
+                "SKILL.md",
+            )
+        )
+    return findings
+
+
 def _validate_ir(
     package_root: Path,
     skill_text: str,
@@ -439,6 +460,7 @@ def _validate_ir(
                 "SKILL.md",
             )
         )
+    findings.extend(_frontmatter_type_findings(ir.frontmatter))
     if policy.max_entrypoint_lines is not None:
         line_count = len(skill_text.splitlines())
         if line_count > policy.max_entrypoint_lines:

@@ -113,7 +113,7 @@ def test_frontmatter_composition_depth_boundary(tmp_path: Path, depth: int, expe
     root = _package(tmp_path)
     value = "[" * depth + "0" + "]" * depth
     (root / "SKILL.md").write_text(
-        "---\nname: bounded-skill\ndescription: Safe fixture.\nmetadata: " + value + "\n---\nDo work.\n"
+        "---\nname: bounded-skill\ndescription: Safe fixture.\ntriggers: " + value + "\n---\nDo work.\n"
     )
     result = validate_skill_package(root, source_revision="1" * 40)
     assert result.status == expected
