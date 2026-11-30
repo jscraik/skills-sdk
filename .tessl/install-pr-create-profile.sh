@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Keep the reviewed Dots source and the installation under administrator
 # ownership. Only this repository and checkout are bound to the profile.
-dots_revision='9e0a42a5cea8652070b545e0b3d9dc0265d26bba'
+dots_revision='dba4ffaf214e83a7eee495ba7e09115bc56a9925'
 repo_root="$(pwd -P)"
 source_root="$(sudo -n /usr/bin/mktemp -d /opt/sdk-dots-source.XXXXXXXX)"
 trap 'sudo -n /usr/bin/rm -rf -- "$source_root"' EXIT

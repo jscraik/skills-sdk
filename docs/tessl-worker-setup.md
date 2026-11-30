@@ -106,7 +106,8 @@ Prepare the PR body from the target base template. Copy both
 `.github/PULL_REQUEST_TEMPLATE.md` and `.github/scripts/validate_pr_template_body.py`
 from the verified base commit with `git show`. Run
 `python3 "$validator" --template "$template" --body-file "$body"` before publishing.
-Use the same body file to create the PR. Preserve the normal create-readiness
+Use the same body file to create the PR. Pass the repository, base and head
+explicitly to `gh pr create` for the signed worker. Preserve the normal create-readiness
 receipt and independent review requirements in
 [CONTRIBUTING.md](../CONTRIBUTING.md). Count delivery only when GitHub shows
 the linked PR, the exact candidate head and a verified signature. If any
