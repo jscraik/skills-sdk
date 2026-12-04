@@ -61,8 +61,8 @@ candidate under its own declared controls.
 | Local inputs prepared | Invoke `matched-local` with a bound plan, both variants' calibration bundles and a complete ten-case batch. Admission checks the batch and available callback budget. | A completed or blocked `matched-execution/v1`. A blocked receipt identifies the failed check and can retain an observed prefix of complete pairs. |
 | Local result available | Read the recomputed summary on a `completed` local receipt. The decision must be `candidate` and `requires_regression` must be false. | The local candidate can be used as a cloud baseline. Retain the complete local receipt. |
 | Local candidate selected | Invoke `matched-handoff`. The service checks the exact baseline, controlled case and scorer bindings, scenario and coverage evidence, rubric and selection policy. | A `matched-cloud-handoff/v1` with `ready`, the frozen cloud plan, and the complete local receipt and its digest. Ineligible or mismatched input yields `blocked` with `invalid_matched_handoff`. |
-| Cloud handoff ready | Invoke `matched-cloud` with the handoff, both calibration bundles and the complete cloud batch. The service revalidates readiness before it accesses cloud adapter capabilities. | A `matched-cloud-execution/v1` binds the handoff digest and the actual `completed` or `blocked` execution. Invalid or unready handoffs block with `invalid_matched_execution` and zero provider and judge calls. |
-| Regression needs follow-up | Assign each failed case and run the appropriate regression route. Preserve the experiment controls and verify the rerun fixture before and after execution. | Feedback is `closed` only for a complete rerun with no remaining regression and an unchanged, passing fixture capture. Otherwise feedback stays `open` if a rerun was observed, or is `blocked` when the request cannot enter the rerun. Cloud feedback retains the original cloud execution and local handoff. |
+| Cloud handoff ready | Invoke `matched-cloud` with the handoff, both calibration bundles and the complete cloud batch. The service revalidates readiness before it accesses cloud adapter capabilities. | A `matched-cloud-execution/v1` retains the actual `completed` or `blocked` execution. It includes the handoff and digest when the handoff parses successfully. An invalid or unready handoff blocks with `invalid_matched_execution` and zero provider and judge calls. A handoff that fails to parse leaves both handoff fields `null`. |
+| Regression needs follow-up | Assign each failed case and run the appropriate regression route. Preserve the experiment controls and verify the rerun fixture before and after execution. | Feedback is `closed` only for a complete rerun with no remaining regression and an unchanged, passing fixture capture. Otherwise feedback stays `open` if a rerun was observed, or is `blocked` when the request cannot enter the rerun. Open and closed cloud feedback retain the original cloud execution and local selection lineage. Save the original cloud receipt separately because a blocked cloud regression leaves `initial` and `handoff` null. |
 
 See the source for [lane admission](../src/skills_sdk/evaluation/matched_admission.py),
 [handoff rules and receipt binding](../src/skills_sdk/models/matched_handoff.py),
@@ -88,6 +88,29 @@ Inspect the [source recapture](../src/skills_sdk/evaluation/matched_plugin_conte
 check order. If drift is detected mid-run, retain the blocker, invocation
 counts and any completed pairs. Re-establish the affected evidence before
 starting another attempt. Earlier callbacks can already have run.
+
+## Read the local decision from a CLI receipt
+
+Save the output of `matched-local --json` as `local-receipt.json`. In a
+Python environment with the SDK installed, load the JSON as a
+`MatchedExecutionReceipt`. The model derives `summary` and
+`requires_regression` from the retained observations. The CLI JSON contains
+the evidence used for those properties.
+
+```python
+from pathlib import Path
+
+from skills_sdk.models import MatchedExecutionReceipt
+
+receipt = MatchedExecutionReceipt.model_validate_json(Path("local-receipt.json").read_bytes())
+summary = receipt.summary
+if summary is not None:
+    print(summary.decision)
+    print(receipt.requires_regression)
+```
+
+For local handoff, look for `candidate` and `False` on the two output lines.
+For a blocked execution, read the receipt's `blocker`.
 
 ## Terminal outcomes
 
