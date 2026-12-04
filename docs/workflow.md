@@ -1,85 +1,26 @@
 # Skills SDK workflow
 
-## Local native-quality bridge candidate
-
-The unmerged native-quality bridge consumes supplied calibration through
-`check_local_quality`, preserving the existing gate order and source recapture.
-It adds exact plan and scorer-declaration joins without invoking a native judge.
-It does not restore the historical whole-plugin coordinator, runner or cloud
-handoff. Existing quality profiles and accepted release boundaries remain unchanged.
-See the [API description](api.md#native-supplied-calibration-quality-bridge).
-
-The local optional [Apple FM advisory](fm-advisory.md) is a separate diagnostic
-delivery candidate. `advise-fm` skips missing declared context and keeps its
-findings outside SDK acceptance. It is not a required workflow stage and does
-not change the accepted gate sequence or calibration policy.
-
 Owner: Skills SDK maintainers. Consumers: agents creating, updating, checking,
 or adopting skills and plugins. This document records the owner-approved target
 workflow and its current implementation boundaries. Maintain it with each
 public route change; use [the migration map](migration-map.md) for legacy
 coverage and [the task record](projects/sdk-workflow/tasks.md) for execution state.
 
-Accepted implementation baseline: [`ed67328`](https://github.com/jscraik/skills-sdk/commit/ed67328281fd8c7227ec806d42258337076d0c0e),
-verified on 2026-10-13. The diagram is the intended process, not a claim that
-every gate is executable. The table describes that accepted baseline and labels
-local, unmerged additions explicitly; branch prototypes and local test passes do not
-add capabilities to the baseline.
+## Start with your task
 
-PR #54 accepted the instruction-alignment documentation reconciliation.
-PR #55 accepted fresh per-trial calibration adapters, schedule admission and
-cleanup regression coverage. PR #56 accepted explicit local/cloud profile
-capture, compiled settings delivery to controlled drivers, drift rejection and
-corrected-input recovery. Controlled adapter proof is not real-provider settings
-application or live quality evidence; remaining delivery state is in the task record.
+| If you want to | Start here |
+| --- | --- |
+| Create a skill or plugin | Use the [authoring contract](#skill-authoring-contract), then check the source with the [CLI quick start](../README.md#quick-start). |
+| Update an existing candidate | Keep its baseline and use the [ordered gates and correction loops](#ordered-gates-and-correction-loops) to determine which evidence must be renewed. |
+| Inspect an external package | Establish the source, owner and rights, then use [read-only intake](api.md#repository-backed-intake) for a repository-backed skill or [plugin inspection](cli.md#portable-plugin-inspection) for a complete plugin. |
+| Prepare a managed release | Check the [managed release format](#managed-release-format) and [delivery and proof](#delivery-and-proof) before taking any publication or installation step. |
 
-Accepted PR #60 adds bounded presentation assessment through
-`check_plugin_presentation` / `check-plugin-presentation`, binding captured
-image bytes, modes and supplied approval to the complete plugin. It does not
-establish independent rights or visual approval, archive inclusion or observed
-host display.
-
-Issue #92: PR #93 merged at `93526d6`, adding bounded whole-plugin quality
-composition through `check_plugin_quality` / `check-plugin-quality`. It composes
-the existing child quality and presentation services between an initial binding
-root capture and a final recapture that must be unchanged before a pass, for
-skill-only create or external-check candidates. It grants no execution,
-independent artwork approval or release clearance.
-
-The optional Codex CLI judge is a separate delivery candidate recovered from
-preserved work. It implements the existing selected-case judge seam and records
-native requested settings, without admitting the parked native calibration,
-matched or quality families. Controlled executable tests prove bounded process
-handling and evidence binding; no live provider, quality, calibration or release
-acceptance follows. Host authority and inherited-configuration limits are in
-the [API reference](api.md).
-
-Accepted PR #52 adds the bounded
-[`validate-plugin` inspection route](cli.md#portable-plugin-inspection), including
-fresh source comparison through `--verify-evidence` for supplied validation,
-tracked
-in the [task record](projects/sdk-workflow/tasks.md). It binds complete files and
-immediate skill subtrees, not release approval. Accepted PR #62 adds the explicit
-`normalize_standalone_skill_package` / `normalize-plugin` route to create a
-separate one-skill plugin candidate from admitted standalone input without
-rewriting the source. Its receipt binds fresh whole-plugin validation but always
-sets `release_ready` to false; it does not update an existing plugin baseline,
-compose all quality and presentation evidence, prepare an archive, publish,
-install or verify runtime. Accepted PR #53 adds bounded
-matched whole-plugin evaluation, child calibration, local-to-cloud handoff and
-feedback/rerun services through supplied-offline CLI inputs or injected Python
-adapters. Joined release preparation and live provider integration remain
-incomplete; these services do not establish release clearance.
+The [entry routes](#entry-routes-and-independence) describe the SDK's
+responsibilities. The [migration map](migration-map.md) distinguishes
+implemented routes from planned ones, and the
+[delivery context](#delivery-context) records how that boundary evolved.
 
 ## Entry routes and independence
-
-PR #57 accepted instruction alignment; PR #58 accepted timed parallel validation
-and fail-closed prose routing; PR #59 accepted canonical glossary naming.
-PR #60 accepted
-[presentation assessment](api.md#plugin-presentation-assessment): fresh image,
-mode and supplied-approval binding, not normalisation, archive preparation,
-independent rights/visual review or observed display. Retained approval blocks
-after candidate drift; corrected inputs rebind and rerun affected gates.
 
 Select one intent before editing: create, update, or inspect an external
 candidate. Installation is a later decision after checking an exact version.
@@ -616,3 +557,78 @@ non-authoritative, untrusted content. The owner-approved direction in this
 document does not promote those materials into instructions or readiness proof.
 Validation blocks false readiness and proof-skipping until the applicable
 commands, receipts, or equivalent repository-owned proof exist.
+
+## Delivery context
+
+Accepted implementation baseline: [`ed67328`](https://github.com/jscraik/skills-sdk/commit/ed67328281fd8c7227ec806d42258337076d0c0e),
+verified on 2026-10-13. The diagram is the intended process, not a claim that
+every gate is executable. The table describes that accepted baseline and labels
+local, unmerged additions explicitly; branch prototypes and local test passes do not
+add capabilities to the baseline.
+
+PR #54 accepted the instruction-alignment documentation reconciliation.
+PR #55 accepted fresh per-trial calibration adapters, schedule admission and
+cleanup regression coverage. PR #56 accepted explicit local/cloud profile
+capture, compiled settings delivery to controlled drivers, drift rejection and
+corrected-input recovery. Controlled adapter proof is not real-provider settings
+application or live quality evidence; remaining delivery state is in the task record.
+
+Accepted PR #60 adds bounded presentation assessment through
+`check_plugin_presentation` / `check-plugin-presentation`, binding captured
+image bytes, modes and supplied approval to the complete plugin. It does not
+establish independent rights or visual approval, archive inclusion or observed
+host display.
+
+Issue #92: PR #93 merged at `93526d6`, adding bounded whole-plugin quality
+composition through `check_plugin_quality` / `check-plugin-quality`. It composes
+the existing child quality and presentation services between an initial binding
+root capture and a final recapture that must be unchanged before a pass, for
+skill-only create or external-check candidates. It grants no execution,
+independent artwork approval or release clearance.
+
+The optional Codex CLI judge is a separate delivery candidate recovered from
+preserved work. It implements the existing selected-case judge seam and records
+native requested settings, without admitting the parked native calibration,
+matched or quality families. Controlled executable tests prove bounded process
+handling and evidence binding; no live provider, quality, calibration or release
+acceptance follows. Host authority and inherited-configuration limits are in
+the [API reference](api.md).
+
+Accepted PR #52 adds the bounded
+[`validate-plugin` inspection route](cli.md#portable-plugin-inspection), including
+fresh source comparison through `--verify-evidence` for supplied validation,
+tracked
+in the [task record](projects/sdk-workflow/tasks.md). It binds complete files and
+immediate skill subtrees, not release approval. Accepted PR #62 adds the explicit
+`normalize_standalone_skill_package` / `normalize-plugin` route to create a
+separate one-skill plugin candidate from admitted standalone input without
+rewriting the source. Its receipt binds fresh whole-plugin validation but always
+sets `release_ready` to false; it does not update an existing plugin baseline,
+compose all quality and presentation evidence, prepare an archive, publish,
+install or verify runtime. Accepted PR #53 adds bounded
+matched whole-plugin evaluation, child calibration, local-to-cloud handoff and
+feedback/rerun services through supplied-offline CLI inputs or injected Python
+adapters. Joined release preparation and live provider integration remain
+incomplete; these services do not establish release clearance.
+
+PR #57 accepted instruction alignment; PR #58 accepted timed parallel validation
+and fail-closed prose routing; PR #59 accepted canonical glossary naming.
+PR #60 accepted
+[presentation assessment](api.md#plugin-presentation-assessment): fresh image,
+mode and supplied-approval binding, not normalisation, archive preparation,
+independent rights/visual review or observed display. Retained approval blocks
+after candidate drift; corrected inputs rebind and rerun affected gates.
+
+### Local native-quality bridge candidate
+
+The unmerged native-quality bridge consumes supplied calibration through
+`check_local_quality`, preserving the existing gate order and source recapture.
+It adds exact plan and scorer-declaration joins without invoking a native judge.
+It does not restore the historical whole-plugin coordinator, runner or cloud
+handoff. Existing quality profiles and accepted release boundaries remain unchanged.
+See the [API description](api.md#native-supplied-calibration-quality-bridge).
+
+The local optional [Apple FM advisory](fm-advisory.md) is a separate diagnostic
+delivery candidate. `advise-fm` skips missing declared context and keeps its
+findings outside SDK acceptance. It is not a required workflow stage and does
+not change the accepted gate sequence or calibration policy.

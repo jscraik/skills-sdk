@@ -1,63 +1,59 @@
 # Python API
 
-## Native supplied-calibration quality bridge
-
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:172556d167e5f2ce493c4198b3afbf408f334b8dd1da8beaddeca2a28dc5fd10 -->
-
-The local delivery candidate adds `NativeLocalCheckRequest` and
-`NativeLocalCheckResult` (`native-local-check-request/v1` and
-`native-local-check/v1`). Set the request's required `schema_version` to
-`native-local-check-request/v1`. Store an already supplied
-`NativeCalibrationReceipt` in the request's `calibration` field, then pass the
-request to `check_local_quality`.
-
-<!-- /coderabbit-ai-generated:v1 -->
-The explicit native scorer declaration uses
-`skills-sdk.native-scorer-quality.v1` in `references/evals.yaml` and
-`CodexNativeJudgeParameters`, including the unavailable temperature control.
-The workflow joins the exact expected plan, candidate, scorer identity, native
-settings, threshold and ordered declared probe IDs. It retains the observation
-and checks its derived summary when receipts are read back.
-
-This profile reuses the existing intake, source, coverage, content-review and
-final recapture stages. Missing, failed or mismatched calibration stops before
-content review. Existing local-check v2/v3/v4 requests reject the native `calibration` field;
-their numeric-temperature and file-bundle semantics remain unchanged.
-This first profile uses the v1 intake context and has no CLI or whole-plugin
-native entrypoint. It performs no calibration or provider calls. Supplied
-callback evidence does not establish external authenticity, release readiness,
-publication or permission to execute. Hosted acceptance remains pending.
-
 The public API is the typed contract layer under `skills_sdk`. The top-level
 package exports the inventory, risk, evaluation, and provider execution
 contracts listed in its `__all__`. Import family-specific contracts such as
 `PackageCandidateIdentity`, `PackageManifest`, `PackageReceipt`,
 `PackageReceiptV2`, and
 `PackageHardeningReceipt` from
-`skills_sdk.models` (or their submodules), as shown below.
+`skills_sdk.models` or the corresponding submodule.
 
-Start with [read-only intake](#read-only-intake) or
-[schema validation](#schema-validation). These entries describe accepted SDK
-services, not a published release or live-provider clearance. Issue #92's
-whole-plugin quality composition merged via PR #93 at `93526d6`; unmerged
-native calibration, matched and quality work remains in its owning preserved
-branch. The optional judge adapter below is a separate delivery candidate until
-its PR is merged; it does not admit those broader families.
-See the [delivery ledger](projects/sdk-workflow/tasks.md#accepted-delivery-ledger).
+## Common tasks
 
-Contents:
+| To do this | Use | Go deeper |
+| --- | --- | --- |
+| Validate a standalone skill | `validate_skill_package` | [Quick example](#validate-a-skill) and [validation policy](#contract-families) |
+| Build a candidate-bound receipt | `build_skill_package` | [Package and receipt contracts](#contract-families) |
+| Record repository-backed intake | `intake_skill_package` | [Intake example and inputs](#repository-backed-intake) |
+| Inspect a complete plugin | `validate_plugin_package` | [Plugin validation](#portable-plugin-validation) |
+| Prepare a standalone skill as a plugin | `normalize_standalone_skill_package` | [Plugin preparation example](#explicit-standalone-skill-plugin-preparation) |
+| Check serialized evidence | `SchemaRegistry.validate` | [Packaged schemas and semantic checks](#schema-validation) |
 
-- [Optional Apple FM advisory](fm-advisory.md)
-- [Plugin presentation assessment](#plugin-presentation-assessment)
-- [Whole-plugin quality composition](#whole-plugin-quality-composition)
-- [Portable plugin validation](#portable-plugin-validation)
-- [Contract families](#contract-families)
-- [Matched whole-plugin evaluation](#matched-whole-plugin-evaluation)
-- [Read-only intake](#read-only-intake)
-- [Explicit standalone-skill plugin preparation](#explicit-standalone-skill-plugin-preparation)
-- [Schema validation](#schema-validation)
+For supplied evidence and evaluation, see [plugin presentation](#plugin-presentation-assessment),
+[whole-plugin quality](#whole-plugin-quality-composition), and
+[matched evaluation](#matched-whole-plugin-evaluation). See also the
+[optional Apple FM advisory](fm-advisory.md). The [compatibility reference](compatibility.md) covers versioning, and the
+[delivery ledger](projects/sdk-workflow/tasks.md#accepted-delivery-ledger)
+tracks accepted revisions and outstanding work.
+
+### Validate a skill
+
+Set up the [pinned environment](../README.md#quick-start) and run this example
+from the checkout root with the tracked fixture unchanged:
+
+```bash
+SDK_SOURCE_REVISION="$(git rev-parse HEAD)" &&
+  export SDK_SOURCE_REVISION &&
+  MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen python - <<'PYTHON'
+import os
+from pathlib import Path
+
+from skills_sdk.validation import validate_skill_package
+
+result = validate_skill_package(
+    Path("tests/fixtures/synthetic-skill"),
+    source_revision=os.environ["SDK_SOURCE_REVISION"],
+)
+for finding in result.findings:
+    print(finding.code, finding.message)
+if result.status != "pass":
+    raise SystemExit(2)
+print(result.status)
+PYTHON
+```
+
+Expect `pass` for the fixture. The call reads package structure and returns
+candidate evidence without executing the skill or changing source files.
 
 ## Plugin presentation assessment
 
@@ -1561,3 +1557,33 @@ dispatch entries. Supplied assessment remains `execution_performed: false` and
 `promotion_authorized: false`. Inert callback proof does not establish a live
 Codex dimensional driver, authentic labels, matched live execution, cloud
 feedback, quality clearance, publication or installation.
+
+## Native supplied-calibration quality bridge
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:172556d167e5f2ce493c4198b3afbf408f334b8dd1da8beaddeca2a28dc5fd10 -->
+
+The local delivery candidate adds `NativeLocalCheckRequest` and
+`NativeLocalCheckResult` (`native-local-check-request/v1` and
+`native-local-check/v1`). Set the request's required `schema_version` to
+`native-local-check-request/v1`. Store an already supplied
+`NativeCalibrationReceipt` in the request's `calibration` field, then pass the
+request to `check_local_quality`.
+
+<!-- /coderabbit-ai-generated:v1 -->
+The explicit native scorer declaration uses
+`skills-sdk.native-scorer-quality.v1` in `references/evals.yaml` and
+`CodexNativeJudgeParameters`, including the unavailable temperature control.
+The workflow joins the exact expected plan, candidate, scorer identity, native
+settings, threshold and ordered declared probe IDs. It retains the observation
+and checks its derived summary when receipts are read back.
+
+This profile reuses the existing intake, source, coverage, content-review and
+final recapture stages. Missing, failed or mismatched calibration stops before
+content review. Existing local-check v2/v3/v4 requests reject the native `calibration` field;
+their numeric-temperature and file-bundle semantics remain unchanged.
+This first profile uses the v1 intake context and has no CLI or whole-plugin
+native entrypoint. It performs no calibration or provider calls. Supplied
+callback evidence does not establish external authenticity, release readiness,
+publication or permission to execute. Hosted acceptance remains pending.
