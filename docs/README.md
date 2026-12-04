@@ -24,10 +24,11 @@ records delivery status and links to the available maps.
 | Stage | State maps |
 | --- | --- |
 | S1 | [Candidate intake and identity](s1-candidate-intake-state-map.md) |
-| S2 | [Package validation and quality](s2-package-quality-state-map.md) |
-| S4 | [Matched evaluation](matched-evaluation-state-map.md) |
-| S5 | [Publication](s5-publication-state-map.md) and [installation](s5-installation-state-map.md) |
-| S6 | [Regression reruns](s6-regression-state-map.md) and [consumer cutover and retirement](s6-consumer-cutover-state-map.md) |
+| S2 | [Package validation and quality](projects/sdk-workflow/stages/s2/s2-package-quality-state-map.md) |
+| S3 | [Pre-execution admission](projects/sdk-workflow/stages/s3/s3-pre-execution-admission-state-map.md) |
+| S4 | [Matched evaluation](projects/sdk-workflow/stages/s4/matched-evaluation-state-map.md) |
+| S5 | [Publication](projects/sdk-workflow/stages/s5/s5-publication-state-map.md) and [installation](projects/sdk-workflow/stages/s5/s5-installation-state-map.md) |
+| S6 | [Regression reruns](projects/sdk-workflow/stages/s6/s6-regression-state-map.md) and [consumer cutover and retirement](projects/sdk-workflow/stages/s6/s6-consumer-cutover-state-map.md) |
 
 ## Contribute and maintain
 

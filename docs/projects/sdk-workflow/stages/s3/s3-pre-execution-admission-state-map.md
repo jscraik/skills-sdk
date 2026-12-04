@@ -1,0 +1,54 @@
+# S3 pre-execution admission state map
+
+This map follows one attempt to admit a selected case for a captured
+candidate. The implemented local gate checks the case request and package
+safety evidence before adapter access. **Planned** marks the wider S3 gate
+for independently verified review and permission changes. Arrows name the
+event and its guard.
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    state "Case and evidence supplied" as Supplied
+    state "Attempt blocked" as Blocked
+    state "Local safety gate passed" as Local
+    state "Renewed approval required" as Renewal
+    state "Evaluation evidence held" as Held
+    state "Joined admission passed" as Admitted
+    [*] --> Supplied: Submit selected case [implemented]
+    Supplied --> Blocked: Reject [implemented, request or safety evidence fails]
+    Supplied --> Local: Admit locally [implemented, safety evidence agrees]
+    Local --> [*]: Hand off to selected-case checks [implemented]
+    Local --> Renewal: Hold [planned, permissions expand]
+    Local --> Held: Hold [planned, other required proof fails]
+    Local --> Admitted: Admit [planned, required proof agrees]
+    Blocked --> [*]
+    Renewal --> [*]
+    Held --> [*]
+    Admitted --> [*]
+```
+
+| Outcome | Evidence and next action |
+| --- | --- |
+| Attempt blocked | Retain the typed blocker and available evidence references. Missing, stale, future-dated, contradictory or wrong-candidate safety evidence blocks before adapter access. Fix the request or renew the evidence for the intended candidate, then start a fresh attempt. |
+| Local safety gate passed | The selected case and request agree. The built package, supplied safety review, completed static screening and applicable checklist outcomes are bound together. The execution route recaptures the source and checks it against the screening evidence. A local pass clears this gate for the selected case. Subsequent adapter and assertion checks still apply. |
+| Renewed approval required | In the planned joined gate, compare applicable permissions against the update baseline. Expanded permissions require fresh authority for the changed candidate. Retain the baseline and decision, then submit a new attempt with the applicable approval. |
+| Evaluation evidence held or joined admission passed | The planned gate holds dependent work when applicable independent scanner or reviewer proof is missing, unverifiable or contradictory, or required scenario or scorer evidence is absent or unbound. Join the evidence only when it matches the current candidate and relevant case and scorer contracts. |
+
+For example, a current-looking review bound to a different package digest
+blocks the attempt. Confirm the intended capture, obtain the review for that
+package and rebuild the request binding before retrying. If source changed,
+refresh the affected screening, review and evaluation evidence. Static
+screening checks local indicators. Verification of an independent reviewer
+or scanner is a separate requirement.
+
+Scenario coverage and scorer assessment have their own checks. A declared
+scorer probe, a supplied calibration artifact and an observed calibration
+run carry different evidence. Semantic assertion evidence in selected-case
+execution binds the provider output after it is available. See the
+[CLI evidence routes](../../../../cli.md#supplied-content-review-evidence),
+[security policy and evidence](../../../../workflow.md#applicable-security-evidence-and-final-scan),
+and [local gate implementation](../../../../../src/skills_sdk/validation/security_screening.py).
+The [S4 state map](../s4/matched-evaluation-state-map.md) covers the separate
+matched run and cloud handoff. Return to the
+[S3 checklist](../../tasks.md#ordered-checklist).
