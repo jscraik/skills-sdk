@@ -47,6 +47,9 @@ fixture stayed unchanged and recover from common validation findings.
 
 ## Go further
 
+Browse the [documentation index](docs/README.md) for guides, state maps,
+and project records.
+
 - **Check a package or build a receipt.** Find commands, inputs, exit codes and
   examples in the [CLI reference](docs/cli.md#existing-local-routes). Read the
   [security policy](SECURITY.md) before handling untrusted package content.
