@@ -81,6 +81,8 @@ if [[ "$require_signed_pr" == 1 ]]; then
     printf '%s\n' 'SDK Tessl PR delivery requires a working native Git signer.' >&2
     exit 1
   fi
+  printf '%s\n' 'SDK Tessl native signing probe passed.'
+  bash .tessl/install-pr-create-profile.sh
 fi
 
 bash scripts/circleci-mise-bootstrap.sh

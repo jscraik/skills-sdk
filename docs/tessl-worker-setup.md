@@ -117,7 +117,10 @@ in that environment after the signer is available to the setup hook. The hook
 requires `commit.gpgsign=true` and performs a signing probe in a disposable
 object directory before dependency preparation. The probe does not write to
 the checkout index, create a branch, or verify GitHub's recognition of the
-signature. Leave the setting unset for read-only checks.
+signature. The signed worker then installs the pinned Dots Linux PR-create
+profile in the same checkout. Its preflight verifies the protected tools,
+the GitHub origin, the worker-owned checkout and the ignored receipt path.
+Leave the signing setting unset for checks that do not need this profile.
 
 To configure native SSH signing through the hook, supply the dedicated key
 as the sealed `SDK_TESSL_SIGNING_KEY_B64` environment value. Bind the configured
@@ -128,6 +131,36 @@ from the dependency setup process. On setup failure, the hook removes its Git
 configuration include and the temporary key. Limit this environment to approved
 project work. A worker with the key can sign commits as that identity.
 
+For a rollout check, use this signed environment and the same repository,
+project, checkout and agent family as the publication loop. Verify the setup
+log reports a successful native signer probe and profile admission. From the
+root of the admitted checkout, use the installed launcher to check both
+boundaries:
+
+```bash
+helper="$HOME/.codex/scripts/pr-readiness.py"
+outside="$(mktemp -d "${TMPDIR:-/tmp}/sdk-unbound.XXXXXXXX")"
+
+/usr/bin/python3 -I -B "$helper" --check-installation
+/usr/bin/python3 -I -B "$helper" --phase create --check-receipt --repo-root "$outside"
+/usr/bin/python3 -I -B "$helper" --phase create --check-receipt --receipt "$outside/receipt.json"
+rmdir "$outside"
+```
+
+The first command should exit 0 and report that the checkout, receipt path,
+and protected tools were admitted. The next two commands should each exit 2
+and report that the path is outside the bound checkout. The third command
+checks a receipt path and does not write a receipt. Record each outcome as
+`pass`, `fail`, or `blocked` against the exact SDK and Dots revisions.
+
+For local containment proof, run
+`python3 -m unittest discover -s tests -p test_worker_readiness.py` from a
+Dots checkout at the revision pinned in the installer. Record that result
+separately from the installed Linux worker checks.
+
+A live setup check requires its own paid-run approval. Preserve the
+20,000-credit reserve and apply the issue label only after setup is verified.
+
 After preparation, retain the image dependencies. If a sync is necessary,
 run `mise exec -- uv sync --frozen --extra images` with checkout-scoped trust.
 Use focused proof before PR creation and the hosted aggregate before merge.
@@ -136,7 +169,8 @@ Prepare the PR body from the target base template. Copy both
 `.github/PULL_REQUEST_TEMPLATE.md` and `.github/scripts/validate_pr_template_body.py`
 from the verified base commit with `git show`. Run
 `python3 "$validator" --template "$template" --body-file "$body"` before publishing.
-Use the same body file to create the PR. Preserve the normal create-readiness
+Use the same body file to create the PR. Pass the repository, base and head
+explicitly to `gh pr create` for the signed worker. Preserve the normal create-readiness
 receipt and independent review requirements in
 [CONTRIBUTING.md](../CONTRIBUTING.md). Count delivery only when GitHub shows
 the linked PR, the exact candidate head and a verified signature. If any

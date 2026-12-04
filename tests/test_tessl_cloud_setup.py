@@ -53,6 +53,10 @@ def _prepare_checkout(checkout: Path, home: Path, tools: Path) -> None:
     (checkout / "scripts/circleci-mise-bootstrap.sh").write_text(
         'printf "bootstrap\\n" >> "$PROOF_LOG"\nexit "${BOOTSTRAP_EXIT:-0}"\n', encoding="utf-8"
     )
+    (checkout / ".tessl").mkdir()
+    (checkout / ".tessl/install-pr-create-profile.sh").write_text(
+        'printf "project-pr-create\\n" >> "$PROOF_LOG"\nexit "${PR_CREATE_EXIT:-0}"\n', encoding="utf-8"
+    )
 
 
 def _link_tools(directory: Path, names: tuple[str, ...]) -> None:
@@ -226,11 +230,27 @@ def test_signed_pr_worker_checks_native_signing_before_bootstrap(
 def _assert_native_signing(result: subprocess.CompletedProcess[str], commands: Path, mode: str) -> None:
     if mode == "working":
         assert result.returncode == 0, result.stderr
-        assert commands.read_text(encoding="utf-8").splitlines()[:2] == ["signed-probe", "bootstrap"]
+        assert commands.read_text(encoding="utf-8").splitlines()[:3] == [
+            "signed-probe",
+            "project-pr-create",
+            "bootstrap",
+        ]
         return
     assert result.returncode == 1
     assert "requires a working native Git signer" in result.stderr
-    assert not commands.exists() or "bootstrap" not in commands.read_text(encoding="utf-8")
+    completed = commands.read_text(encoding="utf-8").splitlines() if commands.exists() else []
+    assert not {"project-pr-create", "bootstrap"}.intersection(completed)
+
+
+def test_failed_readiness_projection_stops_signed_worker(worker: tuple[Path, Path, dict[str, str]]) -> None:
+    checkout, _, environment = worker
+    environment.update(SDK_TESSL_REQUIRE_SIGNED_PR="1", FIXTURE_SIGNER="working", PR_CREATE_EXIT="8")
+    _executable(checkout.parent / "tools", "git", _GIT_SIGNER_STUB)
+    result = _run(worker)
+    assert result.returncode == 8, result.stderr
+    commands = Path(environment["PROOF_LOG"]).read_text(encoding="utf-8").splitlines()
+    assert commands == ["signed-probe", "project-pr-create"]
+    assert not list(checkout.parent.glob("scratch.*"))
 
 
 @pytest.mark.parametrize("failure", [None, "signing", "sync"])
