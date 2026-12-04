@@ -37,32 +37,72 @@ command fails, resolve the project mismatch or lookup failure before labeling
 the issue. The command reads the committed manifest, so local edits to
 `tessl.json` do not affect the result.
 
-## Validation and cloud verification
+## Paid task preflight
 
-Local regression tests use disposable directories and stand-in tools. They
-check repeat execution, preserved input and settings, scoped trust, credential
-removal and early failures. CI bootstrap tests separately exercise checksum
-verification. Neither proves installation on a real Factory worker.
+Run these checks from the repository root before submitting a paid task:
 
-Use the documented
-[Tessl cloud setup checker](https://docs.tessl.io/automations/cloud-setup-hook)
-against the exact delivered branch before accepting the cloud setup. Select
-the `skills-sdk-lab/skills-sdk` project explicitly, with `codex` and
-`gpt-6.1-sol`; read-only GitHub access is sufficient for this check. The checker
-must report both hook runs passing, `AGENT=codex`, an empty `WORKDIR` for the
-repository root, and the expected Python and uv versions. Then verify the
-agent can execute `mise exec -- bash scripts/validate-repository.sh`, the SDK
-validation command. Record the exact revision, command and pass/fail/blocked
-outcome; preparation success alone does not prove validation.
-The hook's child-process PATH does not configure the later agent, so that
-command must find mise through Tessl's documented `~/.local/bin` path.
+```bash
+tessl doctor --automations --json
+tessl project list --workspace skills-sdk-lab --json
+tessl launch models --workspace skills-sdk-lab --json
+```
 
-The checker is a paid cloud run and requires separate launch approval.
-A timeout includes preparation time and does not enforce a credit cap.
-Preserve the owner's 20,000-credit reserve and check the current allowance,
-revision, environment and stop conditions before any authorised launch.
-Do not enable automatic triggers merely to verify this hook. Keep local,
-hosted CI, cloud preparation and actual task validation results separate.
+The linked project is `skills-sdk-lab/skills-sdk`. Confirm that its source is
+`jscraik/skills-sdk` and that the Tessl App can reach it. Review the live
+loops and archived-plugin checks as well as the local manifest verdict.
+Use an explicit workspace for direct cloud launches. A private skill must
+be installable by the worker in the linked workspace. A successful
+`tessl plugin info` lookup under your own account establishes package
+visibility for that account. Review the worker's workspace separately.
+Keep the project link tied to this repository when selecting a skill.
+
+## Verify the worker
+
+`verify-sdk-worker` is a manual, read-only action. It uses the pinned public
+[Tessl cloud setup checker](https://docs.tessl.io/automations/cloud-setup-hook).
+The manifest leaves the environment unset for repository read access. For a
+PR-writing loop, verify its own project binding and GitHub permissions against
+the task it performs. See [Tessl environments](https://docs.tessl.io/schedules/environments).
+
+After the declaration is synced to the linked project, confirm the live
+action with `tessl doctor --automations --json`. For an authorised run, use the
+verified project ID from the listing, the exact current main commit and a
+unique request ID:
+
+```bash
+tessl action trigger verify-sdk-worker \
+  --project-id "$sdk_project_id" \
+  --input "EXPECTED_HEAD=$expected_head" \
+  --request-id "$request_id" \
+  --json
+```
+
+Reuse the same request ID if the submission response is lost or uncertain.
+Keep the returned run ID and inspect both the preparation and the result:
+
+```bash
+tessl launch progress "$run_id" --filename prepare-subphases.json
+tessl launch view "$run_id" --json
+```
+
+The checker must report both hook runs passing, `AGENT=codex`, an empty
+`WORKDIR`, the pinned tool versions, and the focused setup and bootstrap tests
+passing. Retain the exact revision and command exit. Run the task's own
+validation separately using the SDK's maintained entrypoints. Full repository
+validation uses `bash scripts/validate-repository.sh` from the checkout root.
+The hook's child-process PATH does not configure the agent. The agent must
+find mise through Tessl's `~/.local/bin` path.
+
+Local regression tests use disposable directories and stand-in tools to check
+repeated execution, scoped trust, credential removal and early failures.
+The cloud checker is the proof for actual Tessl worker preparation. A
+successful smoke does not exercise an issue-to-PR loop, signing or PR
+readiness.
+
+The checker requires separate paid-run approval. Preserve the owner's
+20,000-credit reserve and check the current allowance, revision and
+environment before launch. The action's 15-minute timeout includes setup.
+Keep scheduled and event starts disabled for this check.
 
 ## Issue-to-PR delivery
 
