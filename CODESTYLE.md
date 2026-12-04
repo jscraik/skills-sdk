@@ -13,9 +13,14 @@ runtime policy are not dependencies of this SDK.
 - Use `pathlib.Path` at filesystem boundaries. Portable contracts contain only
   logical relative paths, never home directories, checkout paths, credentials,
   environment dumps, or host identities.
-- Prefer functions of at most 40 lines and no more than five parameters. Split
-  modules before 800 lines; the repository guard rejects functions over 120
-  lines so gradual readability improvements cannot regress without bound.
+- Give each function or method one responsibility. Use at most 15 physical
+  lines, counted from the `def` or `async def` line through the last line of
+  the body. Public functions and methods can have at most five parameters.
+- Limit control-flow nesting to three levels and cyclomatic complexity to five
+  per function or method. An `elif` stays at the level of its `if`.
+- Keep Python files between 150 and 500 physical lines, inclusive. Empty or
+  docstring-only `__init__.py` files and modules containing only imports and a
+  literal `__all__` may be shorter.
 - Avoid mutable global state, broad exception handlers, hidden I/O, and
   nondeterministic identity generation in core code.
 
@@ -31,6 +36,9 @@ runtime policy are not dependencies of this SDK.
 
 ## Enforcement
 
+- The repository guard enforces the size, nesting, and complexity limits for
+  tracked and nonignored untracked Python files throughout the checkout.
+  Review each function's responsibility during code review.
 - Do not use lint, type, formatter, test, coverage, security, or validation
   suppressions. Repair the cause or return a typed blocker.
 - Use Python 3.12. Install the repository-pinned Python, `uv`, Ruff, and Vale tools with

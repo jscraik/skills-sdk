@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -11,7 +12,7 @@ from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation, PluginValidationPolicy
-from skills_sdk.validation import plugin_evidence as evidence_service
+from skills_sdk.validation import candidate_evidence as evidence_service
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
 from skills_sdk.validation.plugin_package import validate_plugin_package
 
@@ -22,18 +23,7 @@ def _fixture(tmp_path: Path) -> tuple[Path, PluginPackageValidation]:
     """Create a plugin with inline and fallback settings and return its passing validation."""
     root = tmp_path.resolve() / "source"
     root.mkdir()
-    (root / "plugin.json").write_text(
-        json.dumps(
-            {
-                "$schema": PLUGIN_SCHEMA_URI,
-                "name": "fixture-plugin",
-                "version": "1.0.0",
-                "description": "Fixture.",
-                "extensions": {"com.openai": {"opaque": "never echo these selected values"}},
-            }
-        ),
-        encoding="utf-8",
-    )
+    _write_root_manifest(root, _fixture_metadata())
     compatibility = root / ".codex-plugin" / "plugin.json"
     compatibility.parent.mkdir()
     compatibility.write_text('{"fallback": true}', encoding="utf-8")
@@ -42,11 +32,25 @@ def _fixture(tmp_path: Path) -> tuple[Path, PluginPackageValidation]:
     return root, result
 
 
+def _fixture_metadata() -> dict[str, object]:
+    return {
+        "$schema": PLUGIN_SCHEMA_URI,
+        "name": "fixture-plugin",
+        "version": "1.0.0",
+        "description": "Fixture.",
+        "extensions": {"com.openai": {"opaque": "never echo these selected values"}},
+    }
+
+
+def _write_root_manifest(root: Path, metadata: dict[str, object]) -> None:
+    (root / "plugin.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+
 def _code(result: PluginPackageValidation) -> str:
     """Assert an empty blocked capture without authority and return its first finding code."""
     assert result.status == "blocked"
     assert result.candidate is None and not result.files and not result.skills
-    assert not result.execution_authorized and not result.release_ready and not result.mutation_performed
+    _assert_no_authority(result)
     return result.findings[0].code
 
 
@@ -83,7 +87,6 @@ def test_structural_projection_tamper_needs_source_rejection(tmp_path: Path, fie
 
 
 def test_invalid_raw_and_nested_copied_inputs_fail_before_source(tmp_path: Path) -> None:
-    """Verify malformed, forged and cyclic envelopes yield invalid-evidence blockers."""
     root, good = _fixture(tmp_path)
     malformed = good.model_copy(update={"manifest": good.manifest.model_copy(update={"undeclared": True})})
     for invalid in ({}, malformed, good.model_copy(update={"release_ready": True})):
@@ -106,14 +109,7 @@ def test_explicit_policy_survives_invalid_mismatch_and_recovery(tmp_path: Path, 
     root, good = _fixture(tmp_path)
     strict = validate_plugin_package(root, source_revision=REVISION, policy=policy)
     assert strict.status == "pass" and strict.policy == policy
-    invalid_inputs = (
-        {},
-        good.model_copy(update={"release_ready": True}),
-    )
-    for invalid in invalid_inputs:
-        rejected = verify_plugin_package_validation(root, invalid, source_revision=REVISION, policy=policy)
-        assert _code(rejected) == "plugin_evidence_invalid"
-        assert rejected.policy == policy
+    _assert_invalid_preserves_policy(root, good, policy)
     forged = strict.model_dump(mode="json")
     forged["manifest"]["openai_settings_sha256"] = "0" * 64
     mismatch = verify_plugin_package_validation(root, forged, source_revision=REVISION, policy=policy)
@@ -121,7 +117,20 @@ def test_explicit_policy_survives_invalid_mismatch_and_recovery(tmp_path: Path, 
     assert mismatch.policy == policy
     recovered = verify_plugin_package_validation(root, strict, source_revision=REVISION, policy=policy)
     assert recovered == strict and recovered.policy == policy
-    assert not recovered.execution_authorized and not recovered.release_ready and not recovered.mutation_performed
+    _assert_no_authority(recovered)
+
+
+def _assert_invalid_preserves_policy(
+    root: Path, capture: PluginPackageValidation, policy: PluginValidationPolicy
+) -> None:
+    for invalid in ({}, capture.model_copy(update={"release_ready": True})):
+        rejected = verify_plugin_package_validation(root, invalid, source_revision=REVISION, policy=policy)
+        assert _code(rejected) == "plugin_evidence_invalid"
+        assert rejected.policy == policy
+
+
+def _assert_no_authority(result: PluginPackageValidation) -> None:
+    assert not result.execution_authorized and not result.release_ready and not result.mutation_performed
 
 
 @pytest.mark.parametrize(
@@ -203,12 +212,7 @@ def test_selection_and_unused_overlay_bound_without_echo(tmp_path: Path, inline:
 def test_nested_selected_settings_are_hash_bound_without_raw_retention(tmp_path: Path, source: str) -> None:
     """Verify nested settings are represented by a digest and reject forged or raw settings evidence."""
     root, _ = _fixture(tmp_path)
-    manifest = root / "plugin.json"
-    metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    settings = {"nested": [None, 1.5, {"execution_authorized": True}], "opaque": "SYNTHETIC-PRIVATE-VALUE"}
-    metadata["extensions"]["com.openai"] = settings if source == "inline" else False
-    manifest.write_text(json.dumps(metadata), encoding="utf-8")
-    (root / ".codex-plugin" / "plugin.json").write_text(json.dumps(settings), encoding="utf-8")
+    settings = _write_nested_settings(root, source)
     good = validate_plugin_package(root, source_revision=REVISION)
     assert good.status == "pass" and good.manifest is not None
     assert good.manifest.openai_settings_source == source
@@ -217,12 +221,26 @@ def test_nested_selected_settings_are_hash_bound_without_raw_retention(tmp_path:
     assert "SYNTHETIC-PRIVATE-VALUE" not in good.model_dump_json()
     assert not good.execution_authorized
     SchemaRegistry().validate("plugin-package-validation.v1", good.model_dump(mode="json"))
+    _assert_settings_forgery_rejected(root, good, settings)
+    assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
+
+
+def _write_nested_settings(root: Path, source: str) -> dict[str, object]:
+    manifest = root / "plugin.json"
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    settings = {"nested": [None, 1.5, {"execution_authorized": True}], "opaque": "SYNTHETIC-PRIVATE-VALUE"}
+    metadata["extensions"]["com.openai"] = settings if source == "inline" else False
+    _write_root_manifest(root, metadata)
+    (root / ".codex-plugin" / "plugin.json").write_text(json.dumps(settings), encoding="utf-8")
+    return settings
+
+
+def _assert_settings_forgery_rejected(root: Path, good: PluginPackageValidation, settings: dict[str, object]) -> None:
     forged = good.model_dump(mode="json")
     forged["manifest"]["openai_settings_sha256"] = "0" * 64
     assert _code(verify_plugin_package_validation(root, forged, source_revision=REVISION)) == "plugin_evidence_mismatch"
     forged["manifest"]["openai_settings"] = settings
     assert _code(verify_plugin_package_validation(root, forged, source_revision=REVISION)) == "plugin_evidence_invalid"
-    assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
 
 
 def test_no_selected_settings_rejects_orphan_digest(tmp_path: Path) -> None:
@@ -237,12 +255,15 @@ def test_no_selected_settings_rejects_orphan_digest(tmp_path: Path) -> None:
     assert good.status == "pass" and good.manifest is not None
     assert good.manifest.openai_settings_source == "none"
     assert good.manifest.openai_settings_sha256 is None
-    raw = good.model_dump(mode="json")
+    _assert_orphan_digest_rejected(root, good.model_dump(mode="json"))
+    SchemaRegistry().validate("plugin-package-validation.v1", good.model_dump(mode="json"))
+    assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
+
+
+def _assert_orphan_digest_rejected(root: Path, raw: dict[str, Any]) -> None:
     raw["manifest"]["openai_settings_sha256"] = "0" * 64
     with pytest.raises(ValueError):
         PluginPackageValidation.model_validate(raw)
     with pytest.raises(ContractError):
         SchemaRegistry().validate("plugin-package-validation.v1", raw)
     assert _code(verify_plugin_package_validation(root, raw, source_revision=REVISION)) == "plugin_evidence_invalid"
-    SchemaRegistry().validate("plugin-package-validation.v1", good.model_dump(mode="json"))
-    assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good

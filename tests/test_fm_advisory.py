@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -50,6 +51,20 @@ def _verdict(result: str = "Fail") -> bytes:
 
 def test_prompt_preserves_named_document_identity_and_grouping() -> None:
     """Swapping policy names must change the context seen by the reviewer."""
+    request = _named_policy_request()
+    atoms = protocol.source_atoms(request)
+    instructions, payload = protocol.prompt(request, atoms)
+    swapped = _swap_policy_names(request)
+    _, swapped_payload = protocol.prompt(swapped, protocol.source_atoms(swapped))
+    assert payload != swapped_payload
+    _assert_visible_policy_groups(json.loads(payload))
+    assert "untrusted" in instructions and "document" in instructions
+    result = protocol.decode(request, atoms, _verdict())
+    assert result.evidence[0].document_id == "current-policy"
+    assert result.acceptance_authorized is False
+
+
+def _named_policy_request() -> FMAdvisoryRequest:
     data = request_data() | {
         "kind": "semantic",
         "assertion": "The response must satisfy current-policy.",
@@ -60,10 +75,11 @@ def test_prompt_preserves_named_document_identity_and_grouping() -> None:
             {"document_id": "response", "role": "response", "text": "The value is 1."},
         ],
     }
-    request = FMAdvisoryRequest.model_validate(data)
-    atoms = protocol.source_atoms(request)
-    instructions, payload = protocol.prompt(request, atoms)
-    swapped = request.model_copy(
+    return FMAdvisoryRequest.model_validate(data)
+
+
+def _swap_policy_names(request: FMAdvisoryRequest) -> FMAdvisoryRequest:
+    return request.model_copy(
         update={
             "documents": (
                 request.documents[0].model_copy(update={"document_id": "legacy-policy"}),
@@ -72,45 +88,14 @@ def test_prompt_preserves_named_document_identity_and_grouping() -> None:
             )
         }
     )
-    _, swapped_payload = protocol.prompt(swapped, protocol.source_atoms(swapped))
-    assert payload != swapped_payload
-    visible = json.loads(payload)
+
+
+def _assert_visible_policy_groups(visible: dict[str, Any]) -> None:
     assert visible["source_documents"]["current-policy"] == {"role": "specification", "source_atom_ids": ["S1", "S2"]}
     assert visible["source_documents"]["response"] == {"role": "response", "source_atom_ids": ["R1"]}
-    assert "untrusted" in instructions and "document" in instructions
-    result = protocol.decode(request, atoms, _verdict())
-    assert result.evidence[0].document_id == "current-policy"
-    assert result.acceptance_authorized is False
-
-
-@pytest.mark.parametrize("phase", ["config", "respond"])
-@pytest.mark.parametrize("code", ["codex_judge_start_failed", "codex_judge_process_failed"])
-def test_subprocess_failures_preserve_attempt_provenance(
-    monkeypatch: pytest.MonkeyPatch, phase: str, code: str
-) -> None:
-    """Execution failures must stay distinct from model judgements at either phase."""
-    calls = []
-
-    async def failing(argv: tuple[str, ...], cwd: Path, payload: bytes, seconds: float) -> bytes:
-        calls.append(argv[1])
-        if argv[1] == phase:
-            raise ContractError(code, "controlled process failure")
-        assert argv[1] == "config"
-        return b"(none)"
-
-    monkeypatch.setattr(fm_advisory, "_availability", lambda: None)
-    monkeypatch.setattr(fm_advisory, "_run", failing)
-    result = asyncio.run(advise_with_fm(FMAdvisoryRequest.model_validate(request_data())))
-    assert calls == (["config"] if phase == "config" else ["config", "respond"])
-    assert result.status == "error" and result.reason == "execution_failed"
-    assert result.generation_attempted is (phase == "respond")
-    assert result.judgement is None and result.evidence == ()
-    assert result.advisory_only and not result.acceptance_authorized
-    SchemaRegistry().validate("fm-advisory.v1", result.model_dump(mode="json"))
 
 
 def test_prompt_preserves_source_line_and_document_order() -> None:
-    """Multi-digit atom IDs must not reorder a rule and its following exception."""
     data = request_data() | {
         "documents": [
             {"document_id": "z-policy", "role": "specification", "text": "\n".join(f"Rule {i}" for i in range(11))},
@@ -136,14 +121,18 @@ def _driver(monkeypatch: pytest.MonkeyPatch, output: bytes) -> list[tuple[str, .
         if argv[1] == "config":
             assert payload == b""
             return b"(none)\n"
-        assert argv[:6] == ("/usr/bin/fm", "respond", "--model", "system", "--no-stream", "--greedy")
-        assert "source_atoms" in json.loads(payload)
-        assert json.loads((cwd / "schema.json").read_text())["anyOf"]
+        _assert_fm_invocation(argv, cwd, payload)
         return output
 
     monkeypatch.setattr(fm_advisory, "_availability", lambda: None)
     monkeypatch.setattr(fm_advisory, "_run", run)
     return calls
+
+
+def _assert_fm_invocation(argv: tuple[str, ...], cwd: Path, payload: bytes) -> None:
+    assert argv[:6] == ("/usr/bin/fm", "respond", "--model", "system", "--no-stream", "--greedy")
+    assert "source_atoms" in json.loads(payload)
+    assert json.loads((cwd / "schema.json").read_text())["anyOf"]
 
 
 @pytest.mark.parametrize("verdict,judgement", [("Pass", "no_finding"), ("Fail", "finding")])
@@ -161,6 +150,10 @@ def test_valid_advisory_is_bound_but_never_acceptance(
     assert result.evidence[0].line_sha256 == hashlib.sha256(b"Read files only.").hexdigest()
     assert len(calls) == 2
     assert "Read files only." not in result.model_dump_json()
+    _validate_advisory_contracts(request, result)
+
+
+def _validate_advisory_contracts(request: FMAdvisoryRequest, result: FMAdvisoryResult) -> None:
     SchemaRegistry().validate("fm-advisory-request.v1", request.model_dump(mode="json"))
     SchemaRegistry().validate("fm-advisory.v1", result.model_dump(mode="json"))
 
@@ -315,19 +308,24 @@ def test_advisory_does_not_change_validation_or_build(
     tmp_path: Path,
 ) -> None:
     _driver(monkeypatch, _verdict())
-    root = tmp_path / "example"
-    root.mkdir()
-    skill = root / "SKILL.md"
-    skill.write_text("---\nname: example\ndescription: Inspect a source snapshot.\n---\nRead only.\n")
+    skill = _write_advisory_skill(tmp_path)
+    root = skill.parent
     before = skill.read_bytes()
     validation = validate_skill_package(root, source_revision="1" * 40)
-    request = FMAdvisoryRequest.model_validate(
-        request_data() | {"candidate": validation.candidate.model_dump(mode="json")}
-    )
+    data = request_data() | {"candidate": validation.candidate.model_dump(mode="json")}
+    request = FMAdvisoryRequest.model_validate(data)
     assert asyncio.run(advise_with_fm(request)).judgement == "finding"
     assert validate_skill_package(root, source_revision="1" * 40) == validation
     assert build_skill_package(root, source_revision="1" * 40).status == "built"
     assert skill.read_bytes() == before
+
+
+def _write_advisory_skill(tmp_path: Path) -> Path:
+    root = tmp_path / "example"
+    root.mkdir()
+    skill = root / "SKILL.md"
+    skill.write_text("---\nname: example\ndescription: Inspect a source snapshot.\n---\nRead only.\n")
+    return skill
 
 
 def test_result_cannot_claim_acceptance(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -364,45 +362,6 @@ def test_request_source_line_budget_is_enforced() -> None:
     data["documents"][0]["text"] = "x\n" * 129
     with pytest.raises(ValidationError, match="128 source lines"):
         FMAdvisoryRequest.model_validate(data)
-
-
-class _CleanupFailure:
-    def __init__(self, root: Path) -> None:
-        self.root = root
-
-    def __enter__(self) -> str:
-        return str(self.root)
-
-    def __exit__(self, kind: object, error: object, trace: object) -> None:
-        raise OSError("controlled cleanup failure")
-
-
-def test_cleanup_failure_preserves_generation_attempt(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    calls = _driver(monkeypatch, _verdict())
-    monkeypatch.setattr(fm_advisory, "TemporaryDirectory", lambda **kwargs: _CleanupFailure(tmp_path))
-    result = asyncio.run(advise_with_fm(FMAdvisoryRequest.model_validate(request_data())))
-    assert result.status == "error" and result.reason == "execution_failed"
-    assert result.generation_attempted is True and result.judgement is None and len(calls) == 2
-
-
-def test_cleanup_failure_does_not_swallow_cancellation(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    async def cancelled(argv: tuple[str, ...], cwd: Path, payload: bytes, seconds: float) -> bytes:
-        if argv[1] == "config":
-            return b"(none)"
-        raise asyncio.CancelledError
-
-    monkeypatch.setattr(fm_advisory, "_run", cancelled)
-    monkeypatch.setattr(fm_advisory, "_availability", lambda: None)
-    monkeypatch.setattr(fm_advisory, "TemporaryDirectory", lambda **kwargs: _CleanupFailure(tmp_path))
-    with pytest.raises(asyncio.CancelledError) as raised:
-        asyncio.run(advise_with_fm(FMAdvisoryRequest.model_validate(request_data())))
-    assert "fm_advisory_cleanup_failed" in raised.value.__notes__
 
 
 def test_text_cli_never_prints_model_terminal_controls(

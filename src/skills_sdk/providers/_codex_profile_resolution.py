@@ -7,6 +7,7 @@ import json
 import math
 import tomllib
 from dataclasses import dataclass
+from typing import cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -127,60 +128,90 @@ def _json_values_are_bounded(value: object) -> None:
         remaining -= 1
         if remaining < 0 or depth > 32:
             raise _dependency_error()
-        if type(item) is dict:
-            pending.extend((member, depth + 1) for pair in item.items() for member in pair)
-        elif type(item) is list:
-            pending.extend((member, depth + 1) for member in item)
-        elif type(item) is float and not math.isfinite(item):
-            raise _dependency_error()
-        elif type(item) is str:
-            try:
-                item.encode("utf-8")
-            except UnicodeError:
-                raise _dependency_error() from None
+        _queue_json_children(item, depth, pending)
+
+
+def _queue_json_children(item: object, depth: int, pending: list[tuple[object, int]]) -> None:
+    if type(item) is dict:
+        pending.extend(_json_mapping_members(item, depth))
+    elif type(item) is list:
+        pending.extend((member, depth + 1) for member in item)
+    else:
+        _require_safe_json_scalar(item)
+
+
+def _json_mapping_members(item: dict[object, object], depth: int) -> list[tuple[object, int]]:
+    return [(member, depth + 1) for pair in item.items() for member in pair]
+
+
+def _require_safe_json_scalar(item: object) -> None:
+    if type(item) is float and not math.isfinite(item):
+        raise _dependency_error()
+    if type(item) is str:
+        try:
+            item.encode("utf-8")
+        except UnicodeError:
+            raise _dependency_error() from None
 
 
 def _validate_catalogue_entry(entry: object) -> None:
-    """Check supported field shapes, not their use by a running Codex version."""
+    """Check supported field shapes without assuming how a running Codex uses them."""
+    fields = _catalogue_entry_fields(entry)
+    for key, value in fields.items():
+        if not _valid_catalogue_field(key, value):
+            raise _dependency_error()
+    if "supported_reasoning_levels" in fields:
+        _reasoning_levels(fields["supported_reasoning_levels"])
+
+
+def _catalogue_entry_fields(entry: object) -> dict[str, object]:
     if type(entry) is not dict or set(entry) - _CATALOGUE_FIELDS:
         raise _dependency_error()
-    for key, value in entry.items():
-        if value is None and key in _CATALOGUE_NULLABLE:
-            continue
-        if key in _CATALOGUE_BOOLEANS:
-            valid = type(value) is bool
-        elif key in _CATALOGUE_NUMBERS:
-            valid = type(value) is int and value >= (0 if key == "priority" else 1)
-        elif key in _CATALOGUE_ARRAYS:
-            valid = type(value) is list and len(value) <= 256
-        elif key in _CATALOGUE_OBJECTS:
-            valid = type(value) is dict
-        elif key in _CATALOGUE_OPTIONAL:
-            valid = value is None or type(value) is dict
-        else:
-            valid = type(value) is str
-        if not valid:
-            raise _dependency_error()
-    if "supported_reasoning_levels" in entry:
-        _reasoning_levels(entry["supported_reasoning_levels"])
+    return entry
+
+
+def _valid_catalogue_field(key: str, value: object) -> bool:
+    if value is None and key in _CATALOGUE_NULLABLE:
+        return True
+    if key in _CATALOGUE_BOOLEANS:
+        return type(value) is bool
+    if key in _CATALOGUE_NUMBERS:
+        return _valid_catalogue_number(key, value)
+    return _catalogue_collection_or_text(key, value)
+
+
+def _valid_catalogue_number(key: str, value: object) -> bool:
+    minimum = 0 if key == "priority" else 1
+    return type(value) is int and value >= minimum
+
+
+def _catalogue_collection_or_text(key: str, value: object) -> bool:
+    if key in _CATALOGUE_ARRAYS:
+        return type(value) is list and len(value) <= 256
+    if key in _CATALOGUE_OBJECTS or key in _CATALOGUE_OPTIONAL:
+        return type(value) is dict
+    return type(value) is str
 
 
 def _reasoning_levels(value: object) -> tuple[str, ...]:
-    """Read explicit advertised effort records; do not invent a global effort enum."""
+    """Read explicit advertised effort records."""
     if type(value) is not list or not 1 <= len(value) <= 256:
         raise _dependency_error()
     efforts: list[str] = []
     for item in value:
-        if (
-            type(item) is not dict
-            or set(item) != {"effort", "description"}
-            or not _text(item["effort"])
-            or not _text(item["description"])
-            or item["effort"] in efforts
-        ):
+        effort = _reasoning_level(item)
+        if effort in efforts:
             raise _dependency_error()
-        efforts.append(item["effort"])
+        efforts.append(effort)
     return tuple(efforts)
+
+
+def _reasoning_level(value: object) -> str:
+    if type(value) is not dict or set(value) != {"effort", "description"}:
+        raise _dependency_error()
+    if not _text(value["effort"]) or not _text(value["description"]):
+        raise _dependency_error()
+    return value["effort"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,72 +252,108 @@ def _catalogue(payload: object, model: str) -> tuple[str, str]:
     blob = _bounded(payload)
     data = json.loads(blob.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_reject_constant)
     _json_values_are_bounded(data)
-    if type(data) is not dict or "models" not in data or set(data) - {"client_version", "models"}:
-        raise _dependency_error()
-    if "client_version" in data and (type(data["client_version"]) is not str or not data["client_version"].strip()):
-        raise _dependency_error()
-    models = data["models"]
-    if type(models) is not list or not 1 <= len(models) <= 256:
-        raise _dependency_error()
-    slugs: set[str] = set()
-    selected: dict[str, object] | None = None
-    for entry in models:
-        _validate_catalogue_entry(entry)
-        slug = entry.get("slug")
-        if type(slug) is not str or not slug.strip() or slug in slugs:
-            raise _dependency_error()
-        slugs.add(slug)
-        if slug == model:
-            selected = entry
-    if selected is None:
-        raise _dependency_error("model_profile_catalogue_mismatch")
+    models = _catalogue_models(data)
+    selected = _select_catalogue_model(models, model)
     return hashlib.sha256(blob).hexdigest(), canonical_json_sha256(selected)
 
 
+def _catalogue_models(data: object) -> list[object]:
+    if type(data) is not dict or "models" not in data or set(data) - {"client_version", "models"}:
+        raise _dependency_error()
+    _validate_client_version(data)
+    models = data["models"]
+    if not _bounded_models_list(models):
+        raise _dependency_error()
+    return models
+
+
+def _validate_client_version(data: dict[str, object]) -> None:
+    if "client_version" in data:
+        value = data["client_version"]
+        if type(value) is not str or not value.strip():
+            raise _dependency_error()
+
+
+def _bounded_models_list(models: object) -> bool:
+    return type(models) is list and 1 <= len(models) <= 256
+
+
+def _select_catalogue_model(models: list[object], model: str) -> dict[str, object]:
+    slugs: set[str] = set()
+    selected: dict[str, object] | None = None
+    for entry in models:
+        record, slug = _registered_model(entry, slugs)
+        if slug == model:
+            selected = record
+    if selected is None:
+        raise _dependency_error("model_profile_catalogue_mismatch")
+    return selected
+
+
+def _registered_model(entry: object, slugs: set[str]) -> tuple[dict[str, object], str]:
+    _validate_catalogue_entry(entry)
+    record = cast(dict[str, object], entry)
+    slug = record.get("slug")
+    if type(slug) is not str or not slug.strip() or slug in slugs:
+        raise _dependency_error()
+    slugs.add(slug)
+    return record, slug
+
+
 def _transport(profile: _ParsedCodexProfile, data: dict[str, object], payload: object) -> str:
+    providers = _supplied_providers(profile, data, payload)
+    if not _providers(providers, profile.provider):
+        raise _dependency_error("model_profile_provider_mismatch")
+    return canonical_json_sha256(cast(dict[str, object], providers)[profile.provider])
+
+
+def _supplied_providers(profile: _ParsedCodexProfile, data: dict[str, object], payload: object) -> object:
     if profile.declares_provider:
         if payload is not None:
             raise _dependency_error("model_profile_dependency_ambiguous")
-        providers = data["model_providers"]
-    else:
-        if payload is None:
-            raise _dependency_error("model_profile_dependency_missing")
-        root = tomllib.loads(_bounded(payload).decode("utf-8"))
-        if set(root) != {"model_providers"}:
-            raise _dependency_error()
-        providers = root["model_providers"]
-    if not _providers(providers, profile.provider):
-        raise _dependency_error("model_profile_provider_mismatch")
-    return canonical_json_sha256(providers[profile.provider])
+        return data["model_providers"]
+    if payload is None:
+        raise _dependency_error("model_profile_dependency_missing")
+    root = tomllib.loads(_bounded(payload).decode("utf-8"))
+    if set(root) != {"model_providers"}:
+        raise _dependency_error()
+    return root["model_providers"]
 
 
 def _resolve_profile_dependencies(
     profile: _ParsedCodexProfile, profile_bytes: bytes, provider_bytes: bytes | None, catalogue_bytes: bytes | None
 ) -> _ResolvedProfileDependencies:
-    """Bind supplied dependencies; capture does not interpret catalogue semantics.
-
-    The selected model entry is preserved by digest, including its instructions and
-    defaults. A later execution adapter must prove its effective use; this reader
-    does not validate arbitrary catalogue fields as executable Codex configuration.
-    """
+    """Bind supplied transport and catalogue bytes, including the selected model record."""
     try:
-        if type(profile) is not _ParsedCodexProfile:
-            raise _dependency_error("model_profile_input_changed")
-        if _parse_codex_profile(profile_bytes, profile.lane) != profile:
-            raise _dependency_error("model_profile_input_changed")
-        data = tomllib.loads(profile_bytes.decode("utf-8"))
-        transport = _transport(profile, data, provider_bytes)
-        provider_source = profile_bytes if profile.declares_provider else _bounded(provider_bytes)
-        provider_source_sha256 = hashlib.sha256(provider_source).hexdigest()
-        if not profile.requires_catalogue:
-            if catalogue_bytes is not None:
-                raise _dependency_error("model_profile_dependency_ambiguous")
-            return _ResolvedProfileDependencies(transport, provider_source_sha256, None, None)
-        if catalogue_bytes is None:
-            raise _dependency_error("model_profile_dependency_missing")
-        catalogue, selected = _catalogue(catalogue_bytes, profile.model)
-        return _ResolvedProfileDependencies(transport, provider_source_sha256, catalogue, selected)
+        return _resolve_supplied_dependencies(profile, profile_bytes, provider_bytes, catalogue_bytes)
     except ContractError:
         raise
     except (ValueError, TypeError, RecursionError, KeyError, OverflowError):
         raise _dependency_error() from None
+
+
+def _resolve_supplied_dependencies(
+    profile: _ParsedCodexProfile, profile_bytes: bytes, provider_bytes: bytes | None, catalogue_bytes: bytes | None
+) -> _ResolvedProfileDependencies:
+    _require_unchanged_profile(profile, profile_bytes)
+    data = tomllib.loads(profile_bytes.decode("utf-8"))
+    transport = _transport(profile, data, provider_bytes)
+    provider_source = profile_bytes if profile.declares_provider else _bounded(provider_bytes)
+    provider_digest = hashlib.sha256(provider_source).hexdigest()
+    catalogue, selected = _resolve_optional_catalogue(profile, catalogue_bytes)
+    return _ResolvedProfileDependencies(transport, provider_digest, catalogue, selected)
+
+
+def _require_unchanged_profile(profile: _ParsedCodexProfile, payload: bytes) -> None:
+    if type(profile) is not _ParsedCodexProfile or _parse_codex_profile(payload, profile.lane) != profile:
+        raise _dependency_error("model_profile_input_changed")
+
+
+def _resolve_optional_catalogue(profile: _ParsedCodexProfile, payload: bytes | None) -> tuple[str | None, str | None]:
+    if not profile.requires_catalogue:
+        if payload is not None:
+            raise _dependency_error("model_profile_dependency_ambiguous")
+        return None, None
+    if payload is None:
+        raise _dependency_error("model_profile_dependency_missing")
+    return _catalogue(payload, profile.model)

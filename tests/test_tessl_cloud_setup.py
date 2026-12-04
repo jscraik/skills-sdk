@@ -1,11 +1,14 @@
-"""Exercise worker preparation without downloads or caller-owned state changes."""
+"""Exercise Tessl worker preparation and project routing with isolated fixtures."""
 
 import base64
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from scripts import check_tessl_loop_project as preflight
 
 HOOK = Path(__file__).resolve().parents[1] / ".tessl/cloud-launch-setup.sh"
 
@@ -16,28 +19,7 @@ def _executable(directory: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.fixture
-def worker(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
-    checkout, home, tools = (tmp_path / name for name in ("checkout", "home", "tools"))
-    for directory in (checkout / "scripts", home, tools):
-        directory.mkdir(parents=True)
-    (checkout / ".mise.toml").write_text('[tools]\npython = "3.12"\n', encoding="utf-8")
-    (checkout / "uv.lock").write_text("synthetic lock\n", encoding="utf-8")
-    (checkout / "scripts/circleci-mise-bootstrap.sh").write_text(
-        'printf "bootstrap\\n" >> "$PROOF_LOG"\nexit "${BOOTSTRAP_EXIT:-0}"\n', encoding="utf-8"
-    )
-    # Keep every process and scratch path in the fixture; cloud tools are stand-ins.
-    for name in ("bash", "mkdir", "install", "rm", "mktemp", "cat", "chmod"):
-        target = shutil.which(name)
-        assert target is not None
-        (tools / name).symlink_to(target)
-    (tools / "mktemp").unlink()
-    _executable(tools, "uname", 'case "$1" in -s) echo "${FIXTURE_OS:-Linux}";; -m) echo x86_64;; esac\n')
-    _executable(tools, "mktemp", f'exec "{shutil.which("mktemp")}" -d "$FIXTURE_TMP/scratch.XXXXXXXX"\n')
-    _executable(
-        tools,
-        "tar",
-        """printf 'extract\n' >> "$PROOF_LOG"
+_TAR_STUB = """printf 'extract\n' >> "$PROOF_LOG"
 while [[ "$1" != -C ]]; do shift; done
 shift
 mkdir -p "$1/mise/bin"
@@ -60,8 +42,38 @@ printf '%s\n' "$*" >> "$PROOF_LOG"
 [[ "${FAIL_SYNC:-0}" != 1 || "$*" != 'exec -- uv sync --frozen --extra images' ]]
 MISE
 chmod 755 "$1/mise/bin/mise"
-""",
+"""
+
+
+def _prepare_checkout(checkout: Path, home: Path, tools: Path) -> None:
+    for directory in (checkout / "scripts", home, tools):
+        directory.mkdir(parents=True)
+    (checkout / ".mise.toml").write_text('[tools]\npython = "3.12"\n', encoding="utf-8")
+    (checkout / "uv.lock").write_text("synthetic lock\n", encoding="utf-8")
+    (checkout / "scripts/circleci-mise-bootstrap.sh").write_text(
+        'printf "bootstrap\\n" >> "$PROOF_LOG"\nexit "${BOOTSTRAP_EXIT:-0}"\n', encoding="utf-8"
     )
+
+
+def _link_tools(directory: Path, names: tuple[str, ...]) -> None:
+    for name in names:
+        target = shutil.which(name)
+        assert target is not None
+        (directory / name).symlink_to(target)
+
+
+def _prepare_tools(tools: Path) -> None:
+    _link_tools(tools, ("bash", "mkdir", "install", "rm", "cat", "chmod"))
+    _executable(tools, "uname", 'case "$1" in -s) echo "${FIXTURE_OS:-Linux}";; -m) echo x86_64;; esac\n')
+    _executable(tools, "mktemp", f'exec "{shutil.which("mktemp")}" -d "$FIXTURE_TMP/scratch.XXXXXXXX"\n')
+    _executable(tools, "tar", _TAR_STUB)
+
+
+@pytest.fixture
+def worker(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+    checkout, home, tools = (tmp_path / name for name in ("checkout", "home", "tools"))
+    _prepare_checkout(checkout, home, tools)
+    _prepare_tools(tools)
     environment = {
         "HOME": str(home),
         "PATH": str(tools),
@@ -84,36 +96,44 @@ def _run(worker: tuple[Path, Path, dict[str, str]]) -> subprocess.CompletedProce
 def test_repeated_setup_preserves_inputs_and_scopes_environment(worker: tuple[Path, Path, dict[str, str]]) -> None:
     checkout, home, environment = worker
     original_environment = environment.copy()
-    sentinel = home / "existing-setting"
-    sentinel.write_bytes(b"preserve existing settings")
-    caller_state = home / ".local/state/mise"
-    caller_state.mkdir(parents=True)
-    (caller_state / "existing-trust").write_bytes(b"caller-owned trust")
+    _write_existing_settings(home)
     lock_before = (checkout / "uv.lock").read_bytes()
     for _ in range(2):
         result = _run(worker)
         assert result.returncode == 0, result.stderr
         assert "validation has not run" in result.stdout
     assert environment == original_environment
-    assert sentinel.read_bytes() == b"preserve existing settings"
     assert (checkout / "uv.lock").read_bytes() == lock_before
+    _assert_existing_settings(home)
+    _assert_repeated_setup_commands(environment)
+
+
+def _write_existing_settings(home: Path) -> None:
+    (home / "existing-setting").write_bytes(b"preserve existing settings")
+    caller_state = home / ".local/state/mise"
+    caller_state.mkdir(parents=True)
+    (caller_state / "existing-trust").write_bytes(b"caller-owned trust")
+
+
+def _assert_existing_settings(home: Path) -> None:
+    assert (home / "existing-setting").read_bytes() == b"preserve existing settings"
     assert (home / ".local/bin/mise").is_file()
     assert not (home / ".config").exists()
-    assert list(caller_state.iterdir()) == [caller_state / "existing-trust"]
-    assert (caller_state / "existing-trust").read_bytes() == b"caller-owned trust"
-    commands = Path(environment["PROOF_LOG"]).read_text(encoding="utf-8").splitlines()
-    assert (
-        commands
-        == [
-            "bootstrap",
-            "extract",
-            "install python uv ruff vale",
-            "exec -- uv sync --frozen --extra images",
-            "exec -- python --version",
-            "exec -- uv --version",
-        ]
-        * 2
-    )
+    trust = home / ".local/state/mise/existing-trust"
+    assert list(trust.parent.iterdir()) == [trust]
+    assert trust.read_bytes() == b"caller-owned trust"
+
+
+def _assert_repeated_setup_commands(environment: dict[str, str]) -> None:
+    expected = [
+        "bootstrap",
+        "extract",
+        "install python uv ruff vale",
+        "exec -- uv sync --frozen --extra images",
+        "exec -- python --version",
+        "exec -- uv --version",
+    ]
+    assert Path(environment["PROOF_LOG"]).read_text(encoding="utf-8").splitlines() == expected * 2
     assert not list(Path(environment["FIXTURE_TMP"]).glob("scratch.*"))
 
 
@@ -166,17 +186,7 @@ def test_setup_excludes_parent_and_worker_configs(worker: tuple[Path, Path, dict
         assert path.read_text(encoding="utf-8") == "invalid unrelated configuration"
 
 
-@pytest.mark.parametrize("mode", ["missing", "unavailable", "working"])
-def test_signed_pr_worker_checks_native_signing_before_bootstrap(
-    worker: tuple[Path, Path, dict[str, str]], mode: str
-) -> None:
-    checkout, _, environment = worker
-    environment["SDK_TESSL_REQUIRE_SIGNED_PR"] = "1"
-    environment["FIXTURE_SIGNER"] = mode
-    _executable(
-        checkout.parent / "tools",
-        "git",
-        """case "$1" in
+_GIT_SIGNER_STUB = """case "$1" in
 config)
   [[ "$*" == 'config --bool --get commit.gpgsign' ]]
   [[ "$FIXTURE_SIGNER" != missing ]]
@@ -197,19 +207,30 @@ commit-tree)
   ;;
 *) exit 90 ;;
 esac
-""",
-    )
+"""
 
+
+@pytest.mark.parametrize("mode", ["missing", "unavailable", "working"])
+def test_signed_pr_worker_checks_native_signing_before_bootstrap(
+    worker: tuple[Path, Path, dict[str, str]], mode: str
+) -> None:
+    checkout, _, environment = worker
+    environment["SDK_TESSL_REQUIRE_SIGNED_PR"] = "1"
+    environment["FIXTURE_SIGNER"] = mode
+    _executable(checkout.parent / "tools", "git", _GIT_SIGNER_STUB)
     result = _run(worker)
-    commands = Path(environment["PROOF_LOG"])
+    _assert_native_signing(result, Path(environment["PROOF_LOG"]), mode)
+    assert not list(checkout.parent.glob("scratch.*"))
+
+
+def _assert_native_signing(result: subprocess.CompletedProcess[str], commands: Path, mode: str) -> None:
     if mode == "working":
         assert result.returncode == 0, result.stderr
         assert commands.read_text(encoding="utf-8").splitlines()[:2] == ["signed-probe", "bootstrap"]
-    else:
-        assert result.returncode == 1
-        assert "requires a working native Git signer" in result.stderr
-        assert not commands.exists() or "bootstrap" not in commands.read_text(encoding="utf-8")
-    assert not list(checkout.parent.glob("scratch.*"))
+        return
+    assert result.returncode == 1
+    assert "requires a working native Git signer" in result.stderr
+    assert not commands.exists() or "bootstrap" not in commands.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("failure", [None, "signing", "sync"])
@@ -217,20 +238,30 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
     worker: tuple[Path, Path, dict[str, str]], failure: str | None
 ) -> None:
     checkout, _, environment = worker
-    for name in ("git", "ssh-keygen", "base64"):
-        target = shutil.which(name)
-        assert target is not None
-        (checkout.parent / "tools" / name).symlink_to(target)
+    key = _prepare_ssh_signer(checkout, environment)
+    config = checkout / ".git/config"
+    original_config = config.read_bytes()
+    _set_signer_environment(environment, key, failure)
+    result = _run(worker)
+    if failure:
+        _assert_signing_retry(worker, result, original_config, failure)
+    else:
+        _assert_dedicated_signer(checkout, key, environment, result)
+
+
+def _prepare_ssh_signer(checkout: Path, environment: dict[str, str]) -> Path:
+    _link_tools(checkout.parent / "tools", ("git", "ssh-keygen", "base64"))
     environment["GIT_CONFIG_NOSYSTEM"] = "1"
     environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
     key = checkout.parent / "fixture-key"
-    subprocess.run(
-        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
-        env=environment,
-        check=True,
-    )
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], env=environment, check=True)
     subprocess.run(["git", "init", "-q"], cwd=checkout, env=environment, check=True)
-    prior_settings = {
+    _configure_original_signer(checkout, key, environment)
+    return key
+
+
+def _configure_original_signer(checkout: Path, key: Path, environment: dict[str, str]) -> None:
+    settings = {
         "user.name": "Original signer",
         "user.email": "original@example.test",
         "user.signingkey": str(key),
@@ -238,10 +269,11 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
         "gpg.ssh.program": "ssh-keygen",
         "commit.gpgsign": "true",
     }
-    for setting, value in prior_settings.items():
+    for setting, value in settings.items():
         subprocess.run(["git", "config", "--local", setting, value], cwd=checkout, env=environment, check=True)
-    config = checkout / ".git/config"
-    original_config = config.read_bytes()
+
+
+def _set_signer_environment(environment: dict[str, str], key: Path, failure: str | None) -> None:
     if failure == "sync":
         environment["FAIL_SYNC"] = "1"
     environment["SDK_TESSL_REQUIRE_SIGNED_PR"] = "1"
@@ -250,25 +282,30 @@ def test_worker_provisions_dedicated_ssh_signer_without_leaking_into_checkout(
     environment["SDK_TESSL_SIGNING_NAME"] = "Fixture signer"
     environment["SDK_TESSL_SIGNING_EMAIL"] = "fixture@example.test"
 
-    result = _run(worker)
-    if failure:
-        assert result.returncode == 1, result.stderr
-        assert Path(environment["PROOF_LOG"]).exists() == (failure == "sync")
-        assert not list(checkout.parent.glob("scratch.*"))
-        assert config.read_bytes() == original_config
-        environment.pop("SDK_TESSL_SIGNING_KEY_B64")
-        environment.pop("FAIL_SYNC", None)
-        retry = _run(worker)
-        assert retry.returncode == 0, retry.stderr
-        assert config.read_bytes() == original_config
-        return
+
+def _assert_signing_retry(
+    worker: tuple[Path, Path, dict[str, str]], result: subprocess.CompletedProcess[str], original: bytes, failure: str
+) -> None:
+    checkout, _, environment = worker
+    config = checkout / ".git/config"
+    assert result.returncode == 1, result.stderr
+    assert Path(environment["PROOF_LOG"]).exists() == (failure == "sync")
+    assert not list(checkout.parent.glob("scratch.*"))
+    assert config.read_bytes() == original
+    environment.pop("SDK_TESSL_SIGNING_KEY_B64")
+    environment.pop("FAIL_SYNC", None)
+    retry = _run(worker)
+    assert retry.returncode == 0, retry.stderr
+    assert config.read_bytes() == original
+
+
+def _assert_dedicated_signer(
+    checkout: Path, key: Path, environment: dict[str, str], result: subprocess.CompletedProcess[str]
+) -> None:
     assert result.returncode == 0, result.stderr
     configured_key = Path(
         subprocess.check_output(
-            ["git", "config", "--get", "user.signingkey"],
-            cwd=checkout,
-            env=environment,
-            text=True,
+            ["git", "config", "--get", "user.signingkey"], cwd=checkout, env=environment, text=True
         ).strip()
     )
     assert not configured_key.is_relative_to(checkout)
@@ -287,3 +324,59 @@ def test_supplied_signer_requires_explicit_signed_delivery_mode(worker: tuple[Pa
     assert "and 1 when supplying a key" in result.stderr
     assert "synthetic-sentinel" not in result.stdout + result.stderr
     assert not Path(worker[2]["PROOF_LOG"]).exists()
+
+
+@pytest.mark.parametrize("nested", [True, False])
+@pytest.mark.parametrize(
+    ("project_ids", "exit_code"),
+    [
+        (("lab-workspace", "lab-project"), 0),
+        (("personal-workspace", "personal-project"), 1),
+        (("lab-workspace", "unrelated-project"), 1),
+        (("", ""), 1),
+    ],
+)
+def test_tessl_loop_checks_committed_project_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    project_ids: tuple[str, str],
+    exit_code: int,
+    nested: bool,
+) -> None:
+    _stub_loop_commands(monkeypatch, _loop_command_responses(project_ids, nested))
+    monkeypatch.setattr(preflight.sys, "argv", ["check-tessl-loop", "--revision", "origin/main", "--loop", "intake"])
+    assert preflight.main() == exit_code
+    _assert_loop_diagnostics(capsys, exit_code)
+
+
+def _stub_loop_commands(monkeypatch: pytest.MonkeyPatch, responses: dict[tuple[str, ...], str]) -> None:
+    def read_command(command: tuple[str, ...] | list[str], *, text: bool) -> str:
+        assert text
+        return responses[tuple(command)]
+
+    monkeypatch.setattr(preflight.subprocess, "check_output", read_command)
+
+
+def _loop_command_responses(project_ids: tuple[str, str], nested: bool) -> dict[tuple[str, ...], str]:
+    workspace_id, project_id = project_ids
+    loop = (
+        {"workspace": {"id": workspace_id}, "project": {"id": project_id}}
+        if nested
+        else {"workspaceId": workspace_id, "projectId": project_id}
+    )
+    return {
+        ("git", "rev-parse", "--verify", "--end-of-options", "origin/main^{commit}"): "0" * 40,
+        ("git", "show", f"{'0' * 40}:tessl.json"): json.dumps({"name": "skills-sdk-lab/skills-sdk"}),
+        ("tessl", "project", "list", "--workspace", "skills-sdk-lab", "--json"): json.dumps(
+            {"projects": [{"name": "skills-sdk", "workspaceId": "lab-workspace", "id": "lab-project"}]}
+        ),
+        ("tessl", "loop", "view", "intake", "--json"): json.dumps({"data": {"attributes": loop}}),
+    }
+
+
+def _assert_loop_diagnostics(capsys: pytest.CaptureFixture[str], exit_code: int) -> None:
+    captured = capsys.readouterr()
+    if exit_code:
+        assert "expected ('lab-workspace', 'lab-project') for skills-sdk-lab/skills-sdk" in captured.err
+    else:
+        assert "matches skills-sdk-lab/skills-sdk" in captured.out

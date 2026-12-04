@@ -6,12 +6,16 @@ from dataclasses import replace
 
 import pytest
 from test_codex_profile_binding import _SOURCE, _profile_plan
+from test_matched_comparison import _judgment
 from test_provider_call import _provider_request
 
 from skills_sdk.core.errors import ContractError
+from skills_sdk.evaluation.matched_calibration import _DimensionalCalibrationJudge
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.providers import ProviderAdapterComplete, execute_provider_call
-from skills_sdk.providers._codex_profile_adapter import _CodexProfiledCompleteAdapter
+from skills_sdk.providers._codex_profile_adapter import _CodexProfiledCompleteAdapter, _CodexProfiledJudgeAdapter
 from skills_sdk.providers._codex_profile_invocation import _compile_codex_profile
+from skills_sdk.providers.codex_profiles import CodexProfileSource
 
 _CONFIGURED = replace(_SOURCE, defaults_bytes=b'model_reasoning_effort = "low"')
 
@@ -29,37 +33,40 @@ def test_compile_applies_selected_settings_and_never_forwards_host_paths() -> No
     assert "localhost" not in repr(invocation)
 
 
+_NATIVE_MODEL_METADATA = {
+    "slug": "example-model:small",
+    "display_name": "Controlled native model",
+    "description": None,
+    "default_reasoning_level": None,
+    "supported_reasoning_levels": [{"effort": "low", "description": "Controlled effort"}],
+    "shell_type": "unified_exec",
+    "visibility": "list",
+    "supported_in_api": True,
+    "priority": 1,
+    "upgrade": None,
+    "availability_nux": None,
+    "model_messages": None,
+    "support_verbosity": False,
+    "default_verbosity": None,
+    "apply_patch_tool_type": None,
+    "web_search_tool_type": "text",
+    "truncation_policy": {"mode": "bytes", "limit": 10000},
+    "context_window": None,
+    "max_context_window": None,
+    "effective_context_window_percent": 95,
+    "experimental_supported_tools": [],
+    "input_modalities": ["text", "image"],
+    "include_skills_usage_instructions": False,
+    "include_plugin_usage_instructions": False,
+    "include_apps_usage_instructions": False,
+    "default_reasoning_summary": "none",
+}
+
+
 def test_native_models_response_preserves_null_metadata_through_public_adapter() -> None:
     from skills_sdk.providers.codex_profiles import CodexProfiledCompleteAdapter, compile_codex_profile
 
-    model = {
-        "slug": "example-model:small",
-        "display_name": "Controlled native model",
-        "description": None,
-        "default_reasoning_level": None,
-        "supported_reasoning_levels": [{"effort": "low", "description": "Controlled effort"}],
-        "shell_type": "unified_exec",
-        "visibility": "list",
-        "supported_in_api": True,
-        "priority": 1,
-        "upgrade": None,
-        "availability_nux": None,
-        "model_messages": None,
-        "support_verbosity": False,
-        "default_verbosity": None,
-        "apply_patch_tool_type": None,
-        "web_search_tool_type": "text",
-        "truncation_policy": {"mode": "bytes", "limit": 10000},
-        "context_window": None,
-        "max_context_window": None,
-        "effective_context_window_percent": 95,
-        "experimental_supported_tools": [],
-        "input_modalities": ["text", "image"],
-        "include_skills_usage_instructions": False,
-        "include_plugin_usage_instructions": False,
-        "include_apps_usage_instructions": False,
-        "default_reasoning_summary": "none",
-    }
+    model = _NATIVE_MODEL_METADATA
     source = replace(_CONFIGURED, catalogue_bytes=json.dumps({"models": [model]}).encode())
     plan = _profile_plan(source)
     invocation = compile_codex_profile(plan, source)
@@ -192,6 +199,10 @@ def test_drift_before_callback_blocks_and_during_callback_discards_result() -> N
     with pytest.raises(ContractError, match="model_profile_binding_changed"):
         asyncio.run(adapter.complete(request, None))
     assert len(driver.calls) == 1
+    _assert_complete_profile_recovers(changed)
+
+
+def _assert_complete_profile_recovers(changed: CodexProfileSource) -> None:
     recovered = _CodexProfiledCompleteAdapter(_profile_plan(changed), changed, _Driver())
     assert asyncio.run(recovered.complete(_request_for(recovered), None)).text == "controlled answer"
 
@@ -206,3 +217,65 @@ def test_profile_adapter_composes_with_public_provider_call_and_cleanup() -> Non
     assert driver.calls[0]["model"] == "example-model:small"
     assert "localhost" not in outcome.public_result.model_dump_json()
     assert "Controlled fixture instructions" not in outcome.public_result.model_dump_json()
+
+
+class _JudgeDriver:
+    def __init__(self, verdict: object) -> None:
+        self.verdict = verdict
+        self.calls = []
+        self.cleanups = 0
+        self.mutate = None
+
+    async def judge(self, invocation: object, inputs: object) -> object:
+        self.calls.append(invocation)
+        if self.mutate is not None:
+            self.mutate()
+        return self.verdict
+
+    async def cleanup(self) -> None:
+        self.cleanups += 1
+
+
+def test_profile_judge_uses_judge_parameters_and_existing_dimensional_validation() -> None:
+    plan = _with_judge_temperature(0.25)
+    driver = _JudgeDriver(_judgment(plan, "baseline", 4.0))
+    adapter = _CodexProfiledJudgeAdapter(plan, _CONFIGURED, driver)
+    assert adapter.identity == plan.lanes[0].judge
+    assert adapter.parameters.temperature == 0.25
+    wrapper = _DimensionalCalibrationJudge(adapter, plan.rubric)
+    verdict = asyncio.run(wrapper.judge(object()))
+    assert verdict.score == 0.8 and len(wrapper.judgments) == 1
+    _assert_judge_settings(driver)
+    asyncio.run(wrapper.cleanup())
+    assert driver.cleanups == 1
+    with pytest.raises(ContractError, match="model_profile_role_mismatch"):
+        _ = adapter.descriptor
+
+
+def _assert_judge_settings(driver: _JudgeDriver) -> None:
+    invocation = driver.calls[0]
+    assert invocation.binding.role == "judge"
+    assert json.loads(invocation.configuration_json)["temperature"] == 0.25
+
+
+def _with_judge_temperature(temperature: float) -> MatchedComparisonPlan:
+    data = _profile_plan(_CONFIGURED).model_dump(mode="json")
+    data["lanes"][0]["judge_parameters"]["temperature"] = temperature
+    return MatchedComparisonPlan.model_validate(data)
+
+
+@pytest.mark.parametrize("during", [False, True])
+def test_judge_drift_blocks_before_callback_or_discards_returned_verdict(during: bool) -> None:
+    plan = _profile_plan(_CONFIGURED)
+    driver = _JudgeDriver(_judgment(plan, "baseline", 4.0))
+    adapter = _CodexProfiledJudgeAdapter(plan, _CONFIGURED, driver)
+    changed = replace(_CONFIGURED, defaults_bytes=b'model_reasoning_effort = "high"')
+    if during:
+        driver.mutate = lambda: setattr(adapter, "source", changed)
+    else:
+        adapter.source = changed
+    with pytest.raises(ContractError, match="model_profile_binding_changed"):
+        asyncio.run(adapter.judge(object()))
+    assert len(driver.calls) == int(during)
+    corrected = _CodexProfiledJudgeAdapter(_profile_plan(changed), changed, _JudgeDriver(driver.verdict))
+    assert asyncio.run(corrected.judge(object())) == driver.verdict

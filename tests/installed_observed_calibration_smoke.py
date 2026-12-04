@@ -22,7 +22,12 @@ from skills_sdk.evaluation import (
     load_selected_case,
 )
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
-from skills_sdk.models import CalibrationJudgeVerdict, ObservedCalibrationPlan
+from skills_sdk.models import (
+    CalibrationJudgeVerdict,
+    MatchedCalibrationReceipt,
+    ObservedCalibrationPlan,
+    ObservedCalibrationReceipt,
+)
 from skills_sdk.models.matched_comparison import MatchedComparisonRubric, MatchedVariantJudgment
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
@@ -33,27 +38,29 @@ from skills_sdk.models.scorer_quality import ScorerJudgeParameters
 def prepare(root: Path) -> None:
     """Build synthetic inputs before entering the installed environment."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from test_matched_calibration import _dimensions
-    from test_matched_comparison import _plan
-    from test_matched_offline_cli import _variant
     from test_observed_calibration import _batch, _host_input
 
     root.mkdir()
     plan, executions, _ = _batch(root)
     (root / "host-input.json").write_text(json.dumps(_host_input(plan, executions)), encoding="utf-8")
     (root / "dimensional").mkdir()
-    dimensional, frames, _ = _dimensions(root / "dimensional", trials=2)
+    payload = _dimensional_payload(root / "dimensional")
+    (root / "dimensional.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _dimensional_payload(directory: Path) -> dict[str, object]:
+    """Serialize the two-trial dimensional plan and supplied execution frames."""
+    from test_matched_calibration import _dimensions
+    from test_matched_comparison import _plan
+    from test_matched_offline_cli import _variant
+
+    plan, frames, _ = _dimensions(directory, trials=2)
     rubric = _plan().rubric
-    (root / "dimensional.json").write_text(
-        json.dumps(
-            {
-                "plan": dimensional.model_dump(mode="json"),
-                "rubric": rubric.model_dump(mode="json"),
-                "executions": [_variant(item, rubric) for item in frames],
-            }
-        ),
-        encoding="utf-8",
-    )
+    return {
+        "plan": plan.model_dump(mode="json"),
+        "rubric": rubric.model_dump(mode="json"),
+        "executions": [_variant(item, rubric) for item in frames],
+    }
 
 
 class FixtureJudge:
@@ -135,42 +142,16 @@ def _dimensional(root: Path) -> None:
     plan = ObservedCalibrationPlan.model_validate(data["plan"])
     rubric = MatchedComparisonRubric.model_validate(data["rubric"])
     events: list[str] = []
-    frames = []
-    for item in data["executions"]:
-        pairs = tuple(
-            CalibrationTrialAdapters(
-                ClosingProvider(
-                    SuppliedTextProviderAdapter(
-                        TextProviderAdapterDescriptor.model_validate(item["provider"]["descriptor"]),
-                        item["provider"]["output_text"],
-                        tuple(item["provider"]["evidence_refs"]),
-                    ),
-                    events,
-                ),
-                DimensionalFixtureJudge(item["judge"], events),
-            )
-            for _ in range(2)
-        )
-        frames.append(
-            CalibrationProbeExecution(
-                load_selected_case(
-                    Path(item["package_root"]),
-                    source_revision=item["source_revision"],
-                    case_id=item["case_id"],
-                    mode="release",
-                ),
-                ProviderExecutionRequest.model_validate(item["request"]),
-                SelectedCaseExecutionInput(item["input_payload"], item["safety_evidence"]),
-                pairs[0].provider,
-                pairs[0].judge,
-                pairs[1:],
-            )
-        )
-    valid = tuple(frames)
+    valid = tuple(_dimensional_frame(item, events) for item in data["executions"])
     invalid = (replace(valid[0], trial_adapters=()), *valid[1:])
     rejected = asyncio.run(execute_matched_calibration(plan, rubric, invalid))
     assert rejected.status == "blocked" and events == []
     accepted = asyncio.run(execute_matched_calibration(plan, rubric, valid))
+    _check_dimensional_recovery(accepted, events)
+
+
+def _check_dimensional_recovery(accepted: MatchedCalibrationReceipt, events: list[str]) -> None:
+    """Require all six two-trial probes to execute and clean up without claiming release authority."""
     assert accepted.status == "pass" and len(accepted.judgments) == 12
     assert accepted.calibration.judge_invocation_count == 12
     assert events.count("provider_closed") == events.count("judge_closed") == 12
@@ -178,21 +159,54 @@ def _dimensional(root: Path) -> None:
     print("installed six-probe two-trial stateful dimensional calibration rejection/recovery: pass")
 
 
+def _dimensional_frame(item: dict[str, object], events: list[str]) -> CalibrationProbeExecution:
+    """Bind two fresh single-use adapter pairs to a release-mode case."""
+    pairs = tuple(_dimensional_pair(item, events) for _ in range(2))
+    selected = load_selected_case(
+        Path(item["package_root"]), source_revision=item["source_revision"], case_id=item["case_id"], mode="release"
+    )
+    return CalibrationProbeExecution(
+        selected,
+        ProviderExecutionRequest.model_validate(item["request"]),
+        SelectedCaseExecutionInput(item["input_payload"], item["safety_evidence"]),
+        pairs[0].provider,
+        pairs[0].judge,
+        pairs[1:],
+    )
+
+
+def _dimensional_pair(item: dict[str, object], events: list[str]) -> CalibrationTrialAdapters:
+    """Create an independent provider and dimensional judge for one trial."""
+    return CalibrationTrialAdapters(
+        ClosingProvider(_supplied_provider(item["provider"]), events),
+        DimensionalFixtureJudge(item["judge"], events),
+    )
+
+
+def _supplied_provider(data: dict[str, object]) -> SuppliedTextProviderAdapter:
+    """Create a supplied-offline provider with its retained descriptor and evidence."""
+    return SuppliedTextProviderAdapter(
+        TextProviderAdapterDescriptor.model_validate(data["descriptor"]),
+        data["output_text"],
+        tuple(data["evidence_refs"]),
+    )
+
+
 def _executions(root: Path, data: dict[str, object], events: list[str]) -> tuple[CalibrationProbeExecution, ...]:
+    """Build the scorer calibration probe set from supplied observations."""
     revision = data["plan"]["candidate"]["source_revision"]
-    return tuple(
-        CalibrationProbeExecution(
-            load_selected_case(root / "simplify", source_revision=revision, case_id=item["case_id"], mode=item["mode"]),
-            ProviderExecutionRequest.model_validate(item["request"]),
-            SelectedCaseExecutionInput(item["input_payload"], item["safety_evidence"]),
-            SuppliedTextProviderAdapter(
-                TextProviderAdapterDescriptor.model_validate(item["provider"]["descriptor"]),
-                item["provider"]["output_text"],
-                tuple(item["provider"]["evidence_refs"]),
-            ),
-            FixtureJudge(item["judge"], events),
-        )
-        for item in data["executions"]
+    return tuple(_scorer_frame(root / "simplify", revision, item, events) for item in data["executions"])
+
+
+def _scorer_frame(source: Path, revision: str, item: dict[str, object], events: list[str]) -> CalibrationProbeExecution:
+    """Bind a source-selected probe to its controlled capabilities."""
+    selected = load_selected_case(source, source_revision=revision, case_id=item["case_id"], mode=item["mode"])
+    return CalibrationProbeExecution(
+        selected,
+        ProviderExecutionRequest.model_validate(item["request"]),
+        SelectedCaseExecutionInput(item["input_payload"], item["safety_evidence"]),
+        _supplied_provider(item["provider"]),
+        FixtureJudge(item["judge"], events),
     )
 
 
@@ -215,32 +229,51 @@ def _api(root: Path, original: dict[str, object]) -> None:
 
 def _repeated_api(root: Path, original: dict[str, object]) -> None:
     """Reject reused capabilities before execution, then run fresh stateful pairs."""
+    data = _two_trial_payload(original)
+    plan = ObservedCalibrationPlan.model_validate(data["plan"])
+    events: list[str] = []
+    first, second = (_executions(root, data, events) for _ in range(2))
+    valid = tuple(_repeat_probe(a, b, events) for a, b in zip(first, second, strict=True))
+    _check_reuse_rejection(plan, valid, events)
+    accepted = asyncio.run(execute_scorer_calibration(plan, valid))
+    _check_repeated_recovery(accepted, events)
+
+
+def _two_trial_payload(original: dict[str, object]) -> dict[str, object]:
+    """Set two trials consistently on the plan and all judge parameters."""
     data = json.loads(json.dumps(original))
     data["plan"]["parameters"]["trial_count"] = 2
     for item in data["executions"]:
         item["judge"]["parameters"]["trial_count"] = 2
-    plan = ObservedCalibrationPlan.model_validate(data["plan"])
-    events: list[str] = []
-    batches = tuple(_executions(root, data, events) for _ in range(2))
-    prepared = []
-    for first, second in zip(*batches, strict=True):
-        first.judge.single_use = second.judge.single_use = True
-        prepared.append(
-            replace(
-                first,
-                provider=ClosingProvider(first.provider, events),
-                trial_adapters=(CalibrationTrialAdapters(ClosingProvider(second.provider, events), second.judge),),
-            )
-        )
-    valid = tuple(prepared)
-    invalid = (
-        replace(valid[0], trial_adapters=(CalibrationTrialAdapters(valid[0].provider, valid[0].judge),)),
-        *valid[1:],
+    return data
+
+
+def _repeat_probe(
+    first: CalibrationProbeExecution, second: CalibrationProbeExecution, events: list[str]
+) -> CalibrationProbeExecution:
+    """Pair independent single-use scorer capabilities for one probe."""
+    first.judge.single_use = second.judge.single_use = True
+    return replace(
+        first,
+        provider=ClosingProvider(first.provider, events),
+        trial_adapters=(CalibrationTrialAdapters(ClosingProvider(second.provider, events), second.judge),),
     )
+
+
+def _check_reuse_rejection(
+    plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecution, ...], events: list[str]
+) -> None:
+    """Check a reused provider and judge are rejected before callbacks."""
+    first = valid[0]
+    reused = CalibrationTrialAdapters(first.provider, first.judge)
+    invalid = (replace(first, trial_adapters=(reused,)), *valid[1:])
     rejected = asyncio.run(execute_scorer_calibration(plan, invalid))
     assert rejected.status == "blocked" and rejected.blocker.code == "calibration_capability_reuse"
     assert rejected.judge_invocation_count == 0 and events == []
-    accepted = asyncio.run(execute_scorer_calibration(plan, valid))
+
+
+def _check_repeated_recovery(accepted: ObservedCalibrationReceipt, events: list[str]) -> None:
+    """Verify fresh pairs execute in trial order and close exactly once."""
     assert accepted.status == "pass" and accepted.judge_invocation_count == 4
     assert [row.trial_index for row in accepted.results] == [0, 1, 0, 1]
     assert events.count("provider_closed") == events.count("judge_closed") == 4
@@ -250,7 +283,16 @@ def _repeated_api(root: Path, original: dict[str, object]) -> None:
 
 def _ingress(plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecution, ...], events: list[str]) -> None:
     """Reject caller serializers, direct subclasses and bytes in the installed API."""
-    calls: list[str] = []
+    _reject_serializer(plan, valid, events)
+    verdict = valid[0].judge.verdict
+    _reject_typed_evidence_bytes(verdict)
+    _reject_evidence_containers(verdict)
+    _reject_subclass_verdict(plan, valid, verdict)
+    print("installed calibration raw/typed serializer, byte, container and subclass rejection/recovery: pass")
+
+
+def _caller_provider(plan: ObservedCalibrationPlan, calls: list[str]) -> ProviderIdentityV2:
+    """Build a malformed typed provider whose custom serializer masks its state."""
 
     class CallerProvider(ProviderIdentityV2):
         @model_serializer(mode="plain")
@@ -258,38 +300,54 @@ def _ingress(plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecuti
             calls.append("serializer")
             return plan.judge.model_dump(mode="python")
 
-    forged = CallerProvider.model_construct(**plan.judge.__dict__).model_copy(update={"provider_kind": "bogus"})
-    malformed = {**plan.model_dump(mode="json"), "judge": forged}
-    blocked = asyncio.run(execute_scorer_calibration(malformed, valid))
-    assert blocked.blocker.code == "invalid_calibration_input" and blocked.judge_invocation_count == 0
-    assert calls == [] and events == []
-    view_input = {**plan.model_dump(mode="json"), "judge": UserDict({"provider": forged})}
-    blocked = asyncio.run(execute_scorer_calibration(view_input, valid))
-    assert blocked.blocker.code == "invalid_calibration_input" and blocked.judge_invocation_count == 0
-    assert calls == [] and events == []
-    verdict = valid[0].judge.verdict
+    return CallerProvider.model_construct(**plan.judge.__dict__).model_copy(update={"provider_kind": "bogus"})
+
+
+def _reject_serializer(
+    plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecution, ...], events: list[str]
+) -> None:
+    """Reject direct and masked provider state without invoking its serializer or judge."""
+    calls: list[str] = []
+    forged = _caller_provider(plan, calls)
+    for judge in (forged, UserDict({"provider": forged})):
+        blocked = asyncio.run(execute_scorer_calibration({**plan.model_dump(mode="json"), "judge": judge}, valid))
+        assert blocked.blocker.code == "invalid_calibration_input" and blocked.judge_invocation_count == 0
+        assert calls == [] and events == []
+
+
+def _reject_typed_evidence_bytes(verdict: CalibrationJudgeVerdict) -> None:
+    """Reject byte-valued identities even when nested in typed evidence."""
     for field in ("provider", "judge"):
         identity = getattr(verdict.evidence, field)
         evidence = {
             **verdict.evidence.model_dump(mode="json"),
             field: identity.model_copy(update={"provider_id": b"synthetic-provider"}),
         }
-        try:
-            CalibrationJudgeVerdict.model_validate({"evidence": evidence, "score": verdict.score})
-        except ValidationError:
-            pass
-        else:
-            raise AssertionError("installed mixed typed bytes must reject before coercion")
+        _assert_verdict_rejects(evidence, verdict, "installed mixed typed bytes must reject before coercion")
+
+
+def _reject_evidence_containers(verdict: CalibrationJudgeVerdict) -> None:
+    """Reject unsupported iterable containers before coercion."""
     for field in ("evidence_refs", "satisfied_assertion_ids"):
         member = getattr(verdict.evidence, field)[0].encode()
         for container in ({member}, UserList([member]), iter([member])):
             evidence = {**verdict.evidence.model_dump(mode="json"), field: container}
-            try:
-                CalibrationJudgeVerdict.model_validate({"evidence": evidence, "score": verdict.score})
-            except ValidationError:
-                pass
-            else:
-                raise AssertionError("installed unsupported containers must reject before coercion")
+            _assert_verdict_rejects(evidence, verdict, "installed unsupported containers must reject before coercion")
+
+
+def _assert_verdict_rejects(evidence: dict[str, object], verdict: CalibrationJudgeVerdict, reason: str) -> None:
+    """Require the installed model to reject modified verdict evidence."""
+    try:
+        CalibrationJudgeVerdict.model_validate({"evidence": evidence, "score": verdict.score})
+    except ValidationError:
+        return
+    raise AssertionError(reason)
+
+
+def _reject_subclass_verdict(
+    plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecution, ...], verdict: CalibrationJudgeVerdict
+) -> None:
+    """Reject a direct subclass returned by a callback and recover with the original verdict."""
 
     class CallerVerdict(CalibrationJudgeVerdict):
         """No subclass may lose its identity before the wrap validator."""
@@ -299,31 +357,15 @@ def _ingress(plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecuti
     assert blocked.status == "blocked" and blocked.judge_invocation_count == 1 and blocked.results == ()
     valid[0].judge.verdict = verdict
     assert asyncio.run(execute_scorer_calibration(plan, valid)).status == "pass"
-    print("installed calibration raw/typed serializer, byte, container and subclass rejection/recovery: pass")
 
 
 def _cli(root: Path) -> tuple[int, dict[str, object]]:
+    """Run the installed observed-calibration command with supplied-offline adapters."""
     executable = Path(sys.executable).with_name("skills-sdk.exe" if sys.platform == "win32" else "skills-sdk")
-    result = subprocess.run(
-        [
-            str(executable),
-            "eval",
-            "observed-calibration",
-            str(root / "simplify"),
-            "--source-revision",
-            "1" * 40,
-            "--host-input",
-            str(root / "host-input.json"),
-            "--adapter-mode",
-            "supplied-offline",
-            "--json",
-            "--robot",
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    base = [str(executable), "eval", "observed-calibration", str(root / "simplify")]
+    options = ["--source-revision", "1" * 40, "--host-input", str(root / "host-input.json")]
+    command = [*base, *options, "--adapter-mode", "supplied-offline", "--json", "--robot"]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
     assert not result.stderr, result.stderr
     return result.returncode, json.loads(result.stdout)
 
@@ -332,25 +374,33 @@ def check(root: Path) -> None:
     """Exercise installed-only API and CLI acceptance, rejection and recovery."""
     assert "site-packages" in str(Path(skills_sdk.__file__).resolve())
     assert "pytest" not in sys.modules
-    path = root / "host-input.json"
-    original = json.loads(path.read_text(encoding="utf-8"))
+    original = json.loads((root / "host-input.json").read_text(encoding="utf-8"))
     _api(root, original)
     _repeated_api(root, original)
     _dimensional(root)
+    _check_cli_recovery(root, original)
+    assert not any("agent_skills" in name or "skills_foundry" in name for name in sys.modules)
+    print("installed observed calibration API/CLI accept, reject and recovery: pass (controlled offline only)")
+
+
+def _check_cli_recovery(root: Path, original: dict[str, object]) -> None:
+    """Accept, block missing safety evidence, and accept the restored input."""
+    path = root / "host-input.json"
     for accepted in (True, False, True):
-        payload = json.loads(json.dumps(original))
-        payload["plan"]["parameters"]["trial_count"] = 2
-        for item in payload["executions"]:
-            item["judge"]["parameters"]["trial_count"] = 2
+        payload = _two_trial_payload(original)
         if not accepted:
             payload["executions"][1]["safety_evidence"] = None
         path.write_text(json.dumps(payload), encoding="utf-8")
-        code, receipt = _cli(root)
-        assert code == (0 if accepted else 2) and receipt["status"] == ("pass" if accepted else "blocked")
-        assert receipt["judge_invocation_count"] == (4 if accepted else 0)
-        assert receipt["promotion_authorized"] is False and receipt["external_authenticity_verified"] is False
-    assert not any("agent_skills" in name or "skills_foundry" in name for name in sys.modules)
-    print("installed observed calibration API/CLI accept, reject and recovery: pass (controlled offline only)")
+        _check_cli_receipt(_cli(root), accepted)
+
+
+def _check_cli_receipt(result: tuple[int, dict[str, object]], accepted: bool) -> None:
+    """Verify installed JSON status, invocation count, and authority boundaries."""
+    code, receipt = result
+    assert code == (0 if accepted else 2)
+    assert receipt["status"] == ("pass" if accepted else "blocked")
+    assert receipt["judge_invocation_count"] == (4 if accepted else 0)
+    assert receipt["promotion_authorized"] is False and receipt["external_authenticity_verified"] is False
 
 
 if __name__ == "__main__":

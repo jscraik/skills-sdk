@@ -5,74 +5,43 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from skills_sdk.cli.matched_fixtures import _batch, _object, _variant
+from skills_sdk.cli.matched_fixtures import _FixtureJudge as _FixtureJudge
+from skills_sdk.cli.matched_fixtures import _FixtureProvider as _FixtureProvider
+
 if TYPE_CHECKING:
-    from skills_sdk.evaluation.matched_admission import MatchedTrialAdapters, MatchedVariantExecution
-    from skills_sdk.evaluation.matched_calibration import DimensionalJudgeInput
-    from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext
-    from skills_sdk.models.matched_comparison import MatchedVariantJudgment
-    from skills_sdk.models.provider import ProviderIdentityV2
-    from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
-    from skills_sdk.models.provider_execution import ProviderExecutionRequest
-    from skills_sdk.models.scorer_quality import ScorerJudgeParameters
-    from skills_sdk.providers import JsonValue, ProviderAdapterComplete
-    from skills_sdk.providers.types import ProviderAdapterStreamItem
+    from skills_sdk.evaluation.live_selected_case import SelectedCaseJudgeAdapter
+    from skills_sdk.evaluation.matched_admission import (
+        MatchedCaseExecution,
+        MatchedProviderAdapter,
+        MatchedVariantExecution,
+    )
+    from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution, CalibrationTrialAdapters
+    from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
+    from skills_sdk.models.matched_execution import MatchedExecutionReceipt
+    from skills_sdk.models.matched_feedback import MatchedCloudRegressionReceipt, MatchedRegressionReceipt
+    from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt
+    from skills_sdk.models.safety import PackageSafetyBlocker
 
 
-@dataclass(frozen=True, slots=True)
-class _FixtureJudge:
-    identity: ProviderIdentityV2
-    parameters: ScorerJudgeParameters
-    judgment: MatchedVariantJudgment
-
-    async def judge(self, inputs: DimensionalJudgeInput) -> object:
-        """Return explicit fixture evidence, not external model authenticity."""
-        del inputs
-        return self.judgment
-
-    async def cleanup(self) -> None:
-        """The fixture owns no external resources."""
-
-
-@dataclass(frozen=True, slots=True)
-class _FixtureProvider:
-    """Expose supplied text through the descriptor-selected offline protocol."""
-
-    descriptor: TextProviderAdapterDescriptor
-    parameters: ScorerJudgeParameters
-    text: str
-    evidence_refs: tuple[str, ...]
-
-    async def complete(self, request: ProviderExecutionRequest, input_payload: JsonValue) -> ProviderAdapterComplete:
-        """Return supplied output without invoking an external model."""
-        from skills_sdk.providers import ProviderAdapterComplete
-
-        del request, input_payload
-        return ProviderAdapterComplete(text=self.text, evidence_refs=self.evidence_refs)
-
-    async def stream(
-        self, request: ProviderExecutionRequest, input_payload: JsonValue
-    ) -> AsyncIterator[ProviderAdapterStreamItem]:
-        """Yield bounded Unicode chunks and terminal evidence on demand."""
-        from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, ProviderAdapterChunk, ProviderAdapterTerminal
-
-        del request, input_payload
-
-        async def events() -> AsyncIterator[ProviderAdapterStreamItem]:
-            # UTF-8 uses at most four bytes per character; do not split encoded characters.
-            characters = DEFAULT_PROVIDER_CALL_LIMITS.chunk_bytes // 4
-            for offset in range(0, len(self.text), characters):
-                yield ProviderAdapterChunk(text=self.text[offset : offset + characters])
-            yield ProviderAdapterTerminal(evidence_refs=self.evidence_refs)
-
-        return events()
-
-    async def cleanup(self) -> None:
-        """The fixture owns no external resources."""
+type _OfflineReceipt = (
+    MatchedCalibrationReceipt
+    | MatchedExecutionReceipt
+    | MatchedCloudExecutionReceipt
+    | MatchedCloudRegressionReceipt
+    | MatchedRegressionReceipt
+)
+type _FeedbackService = Callable[
+    [object, tuple[object, ...], object, tuple[object, object], tuple[MatchedCaseExecution, ...]],
+    Awaitable[MatchedCloudRegressionReceipt | MatchedRegressionReceipt],
+]
+_FEEDBACK_COMMANDS = frozenset({"matched-regression", "matched-cloud-regression"})
+_NULL_CALIBRATION = None, None
 
 
 def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -91,214 +60,129 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
         parser.add_argument("--robot", action="store_true")
 
 
-def _object(raw: object, fields: set[str]) -> dict[str, object]:
-    if not isinstance(raw, dict) or set(raw) != fields:
-        raise ValueError("offline matched input requires exact members")
-    return raw
-
-
-def _plugin_context(raw: object) -> PluginExecutionContext:
-    """Parse explicit host capabilities separately from portable matched receipts."""
-    from skills_sdk.evaluation import PluginExecutionContext
-    from skills_sdk.models import PluginPackageValidation, PluginPreExecutionSafetyEvidence, PluginValidationPolicy
-
-    data = _object(
-        raw,
-        {
-            "root",
-            "validation",
-            "driver_skill_path",
-            "selected_skill_paths",
-            "reference_paths",
-            "policy",
-            "safety_evidence",
-        },
-    )
-    if any(type(data[key]) is not str or not data[key] for key in ("root", "driver_skill_path")):
-        raise ValueError("offline plugin source selection is invalid")
-    for key, maximum in (("selected_skill_paths", 9), ("reference_paths", 64)):
-        if type(data[key]) is not list or len(data[key]) > maximum or any(type(path) is not str for path in data[key]):
-            raise ValueError("offline plugin document selection is invalid")
-    return PluginExecutionContext(
-        root=Path(data["root"]),
-        validation=PluginPackageValidation.model_validate(data["validation"]),
-        driver_skill_path=data["driver_skill_path"],
-        selected_skill_paths=tuple(data["selected_skill_paths"]),
-        reference_paths=tuple(data["reference_paths"]),
-        policy=PluginValidationPolicy.model_validate(data["policy"]),
-        safety_evidence=PluginPreExecutionSafetyEvidence.model_validate(data["safety_evidence"]),
-    )
-
-
-def _variant(raw: object, *, matched: bool = False) -> MatchedVariantExecution:
-    from skills_sdk.evaluation import load_selected_case
-    from skills_sdk.evaluation.matched_admission import MatchedTrialAdapters, MatchedVariantExecution
-    from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
-    from skills_sdk.models.matched_comparison import MatchedVariantJudgment
-    from skills_sdk.models.provider import ProviderIdentityV2
-    from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
-    from skills_sdk.models.provider_execution import ProviderExecutionRequest
-    from skills_sdk.models.scorer_quality import ScorerJudgeParameters
-    from skills_sdk.providers import JsonValue
-
-    item = _object(
-        raw,
-        {
-            "package_root",
-            "source_revision",
-            "case_id",
-            "request",
-            "input_payload",
-            "safety_evidence",
-            "provider",
-            "judge",
-        }
-        | ({"plugin_context"} if matched else set()),
-    )
-    if any(not isinstance(item[key], str) or not item[key] for key in ("package_root", "source_revision", "case_id")):
-        raise ValueError("offline matched source selection is invalid")
-    definition = load_selected_case(
-        Path(item["package_root"]), source_revision=item["source_revision"], case_id=item["case_id"], mode="release"
-    )
-    provider = _object(item["provider"], {"descriptor", "parameters", "output_text", "evidence_refs"})
-    judge = _object(item["judge"], {"identity", "parameters", "judgment"})
-    if not isinstance(provider["output_text"], str) or not isinstance(provider["evidence_refs"], list):
-        raise ValueError("offline provider fixture is invalid")
-    provider_parameters = ScorerJudgeParameters.model_validate(provider["parameters"])
-    judge_parameters = ScorerJudgeParameters.model_validate(judge["parameters"])
-    if matched and provider_parameters.trial_count * 20 > 128:
-        raise ValueError("offline matched trial allocation exceeds the lane callback bound")
-
-    def adapters() -> MatchedTrialAdapters:
-        return MatchedTrialAdapters(
-            _FixtureProvider(
-                TextProviderAdapterDescriptor.model_validate(provider["descriptor"]),
-                provider_parameters,
-                provider["output_text"],
-                tuple(provider["evidence_refs"]),
-            ),
-            _FixtureJudge(
-                ProviderIdentityV2.model_validate(judge["identity"]),
-                judge_parameters,
-                MatchedVariantJudgment.model_validate(judge["judgment"]),
-            ),
-        )
-
-    first = adapters()
-    return MatchedVariantExecution(
-        definition,
-        ProviderExecutionRequest.model_validate(item["request"]),
-        SelectedCaseExecutionInput(cast(JsonValue, item["input_payload"]), item["safety_evidence"]),
-        first.provider,
-        first.judge,
-        _plugin_context(item["plugin_context"]) if matched else None,
-        tuple(adapters() for _ in range(provider_parameters.trial_count - 1)) if matched else (),
-    )
-
-
-def _batch(raw: object) -> tuple[object, ...]:
-    from skills_sdk.evaluation.matched_admission import MatchedCaseExecution
-
-    if not isinstance(raw, list) or len(raw) != 10:
-        raise ValueError("offline matched execution requires exactly ten pairs")
-    pairs = tuple(_object(item, {"baseline", "candidate"}) for item in raw)
-    return tuple(
-        MatchedCaseExecution(_variant(pair["baseline"], matched=True), _variant(pair["candidate"], matched=True))
-        for pair in pairs
-    )
-
-
-async def _execute(command: str, raw: object) -> object:
+async def _execute(command: str, raw: object) -> _OfflineReceipt:
     """Validate supplied fixtures and dispatch the requested matched evaluation."""
-    from dataclasses import replace
-
-    from skills_sdk.evaluation import (
-        execute_matched_calibration,
-        execute_matched_cloud,
-        execute_matched_cloud_regression,
-        execute_matched_lane,
-        execute_matched_regression,
-    )
-    from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution, CalibrationTrialAdapters
-    from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
-
     if command == "matched-calibration":
-        fields = {"plan", "rubric", "executions"}
-        if type(raw) is dict and "profiles" in raw:
-            fields |= {"profiles", "profile_plan"}
-        data = _object(raw, fields)
-        if not isinstance(data["executions"], list) or not 2 <= len(data["executions"]) <= 64:
-            raise ValueError("offline matched calibration requires bounded probes")
-        plan = ObservedCalibrationPlan.model_validate(data["plan"])
-        variants = tuple(_variant(item) for item in data["executions"])
-        frames = tuple(
-            CalibrationProbeExecution(
-                item.definition,
-                item.request,
-                item.inputs,
-                item.provider,
-                item.judge,
-                tuple(
-                    CalibrationTrialAdapters(replace(item.provider), replace(item.judge))
-                    for _ in range(plan.parameters.trial_count - 1)
-                ),
-            )
-            for item in variants
-        )
-        if "profiles" in data:
-            from skills_sdk.cli.matched_profiles import _profile_calibration
-
-            frames = _profile_calibration(frames, data["profile_plan"], data["profiles"])
-        return await execute_matched_calibration(plan, data["rubric"], frames)
-    fields = {"plan", "calibrations", "executions"}
-    if command == "matched-cloud":
-        fields = {"handoff", "calibrations", "executions"}
-    elif command in {"matched-regression", "matched-cloud-regression"}:
-        fields |= {"initial", "assignments"}
-    if type(raw) is dict and "profiles" in raw:
-        fields |= {"profiles"}
-    data = _object(raw, fields)
-    if not isinstance(data["calibrations"], list) or len(data["calibrations"]) != 2:
-        raise ValueError("both offline calibration receipts are required")
-    calibrations = tuple(data["calibrations"])
+        return await _execute_calibration(raw)
+    data = _execution_mapping(command, raw)
+    calibrations = _calibration_pair(data["calibrations"])
     batch = _batch(data["executions"])
     if "profiles" in data:
-        from skills_sdk.cli.matched_profiles import _profile_batch
-        from skills_sdk.models.matched_handoff import MatchedCloudHandoff
+        batch = _profiled_batch(command, batch, data)
+    return await _dispatch_execution(command, data, calibrations, batch)
 
-        profile_plan = (
-            MatchedCloudHandoff.model_validate(data["handoff"]).cloud_plan
-            if command == "matched-cloud"
-            else data["plan"]
-        )
-        batch = _profile_batch(batch, profile_plan, data["profiles"])
+
+def _execution_mapping(command: str, raw: object) -> dict[str, object]:
+    fields = {"calibrations", "executions", "handoff" if command == "matched-cloud" else "plan"}
+    if command in _FEEDBACK_COMMANDS:
+        fields.update(("initial", "assignments"))
+    if type(raw) is dict and "profiles" in raw:
+        fields.add("profiles")
+    return _object(raw, fields)
+
+
+def _calibration_pair(raw: object) -> tuple[object, object]:
+    if not isinstance(raw, list) or len(raw) != 2:
+        raise ValueError("both offline calibration receipts are required")
+    return raw[0], raw[1]
+
+
+def _profiled_batch(
+    command: str, batch: tuple[MatchedCaseExecution, ...], data: dict[str, object]
+) -> tuple[MatchedCaseExecution, ...]:
+    from skills_sdk.cli.matched_profiles import _profile_batch
+    from skills_sdk.models.matched_handoff import MatchedCloudHandoff
+
+    plan = (
+        MatchedCloudHandoff.model_validate(data["handoff"]).cloud_plan if command == "matched-cloud" else data["plan"]
+    )
+    return _profile_batch(batch, plan, data["profiles"])
+
+
+async def _dispatch_execution(
+    command: str, data: dict[str, object], calibrations: tuple[object, object], batch: tuple[MatchedCaseExecution, ...]
+) -> _OfflineReceipt:
+    from skills_sdk.evaluation import execute_matched_cloud, execute_matched_lane
+
     if command == "matched-cloud":
         return await execute_matched_cloud(data["handoff"], calibrations, batch)
-    if command in {"matched-regression", "matched-cloud-regression"}:
-        if not isinstance(data["assignments"], list) or len(data["assignments"]) > 10:
-            raise ValueError("offline feedback ownership is invalid")
-        service = execute_matched_regression if command == "matched-regression" else execute_matched_cloud_regression
-        return await service(data["initial"], tuple(data["assignments"]), data["plan"], calibrations, batch)
+    if command in _FEEDBACK_COMMANDS:
+        assignments = _feedback_assignments(data["assignments"])
+        service = _feedback_service(command)
+        return await service(data["initial"], assignments, data["plan"], calibrations, batch)
     return await execute_matched_lane(data["plan"], "local", calibrations, batch)
 
 
-async def _invalid(command: str) -> object:
-    from skills_sdk.evaluation import (
-        execute_matched_calibration,
-        execute_matched_cloud,
-        execute_matched_cloud_regression,
-        execute_matched_lane,
-        execute_matched_regression,
-    )
+def _feedback_assignments(raw: object) -> tuple[object, ...]:
+    if not isinstance(raw, list) or len(raw) > 10:
+        raise ValueError("offline feedback ownership is invalid")
+    return tuple(raw)
+
+
+def _feedback_service(command: str) -> _FeedbackService:
+    from skills_sdk.evaluation import execute_matched_cloud_regression, execute_matched_regression
+
+    return execute_matched_regression if command == "matched-regression" else execute_matched_cloud_regression
+
+
+async def _execute_calibration(raw: object) -> MatchedCalibrationReceipt:
+    from skills_sdk.evaluation import execute_matched_calibration
+    from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
+
+    data = _calibration_mapping(raw)
+    plan = ObservedCalibrationPlan.model_validate(data["plan"])
+    variants = tuple(_variant(item) for item in cast(list[object], data["executions"]))
+    frames = tuple(_calibration_frame(item, plan.parameters.trial_count) for item in variants)
+    if "profiles" in data:
+        frames = _profiled_calibration(frames, data)
+    return await execute_matched_calibration(plan, data["rubric"], frames)
+
+
+def _calibration_mapping(raw: object) -> dict[str, object]:
+    fields = {"plan", "rubric", "executions"}
+    if type(raw) is dict and "profiles" in raw:
+        fields.update(("profiles", "profile_plan"))
+    data = _object(raw, fields)
+    executions = data["executions"]
+    if not isinstance(executions, list) or not 2 <= len(executions) <= 64:
+        raise ValueError("offline matched calibration requires bounded probes")
+    return data
+
+
+def _calibration_frame(item: MatchedVariantExecution, trial_count: int) -> CalibrationProbeExecution:
+    from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution
+
+    judge = cast("SelectedCaseJudgeAdapter", item.judge)
+    trials = tuple(_fresh_calibration_trial(item) for _ in range(trial_count - 1))
+    return CalibrationProbeExecution(item.definition, item.request, item.inputs, item.provider, judge, trials)
+
+
+def _fresh_calibration_trial(item: MatchedVariantExecution) -> CalibrationTrialAdapters:
+    from skills_sdk.evaluation.observed_calibration import CalibrationTrialAdapters
+
+    provider = replace(cast("_FixtureProvider", item.provider))
+    judge = replace(cast("_FixtureJudge", item.judge))
+    return CalibrationTrialAdapters(cast("MatchedProviderAdapter", provider), cast("SelectedCaseJudgeAdapter", judge))
+
+
+def _profiled_calibration(
+    frames: tuple[CalibrationProbeExecution, ...], data: dict[str, object]
+) -> tuple[CalibrationProbeExecution, ...]:
+    from skills_sdk.cli.matched_profiles import _profile_calibration
+
+    return _profile_calibration(frames, data["profile_plan"], data["profiles"])
+
+
+async def _invalid(command: str) -> _OfflineReceipt:
+    from skills_sdk.evaluation import execute_matched_calibration, execute_matched_cloud, execute_matched_lane
 
     if command == "matched-calibration":
         return await execute_matched_calibration(None, None, ())
     if command == "matched-cloud":
-        return await execute_matched_cloud(None, (None, None), ())
-    if command in {"matched-regression", "matched-cloud-regression"}:
-        service = execute_matched_regression if command == "matched-regression" else execute_matched_cloud_regression
-        return await service(None, (), None, (None, None), ())
-    return await execute_matched_lane(None, "local", (None, None), ())
+        return await execute_matched_cloud(None, _NULL_CALIBRATION, ())
+    if command in _FEEDBACK_COMMANDS:
+        return await _feedback_service(command)(None, (), None, _NULL_CALIBRATION, ())
+    return await execute_matched_lane(None, "local", _NULL_CALIBRATION, ())
 
 
 def run(arguments: argparse.Namespace, read_input: Callable[[Path], bytes], pairs: Callable[..., object]) -> int:
@@ -310,15 +194,24 @@ def run(arguments: argparse.Namespace, read_input: Callable[[Path], bytes], pair
         receipt = asyncio.run(_execute(arguments.eval_command, raw))
     except (ContractError, OSError, RecursionError, TypeError, ValueError):
         receipt = asyncio.run(_invalid(arguments.eval_command))
+    _emit(arguments, receipt)
+    return 0 if receipt.status in {"pass", "completed", "closed"} else 2
+
+
+def _emit(arguments: argparse.Namespace, receipt: _OfflineReceipt) -> None:
     if arguments.json_output:
         print(json.dumps(receipt.model_dump(mode="json"), sort_keys=True))
-    else:
-        print(f"{arguments.eval_command}: {receipt.status} (supplied-offline callbacks; no external authenticity)")
-        blocker = getattr(receipt, "blocker", None)
-        if blocker is None:
-            blocker = getattr(getattr(receipt, "execution", None), "blocker", None)
-        if blocker is None:
-            blocker = getattr(getattr(receipt, "feedback", None), "blocker", None)
-        if blocker is not None:
-            print(f"  {blocker.code}: {blocker.message}")
-    return 0 if receipt.status in {"pass", "completed", "closed"} else 2
+        return
+    print(f"{arguments.eval_command}: {receipt.status} (supplied-offline callbacks; no external authenticity)")
+    blocker = _receipt_blocker(receipt)
+    if blocker is not None:
+        print(f"  {blocker.code}: {blocker.message}")
+
+
+def _receipt_blocker(receipt: _OfflineReceipt) -> PackageSafetyBlocker | None:
+    blocker = getattr(receipt, "blocker", None)
+    if blocker is None:
+        blocker = getattr(getattr(receipt, "execution", None), "blocker", None)
+    if blocker is None:
+        blocker = getattr(getattr(receipt, "feedback", None), "blocker", None)
+    return blocker

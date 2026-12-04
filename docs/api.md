@@ -1239,47 +1239,17 @@ context assertions demonstrate the input contract; they are not verified rights
 or provenance evidence for a real package.
 
 ```python
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from examples.inventory_contract import demonstrate_normalization
 
-from skills_sdk.intake import normalize_standalone_skill_package
-from skills_sdk.models import PluginNormalizationMetadata, SkillPackageIntakeContext
-
-context = SkillPackageIntakeContext.model_validate({
-    "source_repository": "jscraik/skills-sdk",
-    "source_revision": "0" * 40,
-    "source_path": "tests/fixtures/synthetic-skill",
-    "source_kind": "git",
-    "owner": {
-        "owner": "sdk-tests",
-        "maintainer": "sdk-tests",
-        "ownership_state": "canonical",
-        "rights": {
-            "basis": "authored",
-            "license": "Apache-2.0",
-            "evidence_ref": "tests/fixtures/synthetic-skill/SKILL.md",
-        },
-    },
-    "checks": {
-        "identity": True, "provenance": True,
-        "rights": True, "owner_unchanged": True,
-    },
-})
-with TemporaryDirectory(prefix="sdk-normalization-example-") as folder:
-    receipt = normalize_standalone_skill_package(
-        Path(context.source_path),
-        Path(folder).resolve() / "example-plugin",
-        context,
-        PluginNormalizationMetadata(
-            name="example-plugin", version="1.0.0",
-            description="A synthetic single-skill plugin.",
-        ),
-    )
-    if receipt.status == "blocked":
-        print(receipt.blocker.code)
-    else:
-        print(receipt.status, receipt.plugin_validation.candidate.content_sha256)
-        assert receipt.release_ready is False
+receipt = demonstrate_normalization()
+if receipt.status == "blocked":
+    assert receipt.blocker is not None
+    print(receipt.blocker.code)
+else:
+    assert receipt.plugin_validation is not None
+    assert receipt.plugin_validation.candidate is not None
+    print(receipt.status, receipt.plugin_validation.candidate.content_sha256)
+    assert receipt.release_ready is False
 ```
 
 Expected output starts with `prepared` followed by the captured plugin digest.

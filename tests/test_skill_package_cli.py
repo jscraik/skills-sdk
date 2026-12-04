@@ -1,3 +1,5 @@
+"""Exercise package CLI exits, result rendering and lightweight discovery."""
+
 from __future__ import annotations
 
 import json
@@ -7,6 +9,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from skills_sdk.cli.main import main
 
 REVISION = "1" * 40
 
@@ -20,23 +24,18 @@ def _skill(root: Path, *, name: str) -> Path:
     return root
 
 
-def _run(command: str, root: Path) -> subprocess.CompletedProcess[str]:
+def _run_cli(arguments: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "skills_sdk.cli.main",
-            command,
-            str(root),
-            "--source-revision",
-            REVISION,
-            "--json",
-            "--robot",
-        ],
+        [sys.executable, "-m", "skills_sdk.cli.main", *arguments],
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
+
+
+def _run(command: str, root: Path, *, revision: str = REVISION) -> subprocess.CompletedProcess[str]:
+    return _run_cli([command, str(root), "--source-revision", revision, "--json", "--robot"])
 
 
 def test_validate_and_build_commands_return_structured_success(tmp_path: Path) -> None:
@@ -67,12 +66,7 @@ def test_validate_and_build_commands_return_typed_blocker_exit(tmp_path: Path) -
 def test_human_output_includes_blocker_details(tmp_path: Path, command: str) -> None:
     root = _skill(tmp_path / "fixture-skill", name="wrong-name")
 
-    completed = subprocess.run(
-        [sys.executable, "-m", "skills_sdk.cli.main", command, str(root), "--source-revision", REVISION],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    completed = _run_cli([command, str(root), "--source-revision", REVISION])
 
     assert completed.returncode == 2
     assert "name_mismatch: skill name must match the package directory [SKILL.md]" in completed.stdout
@@ -81,22 +75,7 @@ def test_human_output_includes_blocker_details(tmp_path: Path, command: str) -> 
 def test_invalid_source_revision_returns_structured_blocker(tmp_path: Path) -> None:
     root = _skill(tmp_path / "fixture-skill", name="fixture-skill")
 
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "skills_sdk.cli.main",
-            "validate",
-            str(root),
-            "--source-revision",
-            "BAD",
-            "--json",
-            "--robot",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    completed = _run("validate", root, revision="BAD")
 
     assert completed.returncode == 2
     payload = json.loads(completed.stdout)
@@ -108,12 +87,7 @@ def test_invalid_source_revision_returns_structured_blocker(tmp_path: Path) -> N
 def test_missing_source_revision_returns_structured_blocker(tmp_path: Path, command: str) -> None:
     root = _skill(tmp_path / "fixture-skill", name="fixture-skill")
 
-    completed = subprocess.run(
-        [sys.executable, "-m", "skills_sdk.cli.main", command, str(root), "--json", "--robot"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    completed = _run_cli([command, str(root), "--json", "--robot"])
 
     assert completed.returncode == 2
     payload = json.loads(completed.stdout)
@@ -128,6 +102,7 @@ def test_missing_source_revision_returns_structured_blocker(tmp_path: Path, comm
         (["--help"], 0),
         (["inventory"], 3),
         (["validate-plugin", "--help"], 0),
+        (["eval", "selected-case", "--help"], 0),
     ],
 )
 def test_reserved_routes_do_not_import_validation_dependencies(
@@ -139,25 +114,47 @@ def test_reserved_routes_do_not_import_validation_dependencies(
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join((str(tmp_path), environment.get("PYTHONPATH", "")))
 
-    completed = subprocess.run(
-        [sys.executable, "-m", "skills_sdk.cli.main", *arguments],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
+    completed = _run_cli(arguments, env=environment)
 
     assert completed.returncode == expected_code, completed.stderr
     assert "validation dependency imported" not in completed.stderr
 
 
 def test_robot_help_describes_the_reserved_no_op_contract() -> None:
-    completed = subprocess.run(
-        [sys.executable, "-m", "skills_sdk.cli.main", "validate", "--help"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    completed = _run_cli(["validate", "--help"])
 
     assert completed.returncode == 0
     assert "reserve the prompt-free automation contract" in completed.stdout
+
+
+def test_help_exposes_boundary_only_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    """Expose command boundaries without optional contract field details."""
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--help"])
+
+    assert exc_info.value.code == 0
+    output = capsys.readouterr().out
+    assert "Portable lifecycle contracts" in output
+    assert "inventory" in output
+    assert "tessl" in output
+    assert "candidate_content_sha256" not in output
+
+
+def test_optional_contract_detail_is_loaded_by_explicit_command_help(capsys: pytest.CaptureFixture[str]) -> None:
+    """Load command-specific help only when the caller requests it."""
+    with pytest.raises(SystemExit) as exc_info:
+        main(["inventory", "--help"])
+
+    assert exc_info.value.code == 0
+    output = capsys.readouterr().out
+    assert "discovery-only" in output
+    assert "candidate_content_sha256" not in output
+
+
+def test_version_is_available(capsys: pytest.CaptureFixture[str]) -> None:
+    """Report the SDK version without requiring a package input."""
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--version"])
+
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "skills-sdk 0.1.0"

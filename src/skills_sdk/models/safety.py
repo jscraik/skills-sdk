@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Annotated, Literal
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Annotated, Literal, TypeGuard
 
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator, model_validator
 
@@ -58,56 +59,58 @@ def _public_text_is_redaction_safe(value: str) -> bool:
     )
 
 
-def _normalize_nested_models(
-    value: object,
-    active_container_ids: set[int] | None = None,
-    depth: int = 0,
-) -> object:
+def _check_depth(depth: int) -> None:
     if depth > _MAX_SAFETY_INPUT_NESTING_DEPTH:
         raise ValueError("safety public fields exceed the maximum JSON nesting depth")
+
+
+@contextmanager
+def _track_container(value: object, active: set[int] | None) -> Iterator[set[int]]:
+    active = active if active is not None else set()
+    identity = id(value)
+    if identity in active:
+        raise ValueError("safety public fields must not contain cyclic containers")
+    active.add(identity)
+    try:
+        yield active
+    finally:
+        active.remove(identity)
+
+
+def _normalize_nested_models(value: object, active: set[int] | None = None, depth: int = 0) -> object:
+    _check_depth(depth)
     if isinstance(value, BaseModel):
-        return _normalize_nested_models(value.model_dump(mode="python"), active_container_ids, depth + 1)
+        return _normalize_nested_models(value.model_dump(mode="python"), active, depth + 1)
     if isinstance(value, Mapping | Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        active_container_ids = active_container_ids if active_container_ids is not None else set()
-        container_id = id(value)
-        if container_id in active_container_ids:
-            raise ValueError("safety public fields must not contain cyclic containers")
-        active_container_ids.add(container_id)
-        try:
-            if isinstance(value, Mapping):
-                return {
-                    key: _normalize_nested_models(item, active_container_ids, depth + 1) for key, item in value.items()
-                }
-            return tuple(_normalize_nested_models(item, active_container_ids, depth + 1) for item in value)
-        finally:
-            active_container_ids.remove(container_id)
+        return _normalize_nested_container(value, active, depth + 1)
     return value
 
 
-def _contains_byte_string(
-    value: object,
-    active_container_ids: set[int] | None = None,
-    depth: int = 0,
-) -> bool:
-    if depth > _MAX_SAFETY_INPUT_NESTING_DEPTH:
-        raise ValueError("safety public fields exceed the maximum JSON nesting depth")
+def _normalize_nested_container(
+    value: Mapping[object, object] | Sequence[object], active: set[int] | None, depth: int
+) -> object:
+    with _track_container(value, active) as tracked:
+        if isinstance(value, Mapping):
+            return {key: _normalize_nested_models(item, tracked, depth) for key, item in value.items()}
+        return tuple(_normalize_nested_models(item, tracked, depth) for item in value)
+
+
+def _contains_byte_string(value: object, active: set[int] | None = None, depth: int = 0) -> bool:
+    _check_depth(depth)
     if isinstance(value, (bytes, bytearray)):
         return True
     if isinstance(value, str):
         return False
     if isinstance(value, BaseModel):
-        return _contains_byte_string(value.model_dump(mode="python"), active_container_ids, depth + 1)
+        return _contains_byte_string(value.model_dump(mode="python"), active, depth + 1)
+    return _contained_byte_strings(value, active, depth)
+
+
+def _contained_byte_strings(value: object, active: set[int] | None, depth: int) -> bool:
     if isinstance(value, Mapping | Sequence):
-        active_container_ids = active_container_ids if active_container_ids is not None else set()
-        container_id = id(value)
-        if container_id in active_container_ids:
-            raise ValueError("safety public fields must not contain cyclic containers")
-        active_container_ids.add(container_id)
-        try:
-            values = value.values() if isinstance(value, Mapping) else value
-            return any(_contains_byte_string(item, active_container_ids, depth + 1) for item in values)
-        finally:
-            active_container_ids.remove(container_id)
+        with _track_container(value, active) as tracked:
+            children = value.values() if isinstance(value, Mapping) else value
+            return any(_contains_byte_string(item, tracked, depth + 1) for item in children)
     if isinstance(value, Iterable):
         raise ValueError("safety public fields must use JSON-compatible containers")
     return False
@@ -209,16 +212,25 @@ class PackageSafetyFinding(_SafetyContractModel):
     @field_validator("evidence_ids", mode="before")
     @classmethod
     def evidence_ids_must_be_redaction_safe(cls, values: object) -> object:
-        if isinstance(values, Iterable) and not isinstance(values, (str, bytes, bytearray, Mapping)):
-            materialized = tuple(values)
-            for value in materialized:
-                if isinstance(value, str):
-                    if value != value.strip():
-                        raise ValueError("safety finding evidence ids must already be normalized")
-                    if not _public_text_is_redaction_safe(value):
-                        raise ValueError("safety finding evidence ids must not contain credential-shaped values")
-            return materialized
-        return values
+        if not _is_evidence_id_collection(values):
+            return values
+        materialized = tuple(values)
+        for value in materialized:
+            _require_public_evidence_id(value)
+        return materialized
+
+
+def _is_evidence_id_collection(values: object) -> TypeGuard[Iterable[object]]:
+    return isinstance(values, Iterable) and not isinstance(values, (str, bytes, bytearray, Mapping))
+
+
+def _require_public_evidence_id(value: object) -> None:
+    if not isinstance(value, str):
+        return
+    if value != value.strip():
+        raise ValueError("safety finding evidence ids must already be normalized")
+    if not _public_text_is_redaction_safe(value):
+        raise ValueError("safety finding evidence ids must not contain credential-shaped values")
 
 
 class PackageSafetyBlocker(_SafetyContractModel):
@@ -278,12 +290,7 @@ class PackageSafetyEvidenceReceipt(_SafetyContractModel):
     @classmethod
     def candidate_identity_must_be_normalized_for_safety(cls, value: object) -> object:
         if isinstance(value, Mapping):
-            candidate = value.get("candidate")
-            if isinstance(candidate, Mapping):
-                for field in ("package_id", "source_revision", "content_sha256"):
-                    field_value = candidate.get(field)
-                    if isinstance(field_value, str) and field_value != field_value.strip():
-                        raise ValueError("safety candidate identity fields must already be normalized")
+            _require_normalized_identity(value.get("candidate"))
         return value
 
     @field_validator("receipt_id", "input_receipt_id", mode="before")
@@ -321,55 +328,68 @@ class PackageSafetyEvidenceReceipt(_SafetyContractModel):
 
     @model_validator(mode="after")
     def state_matches_evidence(self) -> PackageSafetyEvidenceReceipt:
+        evidence_ids, evidence_refs = self._unique_evidence()
+        self._validate_evidence_links(set(evidence_ids), set(evidence_refs))
+        self._validate_review_state()
+        return self
+
+    def _unique_evidence(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         evidence_ids = tuple(item.evidence_id for item in self.evidence)
-        if len(evidence_ids) != len(set(evidence_ids)):
-            raise ValueError("safety evidence ids must be unique")
+        _require_unique(evidence_ids, "safety evidence ids must be unique")
         evidence_refs = tuple(item.ref for item in self.evidence)
-        if len(evidence_refs) != len(set(evidence_refs)):
-            raise ValueError("safety evidence refs must be unique")
-        finding_codes = tuple(item.code for item in self.findings)
-        if len(finding_codes) != len(set(finding_codes)):
-            raise ValueError("safety finding codes must be unique")
-        if len(self.blockers) != len(set(self.blockers)):
-            raise ValueError("safety blockers must be unique")
-        known_ids = set(evidence_ids)
-        known_refs = {item.ref for item in self.evidence}
+        _require_unique(evidence_refs, "safety evidence refs must be unique")
+        _require_unique(tuple(item.code for item in self.findings), "safety finding codes must be unique")
+        _require_unique(self.blockers, "safety blockers must be unique")
+        return evidence_ids, evidence_refs
+
+    def _validate_evidence_links(self, known_ids: set[str], known_refs: set[str]) -> None:
         if any(not set(finding.evidence_ids) <= known_ids for finding in self.findings):
             raise ValueError("safety findings must reference supplied evidence ids")
         if any(not set(blocker.evidence_refs) <= known_refs for blocker in self.blockers):
             raise ValueError("safety blockers must reference supplied digest-bound evidence")
-        if self.status == "not_reviewed":
-            if self.evidence or self.findings or self.blocker is not None or self.blockers:
-                raise ValueError("not_reviewed safety evidence cannot claim review artifacts")
-        elif self.status == "reviewed_no_issue":
-            if not self.evidence or self.findings or self.blocker is not None or self.blockers:
-                raise ValueError("reviewed_no_issue requires evidence and no findings or blockers")
-        elif self.status == "issue_found":
-            if not self.evidence or not self.findings:
-                raise ValueError("issue_found requires evidence and findings")
-            if all(finding.severity == "info" for finding in self.findings):
-                raise ValueError("issue_found requires a warning or blocker finding")
-            if self.blocker is None or not self.blockers or self.blockers[0] != self.blocker:
-                raise ValueError("issue_found requires its primary blocker first")
-        else:
-            if self.findings:
-                raise ValueError("metadata_insufficient cannot claim an observed issue")
-            if self.blocker is None or not self.blockers or self.blockers[0] != self.blocker:
-                raise ValueError("metadata_insufficient requires its primary blocker first")
-        return self
+
+    def _validate_review_state(self) -> None:
+        match self.status:
+            case "not_reviewed":
+                self._validate_not_reviewed()
+            case "reviewed_no_issue":
+                self._validate_reviewed_clear()
+            case "issue_found":
+                self._validate_issue_found()
+            case _:
+                self._validate_insufficient_metadata()
+
+    def _has_findings_or_blockers(self) -> bool:
+        return bool(self.findings or self.blocker is not None or self.blockers)
+
+    def _validate_not_reviewed(self) -> None:
+        if self.evidence or self._has_findings_or_blockers():
+            raise ValueError("not_reviewed safety evidence cannot claim review artifacts")
+
+    def _validate_reviewed_clear(self) -> None:
+        if not self.evidence or self._has_findings_or_blockers():
+            raise ValueError("reviewed_no_issue requires evidence and no findings or blockers")
+
+    def _validate_issue_found(self) -> None:
+        if not self.evidence or not self.findings:
+            raise ValueError("issue_found requires evidence and findings")
+        if all(finding.severity == "info" for finding in self.findings):
+            raise ValueError("issue_found requires a warning or blocker finding")
+        self._require_primary_blocker("issue_found")
+
+    def _validate_insufficient_metadata(self) -> None:
+        if self.findings:
+            raise ValueError("metadata_insufficient cannot claim an observed issue")
+        self._require_primary_blocker("metadata_insufficient")
+
+    def _require_primary_blocker(self, status: str) -> None:
+        if self.blocker is None or not self.blockers or self.blockers[0] != self.blocker:
+            raise ValueError(f"{status} requires its primary blocker first")
 
     def validate_against_package_receipt(self, package_receipt: PackageReceiptV2) -> PackageSafetyEvidenceReceipt:
         """Require this evidence receipt to bind one supplied built package receipt."""
 
-        if not isinstance(package_receipt, PackageReceiptV2):
-            raise ValueError("safety evidence requires a built v2 upstream package receipt")
-        package_receipt = PackageReceiptV2.model_validate(package_receipt.model_dump(mode="python"))
-        if (
-            package_receipt.status != "built"
-            or package_receipt.candidate is None
-            or package_receipt.package_digest is None
-        ):
-            raise ValueError("safety evidence requires a built upstream package receipt")
+        package_receipt = _built_upstream_receipt(package_receipt)
         if self.input_receipt_id != package_receipt.receipt_id:
             raise ValueError("safety input receipt id must match the upstream package receipt")
         if self.candidate != package_receipt.candidate:
@@ -377,6 +397,29 @@ class PackageSafetyEvidenceReceipt(_SafetyContractModel):
         if self.package_digest != package_receipt.package_digest:
             raise ValueError("safety package digest must match the upstream package receipt")
         return self
+
+
+def _built_upstream_receipt(receipt: PackageReceiptV2) -> PackageReceiptV2:
+    if not isinstance(receipt, PackageReceiptV2):
+        raise ValueError("safety evidence requires a built v2 upstream package receipt")
+    receipt = PackageReceiptV2.model_validate(receipt.model_dump(mode="python"))
+    if receipt.status != "built" or receipt.candidate is None or receipt.package_digest is None:
+        raise ValueError("safety evidence requires a built upstream package receipt")
+    return receipt
+
+
+def _require_normalized_identity(candidate: object) -> None:
+    if not isinstance(candidate, Mapping):
+        return
+    for field in ("package_id", "source_revision", "content_sha256"):
+        value = candidate.get(field)
+        if isinstance(value, str) and value != value.strip():
+            raise ValueError("safety candidate identity fields must already be normalized")
+
+
+def _require_unique(values: tuple[object, ...], message: str) -> None:
+    if len(values) != len(set(values)):
+        raise ValueError(message)
 
 
 __all__ = [

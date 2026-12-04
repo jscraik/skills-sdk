@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, cast
 
 from pydantic import Field, field_validator, model_validator
 
@@ -13,6 +13,7 @@ from skills_sdk.models.inventory import PortablePath, Sha256
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedComparisonRubric, MatchedLaneSpec
 from skills_sdk.models.matched_ingress import _MatchedContractModel
+from skills_sdk.models.observed_calibration import ObservedCalibrationPlan, ObservedCalibrationReceipt
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.provider import ProviderIdentityV2
@@ -43,20 +44,25 @@ class MatchedCalibrationTarget(_MatchedContractModel):
 
     @model_validator(mode="after")
     def observed_target_is_exact(self) -> MatchedCalibrationTarget:
+        observed, plan = self._completed_calibration()
+        if not observed.judge_execution_performed or not self._matches_plan(plan):
+            raise ValueError("calibration target must retain its exact child, scorer, assertions and held-out coverage")
+        return self
+
+    def _completed_calibration(self) -> tuple[ObservedCalibrationReceipt, ObservedCalibrationPlan]:
         observed = self.receipt.calibration
         if self.receipt.status != "pass" or observed is None or observed.plan is None:
             raise ValueError("calibration target requires completed observed calibration")
-        plan = observed.plan
-        if (
-            not observed.judge_execution_performed
-            or len(plan.probes) < 6
-            or plan.candidate != self.child_candidate
-            or self.scorer.candidate != self.child_candidate
-            or plan.scorer != self.scorer
-            or plan.assertion_contract_sha256 != self.assertion_contract_sha256
-        ):
-            raise ValueError("calibration target must retain its exact child, scorer, assertions and held-out coverage")
-        return self
+        return observed, observed.plan
+
+    def _matches_plan(self, plan: ObservedCalibrationPlan) -> bool:
+        candidates = plan.candidate, self.scorer.candidate
+        binding = plan.scorer, plan.assertion_contract_sha256
+        return (
+            len(plan.probes) >= 6
+            and candidates == (self.child_candidate, self.child_candidate)
+            and binding == (self.scorer, self.assertion_contract_sha256)
+        )
 
 
 class MatchedVariantCalibrationBundle(_MatchedContractModel):
@@ -89,14 +95,20 @@ class MatchedVariantCalibrationBundle(_MatchedContractModel):
         if self.judge_parameters.model != self.judge.model_id:
             raise ValueError("calibration bundle parameters must bind the declared judge")
         for target in self.targets:
-            observed = target.receipt.calibration.plan
-            if (
-                target.receipt.rubric != self.rubric
-                or observed.judge != self.judge
-                or observed.parameters != self.judge_parameters
-            ):
-                raise ValueError("each calibration target must retain the shared judge, settings and rubric")
+            self._require_shared_configuration(target)
         return self
+
+    def _require_shared_configuration(self, target: MatchedCalibrationTarget) -> None:
+        # Target validation has already required a completed calibration plan.
+        receipt = target.receipt
+        calibration = cast(ObservedCalibrationReceipt, receipt.calibration)
+        observed = cast(ObservedCalibrationPlan, calibration.plan)
+        actual = receipt.rubric, observed.judge, observed.parameters
+        if actual != (self.rubric, self.judge, self.judge_parameters):
+            raise ValueError("each calibration target must retain the shared judge, settings and rubric")
+
+
+_CalibrationTargets = tuple[tuple[str, str, ScorerProfile], ...]
 
 
 def _require_plugin_calibration_bundle(
@@ -104,7 +116,7 @@ def _require_plugin_calibration_bundle(
     plugin: PluginPackageValidation,
     rubric: MatchedComparisonRubric,
     lane_binding: tuple[MatchedLaneSpec, str],
-    targets: tuple[tuple[str, str, ScorerProfile], ...],
+    targets: _CalibrationTargets,
 ) -> MatchedVariantCalibrationBundle:
     """Join the complete required target set to a frozen plugin and lane digest."""
     bundle = MatchedVariantCalibrationBundle.model_validate(raw)
@@ -116,33 +128,46 @@ def _bind_plugin_calibration_bundle(
     plugin: PluginPackageValidation,
     rubric: MatchedComparisonRubric,
     lane_binding: tuple[MatchedLaneSpec, str],
-    targets: tuple[tuple[str, str, ScorerProfile], ...],
+    targets: _CalibrationTargets,
 ) -> MatchedVariantCalibrationBundle:
     """Share exact target binding after the family-specific canonical ingress."""
-    lane, digest = lane_binding
-    if (
-        plugin.status != "pass"
-        or plugin.candidate != bundle.plugin_candidate
-        or plugin.mode_manifest_sha256 != bundle.mode_manifest_sha256
-        or rubric != bundle.rubric
-        or lane.judge != bundle.judge
-        or lane.judge_parameters != bundle.judge_parameters
-        or canonical_json_sha256(bundle.model_dump(mode="json")) != digest
-    ):
-        raise ValueError("calibration bundle differs from the frozen plugin, modes, judge or commitment")
+    _require_bundle_commitment(bundle, plugin, rubric, lane_binding)
     children = {item.path: item.validation.candidate for item in plugin.skills}
+    required = _required_target_scorers(children, targets)
+    if required != _retained_target_scorers(bundle):
+        raise ValueError("calibration bundle must cover the exact required child/assertion/scorer targets")
+    return bundle
+
+
+def _require_bundle_commitment(
+    bundle: MatchedVariantCalibrationBundle,
+    plugin: PluginPackageValidation,
+    rubric: MatchedComparisonRubric,
+    lane_binding: tuple[MatchedLaneSpec, str],
+) -> None:
+    lane, digest = lane_binding
+    actual = bundle.plugin_candidate, bundle.mode_manifest_sha256, bundle.rubric, bundle.judge, bundle.judge_parameters
+    expected = plugin.candidate, plugin.mode_manifest_sha256, rubric, lane.judge, lane.judge_parameters
+    if plugin.status != "pass" or actual != expected or canonical_json_sha256(bundle.model_dump(mode="json")) != digest:
+        raise ValueError("calibration bundle differs from the frozen plugin, modes, judge or commitment")
+
+
+def _required_target_scorers(
+    children: dict[str, PackageCandidateIdentity | None], targets: _CalibrationTargets
+) -> dict[tuple[str, str], ScorerProfile]:
     required: dict[tuple[str, str], ScorerProfile] = {}
     for path, assertions, scorer in targets:
         key = (path, assertions)
         if path not in children or children[path] != scorer.candidate:
             raise ValueError("calibration target must bind a captured child")
-        if key in required and required[key] != scorer:
+        if required.get(key, scorer) != scorer:
             raise ValueError("one child/assertion target cannot substitute another scorer")
         required[key] = scorer
-    retained = {(item.skill_path, item.assertion_contract_sha256): item for item in bundle.targets}
-    if required.keys() != retained.keys() or any(retained[key].scorer != scorer for key, scorer in required.items()):
-        raise ValueError("calibration bundle must cover the exact required child/assertion/scorer targets")
-    return bundle
+    return required
+
+
+def _retained_target_scorers(bundle: MatchedVariantCalibrationBundle) -> dict[tuple[str, str], ScorerProfile]:
+    return {(item.skill_path, item.assertion_contract_sha256): item.scorer for item in bundle.targets}
 
 
 def _require_variant_calibration(
@@ -152,10 +177,14 @@ def _require_variant_calibration(
     if variant not in {"baseline", "candidate"}:
         raise ValueError("matched calibration variant is undeclared")
     capture = getattr(plan.plugin_scope, variant)
-    targets = tuple(
-        (scope.driver_skill_path, binding.assertion_contract_sha256, getattr(scope, variant + "_scorer"))
-        for scope, binding in zip(plan.plugin_scope.cases, plan.case_bindings, strict=True)
-    )
+    targets = _variant_targets(plan, variant)
     return _require_plugin_calibration_bundle(
         raw, capture, plan.rubric, (lane, getattr(lane, variant + "_calibration_sha256")), targets
+    )
+
+
+def _variant_targets(plan: MatchedComparisonPlan, variant: str) -> _CalibrationTargets:
+    return tuple(
+        (scope.driver_skill_path, binding.assertion_contract_sha256, getattr(scope, variant + "_scorer"))
+        for scope, binding in zip(plan.plugin_scope.cases, plan.case_bindings, strict=True)
     )

@@ -1,15 +1,20 @@
 """Additive native controls retain strict schemas without changing legacy families."""
 
+import asyncio
 import json
 from importlib.resources import files
+from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
+from test_native_calibration import _native_batch, _native_plan_payload, _plan_with_parameters
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.evaluation import execute_native_calibration
 from skills_sdk.models import CodexNativeJudgeParameters, PluginQualityRequest, PluginQualityResult
+from skills_sdk.models.observed_calibration import NativeCalibrationPlan
 from skills_sdk.providers.codex_judge import CodexJudgeSettings
 
 
@@ -126,3 +131,27 @@ def test_invalid_native_settings_rejected_by_integration_model(field: str, value
     payload[field] = value
     with pytest.raises(ValidationError):
         CodexNativeJudgeParameters.model_validate(payload)
+
+
+@pytest.mark.parametrize("representation", ["raw", "typed", "copied"])
+def test_native_mcp_names_reject_credentials_before_receipt_retention(tmp_path: Path, representation: str) -> None:
+    """Credential-shaped configuration names cannot enter public native receipts."""
+    plan, executions, events = _native_batch(tmp_path)
+    name = "ghp_" + "a" * 36  # Inert synthetic pattern; no real credential.
+    parameters = plan.parameters.model_copy(update={"disabled_mcp_servers": (name,)})
+    candidate = _plan_with_parameters(plan, parameters, representation)
+
+    result = asyncio.run(execute_native_calibration(candidate, executions))
+    assert result.status == "blocked" and result.blocker.code == "invalid_calibration_input"
+    assert result.plan is None and name not in result.model_dump_json()
+    assert result.judge_invocation_count == 0 and events == []
+
+
+def test_native_mcp_public_names_remain_accepted(tmp_path: Path) -> None:
+    """Ordinary disabled-server keys remain usable with an updated identity."""
+    plan, _, _ = _native_batch(tmp_path)
+    names = ("docs-local", "tools_01")
+    parameters = plan.parameters.model_copy(update={"disabled_mcp_servers": names})
+    raw = _native_plan_payload(plan, parameters)
+
+    assert NativeCalibrationPlan.model_validate(raw).parameters.disabled_mcp_servers == names

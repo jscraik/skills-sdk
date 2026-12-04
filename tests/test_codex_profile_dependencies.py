@@ -6,22 +6,11 @@ import json
 from dataclasses import replace
 
 import pytest
-from test_codex_profile_input import _CLOUD, _LOCAL
+from test_codex_profile_binding import _CATALOGUE, _CLOUD, _LOCAL, _PROVIDER
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.providers._codex_profile import _parse_codex_profile
 from skills_sdk.providers._codex_profile_resolution import _resolve_profile_dependencies
-
-_PROVIDER = b"""[model_providers.example-local]
-name = "Controlled local transport"
-base_url = "http://localhost:9999/v1"
-wire_api = "responses"
-"""
-_CATALOGUE = json.dumps(
-    {
-        "models": [{"slug": "example-model:small", "base_instructions": "Controlled fixture instructions."}],
-    }
-).encode()
 
 
 def test_explicit_dependencies_are_digest_bound_without_paths_or_transport_execution() -> None:

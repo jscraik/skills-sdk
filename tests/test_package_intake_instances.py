@@ -1,4 +1,9 @@
+"""Revalidate typed intake, explicit owner metadata, and public wire contracts."""
+
 from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -8,7 +13,13 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.intake import intake_skill_package
 from skills_sdk.models.intake import SkillPackageIntakeContext, SkillPackageIntakeReceipt, build_intake_decision
-from skills_sdk.models.package import IntakeChecks, IntakeDecision, IntakeDecisionStatus, PackageCandidateIdentity
+from skills_sdk.models.package import (
+    IntakeChecks,
+    IntakeDecision,
+    IntakeDecisionStatus,
+    PackageCandidateIdentity,
+    PackageOwner,
+)
 from tests.test_package_intake import FIXTURE_ROOT, _context
 
 
@@ -16,29 +27,25 @@ def test_top_level_typed_intake_instances_are_revalidated() -> None:
     receipt = intake_skill_package(FIXTURE_ROOT, _context())
     assert SkillPackageIntakeReceipt.model_validate(receipt) == receipt
     assert SkillPackageIntakeContext.model_validate(receipt.context) == receipt.context
-    context = receipt.context.model_copy(
-        update={"source_repository": "https://example-user:FAKE_TOKEN@example.invalid/repo"}
-    )
-    source = receipt.source.model_copy(
-        update={
-            "provenance": receipt.source.provenance.model_copy(update={"repository": context.source_repository}),
-        }
-    )
-    forged = receipt.model_copy(
-        update={
-            "context": context,
-            "source": source,
-            "normalized_package": receipt.normalized_package.model_copy(update={"source": source}),
-        }
-    )
+    forged = _intake_with_forged_repository(receipt)
     with pytest.raises(ValidationError, match="owner/repository slug"):
         SkillPackageIntakeReceipt.model_validate(forged)
     with pytest.raises(ValidationError, match="owner/repository slug"):
-        SkillPackageIntakeContext.model_validate(context)
+        SkillPackageIntakeContext.model_validate(forged.context)
     with pytest.raises(ContractError):
         SchemaRegistry().validate("skill-package-intake.v1", forged.model_dump(mode="json"))
     with pytest.raises(ValidationError, match="owner/repository slug"):
-        intake_skill_package(FIXTURE_ROOT, context)
+        intake_skill_package(FIXTURE_ROOT, forged.context)
+
+
+def _intake_with_forged_repository(receipt: SkillPackageIntakeReceipt) -> SkillPackageIntakeReceipt:
+    context = receipt.context.model_copy(
+        update={"source_repository": "https://example-user:FAKE_TOKEN@example.invalid/repo"}
+    )
+    provenance = receipt.source.provenance.model_copy(update={"repository": context.source_repository})
+    source = receipt.source.model_copy(update={"provenance": provenance})
+    normalized = receipt.normalized_package.model_copy(update={"source": source})
+    return receipt.model_copy(update={"context": context, "source": source, "normalized_package": normalized})
 
 
 @pytest.mark.parametrize("field", ["mutation_performed", "network_used", "execution_performed"])
@@ -126,3 +133,130 @@ def test_repository_raw_values_are_not_normalized(locator: object) -> None:
         SkillPackageIntakeContext.model_validate(payload)
     with pytest.raises(ValidationError):
         intake_skill_package(FIXTURE_ROOT, context.model_copy(update={"source_repository": locator}))
+
+
+def _replace(owner: dict[str, Any], field: str, value: object) -> None:
+    if field == "license":
+        owner["rights"]["license"] = value
+    else:
+        owner[field] = value
+
+
+@pytest.mark.parametrize("field", ["owner", "maintainer", "license"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/fixture/private",
+        "token=FIXTURE_NOT_REAL",
+        "sk-fixture-not-real",
+        "Team (/fixture/example)",
+        r"C:\Fixture\private",
+        r"\\server\private",
+        "~/private",
+        "$HOME/private",
+        "${HOME}/private",
+        "%USERPROFILE%/private",
+        "file:///example/private",
+        "https://user:FIXTURE_NOT_REAL@example.invalid/license",
+        "api_key : FIXTURE_NOT_REAL",
+        "Bearer FIXTURE_NOT_REAL",
+        "prefix ghp_fixture_not_real",
+        "AIza" + "0" * 35,
+        "AKIA" + "0" * 16,
+    ],
+)
+def test_sensitive_owner_metadata_rejected_by_every_intake_boundary(field: str, value: str) -> None:
+    context = _context()
+    raw = context.model_dump(mode="json")
+    _replace(raw["owner"], field, value)
+    legacy_owner = PackageOwner.model_validate(raw["owner"])
+    forged = context.model_copy(update={"owner": legacy_owner})
+    _assert_owner_context_rejected(raw, forged)
+    _assert_owner_receipt_rejected(intake_skill_package(FIXTURE_ROOT, context), forged, raw["owner"])
+
+
+def _assert_owner_context_rejected(raw: dict[str, Any], forged: SkillPackageIntakeContext) -> None:
+    with pytest.raises(ValidationError):
+        SkillPackageIntakeContext.model_validate(raw)
+    with pytest.raises(ValidationError):
+        SkillPackageIntakeContext.model_validate(forged)
+    with pytest.raises(ValidationError):
+        intake_skill_package(FIXTURE_ROOT, forged)
+    _assert_owner_schema_rejection("skill-package-intake-context.v1", raw)
+
+
+def _assert_owner_receipt_rejected(
+    receipt: SkillPackageIntakeReceipt, context: SkillPackageIntakeContext, owner: dict[str, Any]
+) -> None:
+    payload = receipt.model_dump(mode="json")
+    payload["context"]["owner"] = deepcopy(owner)
+    payload["normalized_package"]["owner"] = deepcopy(owner)
+    normalized = receipt.normalized_package.model_copy(update={"owner": context.owner})
+    forged = receipt.model_copy(update={"context": context, "normalized_package": normalized})
+    with pytest.raises(ValidationError):
+        SkillPackageIntakeReceipt.model_validate(payload)
+    with pytest.raises(ValidationError):
+        SkillPackageIntakeReceipt.model_validate(forged)
+    _assert_owner_schema_rejection("skill-package-intake.v1", payload)
+
+
+def _assert_owner_schema_rejection(family: str, payload: dict[str, Any]) -> None:
+    assert not Draft202012Validator(SchemaRegistry().load(family)).is_valid(payload)
+    with pytest.raises(ContractError):
+        SchemaRegistry().validate(family, payload)
+
+
+@pytest.mark.parametrize("field", ["owner", "maintainer", "license"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Example Team",
+        "Alice/Bob",
+        "Aiza Khan",
+        "Aizah Khan",
+        "Akia Smith",
+        "Akian Team",
+        "Bearer",
+        "MIT OR Apache-2.0",
+        "LicenseRef-company-policy",
+        "https://example.invalid/license",
+    ],
+)
+def test_public_owner_metadata_neighbors_remain_valid(field: str, value: str) -> None:
+    payload = _context().model_dump(mode="json")
+    _replace(payload["owner"], field, value)
+    context = SkillPackageIntakeContext.model_validate(payload)
+    receipt = intake_skill_package(FIXTURE_ROOT, context)
+    assert receipt.status == "normalized"
+    actual = receipt.normalized_package.owner.model_dump(mode="json")
+    assert (actual["rights"]["license"] if field == "license" else actual[field]) == value
+    for name, model in [("skill-package-intake-context.v1", context), ("skill-package-intake.v1", receipt)]:
+        wire = model.model_dump(mode="json")
+        Draft202012Validator(SchemaRegistry().load(name)).validate(wire)
+        SchemaRegistry().validate(name, wire)
+
+
+@pytest.mark.parametrize("field", ["owner", "maintainer", "license"])
+def test_serialized_normalized_owner_sibling_is_screened(field: str) -> None:
+    payload = intake_skill_package(FIXTURE_ROOT, _context()).model_dump(mode="json")
+    _replace(payload["normalized_package"]["owner"], field, "/fixture/private")
+    with pytest.raises(ValidationError):
+        SkillPackageIntakeReceipt.model_validate(payload)
+    assert not Draft202012Validator(SchemaRegistry().load("skill-package-intake.v1")).is_valid(payload)
+
+
+@pytest.mark.parametrize("contradiction", ["admit_check", "admit_blocker", "block_empty", "package_type"])
+def test_direct_intake_schema_rejects_contradictions(contradiction: str) -> None:
+    payload = intake_skill_package(FIXTURE_ROOT, _context()).model_dump(mode="json")
+    validator = Draft202012Validator(SchemaRegistry().load("skill-package-intake.v1"))
+    validator.validate(payload)
+    invalid = deepcopy(payload)
+    if contradiction == "admit_check":
+        invalid["decision"]["checks"]["rights"] = False
+    elif contradiction == "admit_blocker":
+        invalid["decision"]["blocker_codes"] = ["rights_unconfirmed"]
+    elif contradiction == "block_empty":
+        invalid["decision"]["decision"] = "block"
+    else:
+        invalid["normalized_package"]["package_type"] = "plugin"
+    assert not validator.is_valid(invalid)

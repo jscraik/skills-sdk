@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from typing import Any
+
+from pydantic import BaseModel
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -35,89 +38,88 @@ def _blocked_receipt(
     blockers: tuple[RegistryPreparationBlocker, ...] | None = None,
     warnings: tuple[RegistryPreparationWarning, ...] = (),
 ) -> RegistryPreparationReceipt:
-    retained_blockers = blockers or (blocker,)
-    identity_payload = {
-        "candidate": package_receipt.candidate.model_dump(mode="json")
-        if package_receipt.candidate is not None
-        else None,
-        "request": request.model_dump(mode="json"),
-        "input_receipt_id": package_receipt.receipt_id,
-        "hardening_receipt_sha256": canonical_json_sha256(hardening_receipt.model_dump(mode="json")),
-        "blocker": blocker.model_dump(mode="json"),
-        "blockers": [item.model_dump(mode="json") for item in retained_blockers],
-        "warnings": [warning.model_dump(mode="json") for warning in warnings],
+    retained = blockers or (blocker,)
+    fields = _common_fields(package_receipt, request)
+    fields.update(status="blocked", blocker=blocker, blockers=retained, warnings=warnings)
+    identity = _common_identity(package_receipt, hardening_receipt, request, warnings)
+    identity.update(blocker=_json(blocker), blockers=[_json(item) for item in retained])
+    return RegistryPreparationReceipt(receipt_id=_receipt_id(identity), **fields)
+
+
+def _common_fields(package: PackageReceiptV2, request: RegistryPreparationRequest) -> dict[str, Any]:
+    return {
+        "candidate": package.candidate,
+        "registry": request.registry,
+        "package_name": request.package_name,
+        "version": request.version,
+        "input_receipt_id": package.receipt_id,
+        "evidence": request.evidence,
     }
-    return RegistryPreparationReceipt(
-        receipt_id=_receipt_id(identity_payload),
-        candidate=package_receipt.candidate,
-        registry=request.registry,
-        package_name=request.package_name,
-        version=request.version,
-        input_receipt_id=package_receipt.receipt_id,
-        status="blocked",
-        evidence=request.evidence,
-        blocker=blocker,
-        blockers=retained_blockers,
-        warnings=warnings,
-    )
+
+
+def _common_identity(
+    package: PackageReceiptV2,
+    hardening: PackageHardeningReceipt,
+    request: RegistryPreparationRequest,
+    warnings: tuple[RegistryPreparationWarning, ...],
+) -> dict[str, Any]:
+    return {
+        "candidate": _json(package.candidate) if package.candidate is not None else None,
+        "request": _json(request),
+        "input_receipt_id": package.receipt_id,
+        "hardening_receipt_sha256": canonical_json_sha256(_json(hardening)),
+        "warnings": [_json(warning) for warning in warnings],
+    }
 
 
 def _split_evidence(values: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    refs: list[str] = []
-    source_digests: list[str] = []
+    refs: dict[str, None] = {}
+    digests: dict[str, None] = {}
     for value in values:
-        if not registry_evidence_is_redaction_safe(value):
-            digest = canonical_json_sha256(value)
-            if digest not in source_digests:
-                source_digests.append(digest)
-            continue
-        try:
-            require_portable_relative_path(value)
-        except ContractError:
-            digest = canonical_json_sha256(value)
-            if digest not in source_digests:
-                source_digests.append(digest)
+        if _evidence_is_public_path(value):
+            refs[value] = None
         else:
-            if value not in refs:
-                refs.append(value)
-    return tuple(refs), tuple(source_digests)
+            digests[canonical_json_sha256(value)] = None
+    return tuple(refs), tuple(digests)
+
+
+def _evidence_is_public_path(value: str) -> bool:
+    if not registry_evidence_is_redaction_safe(value):
+        return False
+    try:
+        require_portable_relative_path(value)
+    except ContractError:
+        return False
+    return True
+
+
+def _json(model: BaseModel) -> dict[str, Any]:
+    return model.model_dump(mode="json")
 
 
 def _registry_blocker(blocker: PackageReceiptBlocker) -> RegistryPreparationBlocker:
-    evidence_refs, source_evidence_sha256 = _split_evidence(blocker.evidence_refs)
-    public_text_safe = registry_evidence_is_redaction_safe(blocker.code) and registry_evidence_is_redaction_safe(
-        blocker.message
-    )
-    return RegistryPreparationBlocker(
-        code=blocker.code if public_text_safe else "source_blocker_redacted",
-        message=blocker.message
-        if public_text_safe
-        else "Source blocker metadata was redacted; use its digest for identity.",
-        evidence_refs=evidence_refs,
-        source_evidence_sha256=source_evidence_sha256,
-        source_blocker_sha256=canonical_json_sha256(blocker.model_dump(mode="json")),
-    )
+    return _public_blocker(blocker.code, blocker.message, blocker.evidence_refs, _json(blocker))
 
 
 def _hardening_blockers(hardening_receipt: PackageHardeningReceipt) -> tuple[RegistryPreparationBlocker, ...]:
-    retained: list[RegistryPreparationBlocker] = []
-    for item in hardening_receipt.blockers:
-        evidence_refs, source_evidence_sha256 = _split_evidence(item.evidence)
-        public_text_safe = registry_evidence_is_redaction_safe(item.id) and registry_evidence_is_redaction_safe(
-            item.message
-        )
-        retained.append(
-            RegistryPreparationBlocker(
-                code=item.id if public_text_safe else "source_blocker_redacted",
-                message=item.message
-                if public_text_safe
-                else "Source blocker metadata was redacted; use its digest for identity.",
-                evidence_refs=evidence_refs,
-                source_evidence_sha256=source_evidence_sha256,
-                source_blocker_sha256=canonical_json_sha256(item.model_dump(mode="json")),
-            )
-        )
-    return tuple(retained)
+    return tuple(
+        _public_blocker(item.id, item.message, item.evidence, _json(item)) for item in hardening_receipt.blockers
+    )
+
+
+def _public_blocker(code: str, message: str, evidence: tuple[str, ...], source: object) -> RegistryPreparationBlocker:
+    evidence_refs, source_evidence_sha256 = _split_evidence(evidence)
+    public_text_safe = registry_evidence_is_redaction_safe(code) and registry_evidence_is_redaction_safe(message)
+    if not public_text_safe:
+        code = "source_blocker_redacted"
+        message = "Source blocker metadata was redacted; use its digest for identity."
+    return RegistryPreparationBlocker(
+        code=code,
+        message=message,
+        evidence_refs=evidence_refs,
+        source_evidence_sha256=source_evidence_sha256,
+        source_blocker_sha256=canonical_json_sha256(source),
+    )
 
 
 def _registry_warnings(hardening_receipt: PackageHardeningReceipt) -> tuple[RegistryPreparationWarning, ...]:
@@ -135,61 +137,64 @@ def _registry_warnings(hardening_receipt: PackageHardeningReceipt) -> tuple[Regi
 
 
 def _input_blockers(
-    package_receipt: PackageReceiptV2,
-    hardening_receipt: PackageHardeningReceipt,
-    request: RegistryPreparationRequest,
+    package: PackageReceiptV2, hardening: PackageHardeningReceipt, request: RegistryPreparationRequest
 ) -> tuple[RegistryPreparationBlocker, ...]:
-    if package_receipt.status == "blocked":
-        return (
-            _registry_blocker(package_receipt.blocker)
-            if package_receipt.blocker is not None
-            else RegistryPreparationBlocker(
-                code="package_receipt_blocked",
-                message="Private-registry preparation requires a built package receipt.",
-            ),
+    if package.status == "blocked":
+        return (_package_blocker(package),)
+    identity = _hardening_identity_blocker(package, hardening)
+    if identity is not None:
+        return (identity,)
+    assert package.manifest is not None
+    if request.version != package.manifest.version:
+        return _version_blockers(hardening)
+    if hardening.status == "blocked":
+        return _hardening_blockers(hardening)
+    return _registry_identity_blockers(package, request)
+
+
+def _package_blocker(package: PackageReceiptV2) -> RegistryPreparationBlocker:
+    if package.blocker is not None:
+        return _registry_blocker(package.blocker)
+    return _blocker("package_receipt_blocked", "Private-registry preparation requires a built package receipt.")
+
+
+def _blocker(code: str, message: str) -> RegistryPreparationBlocker:
+    return RegistryPreparationBlocker(code=code, message=message)
+
+
+def _hardening_identity_blocker(
+    package: PackageReceiptV2, hardening: PackageHardeningReceipt
+) -> RegistryPreparationBlocker | None:
+    if hardening.candidate != package.candidate or hardening.package_digest != package.package_digest:
+        return _blocker(
+            "hardening_identity_mismatch",
+            "Package and hardening receipts must bind the same candidate and package digest.",
         )
-    if (
-        hardening_receipt.candidate != package_receipt.candidate
-        or hardening_receipt.package_digest != package_receipt.package_digest
-    ):
+    return None
+
+
+def _version_blockers(hardening: PackageHardeningReceipt) -> tuple[RegistryPreparationBlocker, ...]:
+    version = _blocker(
+        "package_version_mismatch", "Registry version must match the immutable package manifest version."
+    )
+    retained = _hardening_blockers(hardening) if hardening.status == "blocked" else ()
+    return (version, *retained)
+
+
+def _registry_identity_blockers(
+    package: PackageReceiptV2, request: RegistryPreparationRequest
+) -> tuple[RegistryPreparationBlocker, ...]:
+    assert package.candidate is not None
+    if request.package_name != package.candidate.package_id:
         return (
-            RegistryPreparationBlocker(
-                code="hardening_identity_mismatch",
-                message="Package and hardening receipts must bind the same candidate and package digest.",
-            ),
-        )
-    assert package_receipt.manifest is not None
-    if request.version != package_receipt.manifest.version:
-        version_blocker = RegistryPreparationBlocker(
-            code="package_version_mismatch",
-            message="Registry version must match the immutable package manifest version.",
-        )
-        hardening_blockers = _hardening_blockers(hardening_receipt) if hardening_receipt.status == "blocked" else ()
-        return (version_blocker, *hardening_blockers)
-    if hardening_receipt.status == "blocked":
-        return _hardening_blockers(hardening_receipt)
-    assert package_receipt.candidate is not None
-    if request.package_name != package_receipt.candidate.package_id:
-        return (
-            RegistryPreparationBlocker(
-                code="package_name_mismatch",
-                message="Registry package name must match the immutable candidate package_id.",
-            ),
+            _blocker("package_name_mismatch", "Registry package name must match the immutable candidate package_id."),
         )
     if len(request.package_name) > REGISTRY_PACKAGE_NAME_MAX_LENGTH:
         return (
-            RegistryPreparationBlocker(
-                code="registry_package_name_unsupported",
-                message="Registry package name exceeds the supported length limit.",
-            ),
+            _blocker("registry_package_name_unsupported", "Registry package name exceeds the supported length limit."),
         )
     if re.fullmatch(REGISTRY_VERSION_PATTERN, request.version) is None:
-        return (
-            RegistryPreparationBlocker(
-                code="registry_version_unsupported",
-                message="Registry version must use canonical Semantic Versioning.",
-            ),
-        )
+        return (_blocker("registry_version_unsupported", "Registry version must use canonical Semantic Versioning."),)
     return ()
 
 
@@ -201,31 +206,29 @@ def _prepared_receipt(
     assert package_receipt.candidate is not None
     assert package_receipt.manifest is not None
     assert package_receipt.package_digest is not None
-    manifest_digest = canonical_json_sha256(package_receipt.manifest.model_dump(mode="json"))
-    hardening_digest = canonical_json_sha256(hardening_receipt.model_dump(mode="json"))
     warnings = _registry_warnings(hardening_receipt)
-    identity_payload = {
-        "candidate": package_receipt.candidate.model_dump(mode="json"),
-        "request": request.model_dump(mode="json"),
-        "input_receipt_id": package_receipt.receipt_id,
-        "package_digest": package_receipt.package_digest,
-        "manifest_digest": manifest_digest,
-        "hardening_receipt_sha256": hardening_digest,
-        "warnings": [warning.model_dump(mode="json") for warning in warnings],
-    }
-    return RegistryPreparationReceipt(
-        receipt_id=_receipt_id(identity_payload),
-        candidate=package_receipt.candidate,
-        registry=request.registry,
-        package_name=request.package_name,
-        version=request.version,
-        input_receipt_id=package_receipt.receipt_id,
+    identity = _common_identity(package_receipt, hardening_receipt, request, warnings)
+    identity.update(
         package_digest=package_receipt.package_digest,
-        manifest_digest=manifest_digest,
-        hardening_receipt_sha256=hardening_digest,
+        manifest_digest=canonical_json_sha256(_json(package_receipt.manifest)),
+    )
+    return _build_prepared_receipt(package_receipt, request, warnings, identity)
+
+
+def _build_prepared_receipt(
+    package: PackageReceiptV2,
+    request: RegistryPreparationRequest,
+    warnings: tuple[RegistryPreparationWarning, ...],
+    identity: dict[str, Any],
+) -> RegistryPreparationReceipt:
+    return RegistryPreparationReceipt(
+        receipt_id=_receipt_id(identity),
+        package_digest=identity["package_digest"],
+        manifest_digest=identity["manifest_digest"],
+        hardening_receipt_sha256=identity["hardening_receipt_sha256"],
         status="prepared",
-        evidence=request.evidence,
         warnings=warnings,
+        **_common_fields(package, request),
     )
 
 
@@ -241,18 +244,20 @@ def prepare_private_registry_candidate(
     request = RegistryPreparationRequest.model_validate(request.model_dump(mode="json"))
     blockers = _input_blockers(package_receipt, hardening_receipt, request)
     if blockers:
-        warnings = _registry_warnings(hardening_receipt) if package_receipt.status != "blocked" else ()
-        if blockers[0].code == "hardening_identity_mismatch":
-            warnings = ()
-        return _blocked_receipt(
-            package_receipt,
-            hardening_receipt,
-            request,
-            blockers[0],
-            blockers,
-            warnings,
-        )
+        return _block_preparation(package_receipt, hardening_receipt, request, blockers)
     return _prepared_receipt(package_receipt, hardening_receipt, request)
+
+
+def _block_preparation(
+    package: PackageReceiptV2,
+    hardening: PackageHardeningReceipt,
+    request: RegistryPreparationRequest,
+    blockers: tuple[RegistryPreparationBlocker, ...],
+) -> RegistryPreparationReceipt:
+    warnings = _registry_warnings(hardening) if package.status != "blocked" else ()
+    if blockers[0].code == "hardening_identity_mismatch":
+        warnings = ()
+    return _blocked_receipt(package, hardening, request, blockers[0], blockers, warnings)
 
 
 __all__ = ["prepare_private_registry_candidate"]

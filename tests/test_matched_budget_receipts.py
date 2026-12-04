@@ -27,21 +27,34 @@ def completed(tmp_path_factory: pytest.TempPathFactory) -> MatchedExecutionRecei
 
 def _rejected(raw: dict[str, object], good: MatchedExecutionReceipt, form: str) -> None:
     """Exercise every supported public ingress and corrected-input recovery."""
-    if form == "json":
-        with pytest.raises(ValidationError):
-            MatchedExecutionReceipt.model_validate_json(json.dumps(raw))
-    else:
-        value = raw
-        if form == "copy":
-            value = good.model_copy(update=raw)
-        elif form == "construct":
-            value = MatchedExecutionReceipt.model_construct(**raw)
-        with pytest.raises(ValidationError):
-            MatchedExecutionReceipt.model_validate(value)
+    _assert_model_rejects(raw, good, form)
     with pytest.raises(ContractError):
         SchemaRegistry().validate("matched-execution.v1", raw)
     assert MatchedExecutionReceipt.model_validate(good) == good
     SchemaRegistry().validate("matched-execution.v1", good.model_dump(mode="json"))
+
+
+def _assert_model_rejects(raw: dict[str, object], good: MatchedExecutionReceipt, form: str) -> None:
+    if form == "json":
+        with pytest.raises(ValidationError):
+            MatchedExecutionReceipt.model_validate_json(json.dumps(raw))
+        return
+    value = _receipt_form(raw, good, form)
+    with pytest.raises(ValidationError):
+        MatchedExecutionReceipt.model_validate(value)
+
+
+def _receipt_form(raw: dict[str, object], good: MatchedExecutionReceipt, form: str) -> object:
+    if form == "copy":
+        return good.model_copy(update=raw)
+    if form == "construct":
+        return MatchedExecutionReceipt.model_construct(**raw)
+    return raw
+
+
+def _assert_schema_accepts_blocker(raw: dict[str, object]) -> None:
+    assert MatchedExecutionReceipt.model_validate(raw).summary is None
+    SchemaRegistry().validate("matched-execution.v1", raw)
 
 
 @pytest.mark.parametrize("form", ["raw", "json", "copy", "construct"])
@@ -112,6 +125,14 @@ def test_requested_cost_bound_cannot_admit_completed_callbacks(completed: Matche
 
 def test_cost_blocker_has_zero_callbacks_and_recovers(completed: MatchedExecutionReceipt) -> None:
     """The supported cost-budget receipt is explicitly pre-execution and inconclusive."""
+    raw = _cost_blocker(completed)
+    _assert_schema_accepts_blocker(raw)
+    for field, value in (("provider_invocation_count", 1), ("judge_invocation_count", 1), ("elapsed_seconds", 0.1)):
+        _rejected({**raw, field: value}, completed, "raw")
+    assert MatchedExecutionReceipt.model_validate(completed).status == "completed"
+
+
+def _cost_blocker(completed: MatchedExecutionReceipt) -> dict[str, object]:
     raw = completed.model_dump(mode="json")
     raw["plan"]["lanes"][0]["budget"].update(maximum_reported_cost="1.00", currency="GBP")
     raw.update(
@@ -123,12 +144,7 @@ def test_cost_blocker_has_zero_callbacks_and_recovers(completed: MatchedExecutio
         elapsed_seconds=0.0,
         blocker={"code": "matched_cost_budget_unavailable", "message": "Cost evidence unavailable."},
     )
-    blocked = MatchedExecutionReceipt.model_validate(raw)
-    assert blocked.summary is None
-    SchemaRegistry().validate("matched-execution.v1", raw)
-    for field, value in (("provider_invocation_count", 1), ("judge_invocation_count", 1), ("elapsed_seconds", 0.1)):
-        _rejected({**raw, field: value}, completed, "raw")
-    assert MatchedExecutionReceipt.model_validate(completed).status == "completed"
+    return raw
 
 
 def test_elapsed_blocker_boundary_retains_valid_prefix(completed: MatchedExecutionReceipt) -> None:
@@ -143,10 +159,8 @@ def test_elapsed_blocker_boundary_retains_valid_prefix(completed: MatchedExecuti
         elapsed_seconds=deadline,
         blocker={"code": "matched_time_budget_exhausted", "message": "Deadline reached."},
     )
-    for elapsed in (deadline, deadline + 1.0):
-        neighbour = {**raw, "elapsed_seconds": elapsed}
-        assert MatchedExecutionReceipt.model_validate(neighbour).summary is None
-        SchemaRegistry().validate("matched-execution.v1", neighbour)
+    _assert_schema_accepts_blocker(raw)
+    _assert_schema_accepts_blocker({**raw, "elapsed_seconds": deadline + 1.0})
     _rejected({**raw, "elapsed_seconds": deadline - 1.0}, completed, "raw")
 
 
@@ -160,17 +174,27 @@ def test_selection_minimum_cannot_exceed_lane_trials(completed: MatchedExecution
         MatchedExecutionReceipt.model_validate(raw)
     with pytest.raises(ContractError):
         SchemaRegistry().validate("matched-execution.v1", raw)
-    _rejected(
-        {**completed.model_dump(mode="json"), "summary": completed.summary.model_dump(mode="json")},
-        completed,
-        "raw",
-    )
+    _assert_summary_is_derived(completed)
+
+
+def _assert_summary_is_derived(completed: MatchedExecutionReceipt) -> None:
+    raw = completed.model_dump(mode="json")
+    raw["summary"] = completed.summary.model_dump(mode="json")
+    _rejected(raw, completed, "raw")
     assert MatchedExecutionReceipt.model_validate(completed).summary.decision == "candidate"
 
 
 def test_selection_unstable_trials_are_inconclusive_and_recover(completed: MatchedExecutionReceipt) -> None:
     """Even positive mean lift cannot select when a case exceeds its range policy."""
     raw = completed.model_dump(mode="json")
+    raw["pairs"][0]["candidate"] = _unstable_candidate(completed)
+    unstable = MatchedExecutionReceipt.model_validate(raw)
+    assert unstable.summary.decision == "inconclusive"
+    SchemaRegistry().validate("matched-execution.v1", raw)
+    assert MatchedExecutionReceipt.model_validate(completed).summary.decision == "candidate"
+
+
+def _unstable_candidate(completed: MatchedExecutionReceipt) -> dict[str, object]:
     original = completed.pairs[0].candidate
     dimensions = tuple(
         row.model_copy(update={"score": baseline.score})
@@ -181,8 +205,4 @@ def test_selection_unstable_trials_are_inconclusive_and_recover(completed: Match
     changed = judgment.model_dump(mode="json")
     references = [ref for ref in original.evidence.evidence_refs if not ref.startswith("judge-results/")]
     changed["evidence"].update(judge_result_sha256=digest, evidence_refs=[*references, f"judge-results/{digest}"])
-    raw["pairs"][0]["candidate"] = changed
-    unstable = MatchedExecutionReceipt.model_validate(raw)
-    assert unstable.summary.decision == "inconclusive"
-    SchemaRegistry().validate("matched-execution.v1", raw)
-    assert MatchedExecutionReceipt.model_validate(completed).summary.decision == "candidate"
+    return changed

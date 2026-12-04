@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.package_safety import unsafe_package_path_reason
 from skills_sdk.models.inventory import Sha256, _ContractModel
-from skills_sdk.models.plugin import PluginPackageValidation
+from skills_sdk.models.plugin import PluginCapturedFile, PluginPackageValidation, PortablePluginManifest
 from skills_sdk.models.plugin_presentation import PluginPresentationCheck
 
 
@@ -26,23 +27,31 @@ class _LocalPluginEvidence(_ContractModel):
     def canonical_input(cls, value: object) -> object:
         """Inspect copied instances before serialization can discard forged members."""
         if isinstance(value, BaseModel):
-            if type(value) is not cls or value.__pydantic_extra__:
-                raise ValueError("local plugin evidence requires its canonical model")
-            if set(value.__dict__) - set(cls.model_fields):
-                raise ValueError("local plugin evidence contains unknown copied fields")
-            value = value.__dict__
+            value = _copied_plugin_members(value, cls)
         if type(value) is not dict:
             raise ValueError("local plugin evidence requires an object")
-        for name in (
-            "mutation_performed",
-            "archive_emitted",
-            "publication_performed",
-            "execution_authorized",
-            "release_ready",
-        ):
-            if name in value and value[name] is not False:
-                raise ValueError("local plugin evidence cannot grant or coerce authority")
+        _check_projected_authority(value)
         return value
+
+
+def _copied_plugin_members(value: BaseModel, model: type[BaseModel]) -> dict[str, object]:
+    if type(value) is not model or value.__pydantic_extra__:
+        raise ValueError("local plugin evidence requires its canonical model")
+    if set(value.__dict__) - set(model.model_fields):
+        raise ValueError("local plugin evidence contains unknown copied fields")
+    return value.__dict__
+
+
+def _check_projected_authority(value: dict[str, object]) -> None:
+    for name in (
+        "mutation_performed",
+        "archive_emitted",
+        "publication_performed",
+        "execution_authorized",
+        "release_ready",
+    ):
+        if name in value and value[name] is not False:
+            raise ValueError("local plugin evidence cannot grant or coerce authority")
 
 
 class PluginBuildReceipt(_LocalPluginEvidence):
@@ -57,15 +66,18 @@ class PluginBuildReceipt(_LocalPluginEvidence):
     def bind_build(self) -> Self:
         """A build must retain passing versioned capture and its exact canonical digest."""
         capture = self.validation
-        valid = (
-            capture.status == "pass" and capture.manifest is not None and bool((capture.manifest.version or "").strip())
-        )
+        valid = _versioned_capture_passed(capture)
         if (self.status == "built") != valid:
             raise ValueError("build status must agree with the complete versioned capture")
         expected = canonical_json_sha256(capture.model_dump(mode="json")) if valid else None
         if self.build_digest != expected:
             raise ValueError("build digest must bind complete capture, children, root metadata and modes")
         return self
+
+
+def _versioned_capture_passed(capture: PluginPackageValidation) -> bool:
+    manifest = capture.manifest
+    return capture.status == "pass" and manifest is not None and bool((manifest.version or "").strip())
 
 
 class PluginHardeningPolicy(_ContractModel):
@@ -95,36 +107,83 @@ def plugin_hardening_blockers(
     source_stable: bool = True,
 ) -> tuple[str, ...]:
     """Derive structural blockers; never infer authenticated review or release clearance."""
-    blocked: list[str] = []
+    return (
+        *_build_blockers(build, fresh, source_stable),
+        *_file_blockers(build.validation.files, policy),
+        *_presentation_blockers(presentation, fresh),
+    )
+
+
+def _build_blockers(
+    build: PluginBuildReceipt,
+    fresh: PluginPackageValidation,
+    source_stable: bool,
+) -> Iterator[str]:
     if build.status != "built":
-        blocked.append("plugin_build_blocked")
+        yield "plugin_build_blocked"
     if not source_stable or fresh.status != "pass" or fresh != build.validation:
-        blocked.append("plugin_source_changed_or_blocked")
-    files = build.validation.files
-    if any(unsafe_package_path_reason(item.path) is not None for item in files):
-        blocked.append("plugin_forbidden_path")
-    if len(files) > policy.max_file_count or sum(item.size_bytes for item in files) > policy.max_total_bytes:
-        blocked.append("plugin_size_budget")
-    if policy.require_readme and not any(item.path == "README.md" for item in files):
-        blocked.append("plugin_readme_required")
-    if any(item.permission_mode & 0o022 for item in files):
-        blocked.append("plugin_writable_by_others")
+        yield "plugin_source_changed_or_blocked"
+
+
+def _file_blockers(files: tuple[PluginCapturedFile, ...], policy: PluginHardeningPolicy) -> Iterator[str]:
+    if any(map(_has_forbidden_path, files)):
+        yield "plugin_forbidden_path"
+    if _files_exceed_budget(files, policy):
+        yield "plugin_size_budget"
+    if policy.require_readme:
+        yield from _readme_blockers(files)
+    if any(map(_writable_by_others, files)):
+        yield "plugin_writable_by_others"
+
+
+def _has_forbidden_path(item: PluginCapturedFile) -> bool:
+    return unsafe_package_path_reason(item.path) is not None
+
+
+def _files_exceed_budget(files: tuple[PluginCapturedFile, ...], policy: PluginHardeningPolicy) -> bool:
+    return len(files) > policy.max_file_count or sum(item.size_bytes for item in files) > policy.max_total_bytes
+
+
+def _readme_blockers(files: tuple[PluginCapturedFile, ...]) -> Iterator[str]:
+    if not any(item.path == "README.md" for item in files):
+        yield "plugin_readme_required"
+
+
+def _writable_by_others(item: PluginCapturedFile) -> bool:
+    return bool(item.permission_mode & 0o022)
+
+
+def _presentation_blockers(
+    presentation: PluginPresentationCheck | None, fresh: PluginPackageValidation
+) -> tuple[str, ...]:
     if presentation is None or presentation.status != "pass":
-        blocked.append("plugin_presentation_required")
-    elif (
-        presentation.candidate != fresh.candidate
-        or presentation.mode_manifest_sha256 != fresh.mode_manifest_sha256
-        or fresh.manifest is None
-        or presentation.openai_settings_sha256 != fresh.manifest.openai_settings_sha256
-        or presentation.openai_settings_source != fresh.manifest.openai_settings_source
-        or any(
-            (image.path, image.sha256, image.size_bytes)
-            not in {(item.path, item.sha256, item.size_bytes) for item in fresh.files}
-            for image in presentation.images
-        )
-    ):
-        blocked.append("plugin_presentation_mismatch")
-    return tuple(blocked)
+        return ("plugin_presentation_required",)
+    if not _presentation_identifies_capture(presentation, fresh):
+        return ("plugin_presentation_mismatch",)
+    if not _approved_images_match(presentation, fresh.files):
+        return ("plugin_presentation_mismatch",)
+    return ()
+
+
+def _presentation_identifies_capture(presentation: PluginPresentationCheck, capture: PluginPackageValidation) -> bool:
+    return (
+        presentation.candidate == capture.candidate
+        and presentation.mode_manifest_sha256 == capture.mode_manifest_sha256
+        and _settings_match(presentation, capture.manifest)
+    )
+
+
+def _settings_match(presentation: PluginPresentationCheck, manifest: PortablePluginManifest | None) -> bool:
+    return (
+        manifest is not None
+        and presentation.openai_settings_sha256 == manifest.openai_settings_sha256
+        and presentation.openai_settings_source == manifest.openai_settings_source
+    )
+
+
+def _approved_images_match(presentation: PluginPresentationCheck, files: tuple[PluginCapturedFile, ...]) -> bool:
+    captured = {(item.path, item.sha256, item.size_bytes) for item in files}
+    return all((image.path, image.sha256, image.size_bytes) in captured for image in presentation.images)
 
 
 class PluginHardeningReceipt(_LocalPluginEvidence):

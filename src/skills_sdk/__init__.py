@@ -1,5 +1,7 @@
 """Portable lifecycle contracts and tooling for Agent Skills packages."""
 
+from importlib import import_module as _import_module
+
 from skills_sdk.distribution import prepare_private_registry_candidate
 from skills_sdk.evaluation import evaluate_scenario_set, evaluate_scenario_set_v2
 from skills_sdk.lifecycle import plan_runtime_install
@@ -105,65 +107,29 @@ from skills_sdk.providers import execute_provider_call
 __version__ = "0.1.0"
 
 
+_LAZY_EXPORTS = {
+    "validate_pr_sweep_dirty_closeout": "skills_sdk.validation.pr_sweep",
+    "validate_recurring_findings": "skills_sdk.validation.pr_sweep",
+    "ScenarioQualityPolicy": "skills_sdk.evaluation.quality",
+    "assess_scenario_quality": "skills_sdk.evaluation.quality",
+    "assess_scorer_quality": "skills_sdk.evaluation",
+    "assess_scorer_calibration": "skills_sdk.evaluation",
+    "SelectedCaseJudgeAdapter": "skills_sdk.evaluation.live_selected_case",
+    "SelectedCaseJudgeInput": "skills_sdk.evaluation.live_selected_case",
+    "execute_selected_case_with_judge": "skills_sdk.evaluation.live_selected_case",
+    "SelectedCaseDefinition": "skills_sdk.evaluation.selected_case",
+    "SuppliedTextProviderAdapter": "skills_sdk.evaluation.selected_case",
+    "execute_selected_case": "skills_sdk.evaluation.selected_case",
+    "load_selected_case": "skills_sdk.evaluation.selected_case",
+}
+
+
 def __getattr__(name: str) -> object:
     """Load optional public evaluation exports only when requested."""
-    if name in {"validate_pr_sweep_dirty_closeout", "validate_recurring_findings"}:
-        from skills_sdk.validation.pr_sweep import validate_pr_sweep_dirty_closeout, validate_recurring_findings
-
-        return {
-            "validate_pr_sweep_dirty_closeout": validate_pr_sweep_dirty_closeout,
-            "validate_recurring_findings": validate_recurring_findings,
-        }[name]
-    if name in {"ScenarioQualityPolicy", "assess_scenario_quality"}:
-        from skills_sdk.evaluation.quality import ScenarioQualityPolicy, assess_scenario_quality
-
-        return {
-            "ScenarioQualityPolicy": ScenarioQualityPolicy,
-            "assess_scenario_quality": assess_scenario_quality,
-        }[name]
-    if name in {"assess_scorer_quality", "assess_scorer_calibration"}:
-        from skills_sdk.evaluation import assess_scorer_calibration, assess_scorer_quality
-
-        return {
-            "assess_scorer_quality": assess_scorer_quality,
-            "assess_scorer_calibration": assess_scorer_calibration,
-        }[name]
-    if name in {
-        "SelectedCaseJudgeAdapter",
-        "SelectedCaseJudgeInput",
-        "execute_selected_case_with_judge",
-    }:
-        from skills_sdk.evaluation.live_selected_case import (
-            SelectedCaseJudgeAdapter,
-            SelectedCaseJudgeInput,
-            execute_selected_case_with_judge,
-        )
-
-        return {
-            "SelectedCaseJudgeAdapter": SelectedCaseJudgeAdapter,
-            "SelectedCaseJudgeInput": SelectedCaseJudgeInput,
-            "execute_selected_case_with_judge": execute_selected_case_with_judge,
-        }[name]
-    if name in {
-        "SelectedCaseDefinition",
-        "SuppliedTextProviderAdapter",
-        "execute_selected_case",
-        "load_selected_case",
-    }:
-        from skills_sdk.evaluation.selected_case import (
-            SelectedCaseDefinition,
-            SuppliedTextProviderAdapter,
-            execute_selected_case,
-            load_selected_case,
-        )
-
-        return {
-            "SelectedCaseDefinition": SelectedCaseDefinition,
-            "SuppliedTextProviderAdapter": SuppliedTextProviderAdapter,
-            "execute_selected_case": execute_selected_case,
-            "load_selected_case": load_selected_case,
-        }[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = _LAZY_EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(_import_module(module), name)
 
 
 __all__ = [

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -25,10 +26,16 @@ from skills_sdk.models.intake import (
 from skills_sdk.models.package import NormalizedPackageV2, SavedReleaseProvenance
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityRequestV2, PluginQualityResultV2
 
+_SNAPSHOT_DEFECTS = {
+    "release": ("release_id", "release-two"),
+    "archive": ("archive_sha256", "b" * 64),
+    "mode": ("root_mode_manifest_sha256", "b" * 64),
+    "credentials": ("locator", "https://user:fake@example.invalid/plugin"),
+    "padding": ("release_id", " release-one "),
+}
 
-def saved_request(root: Path) -> tuple[Path, dict[str, object], dict[str, object], dict[str, object]]:
-    """Bind synthetic release provenance without any live provider or repository fiction."""
-    plugin, request, assessments, presentation = _plugin(root)
+
+def _saved_snapshot(request: dict[str, Any]) -> dict[str, Any]:
     snapshot = {
         "schema_version": "saved-release-snapshot/v1",
         "locator": "https://example.invalid/plugins/example",
@@ -39,22 +46,111 @@ def saved_request(root: Path) -> tuple[Path, dict[str, object], dict[str, object
         "root_candidate": request["candidate"],
         "root_mode_manifest_sha256": request["mode_manifest_sha256"],
     }
-    snapshot["binding_sha256"] = canonical_json_sha256(snapshot)
+    _refresh_binding(snapshot)
+    return snapshot
+
+
+def _refresh_binding(snapshot: dict[str, Any]) -> None:
+    binding = {key: value for key, value in snapshot.items() if key != "binding_sha256"}
+    snapshot["binding_sha256"] = canonical_json_sha256(binding)
+
+
+def _bind_saved_child(child: dict[str, Any], snapshot: dict[str, Any]) -> None:
+    request = child["request"]
+    old = request["intake"]
+    source = {"snapshot": deepcopy(snapshot), "path": child["path"], "candidate": request["candidate"]}
+    request.update(schema_version="local-check-request/v3", intent="external-check")
+    request["intake"] = {
+        "schema_version": "skill-package-intake-context/v2",
+        "source": source,
+        "owner": old["owner"],
+        "checks": old["checks"],
+    }
+
+
+def _assert_saved_quality_result(result: PluginQualityResultV2) -> None:
+    assert result.schema_version == "plugin-quality/v2"
+    intake = result.children[0].stages[0].receipt
+    assert intake.schema_version == "skill-package-intake/v2"
+    assert intake.source.provenance.snapshot.release_id == "release-one"
+    assert "repository" not in intake.source.provenance.model_dump()
+    assert "source_repository" not in intake.context.model_dump()
+    assert result.release_ready is result.execution_authorized is result.evaluation_executed is False
+    assert PluginQualityResultV2.model_validate(result.model_dump(mode="json")) == result
+
+
+def _assert_schema_valid(name: str, payload: dict[str, object]) -> None:
+    registry = SchemaRegistry()
+    registry.validate(name, payload)
+    assert Draft202012Validator(registry.load(name)).is_valid(payload)
+
+
+def _change_saved_source(source: dict[str, Any], defect: str) -> None:
+    if defect == "root":
+        source["snapshot"]["root_candidate"]["content_sha256"] = "b" * 64
+    elif defect == "child":
+        source["candidate"] = {**source["candidate"], "content_sha256": "b" * 64}
+    elif defect == "path":
+        source["path"] = "skills/other"
+    else:
+        field, value = _SNAPSHOT_DEFECTS[defect]
+        source["snapshot"][field] = value
+
+
+def _assert_stale_saved_intake(result: SkillPackageIntakeReceiptV2) -> None:
+    assert result.status == "blocked" and result.blocker.code == "saved_source_candidate_mismatch"
+    assert result.execution_performed is result.network_used is result.mutation_performed is False
+    assert result.schema_version == "skill-package-intake/v2"
+    (finding,) = result.validation.findings
+    assert finding.message == result.blocker.message
+    assert finding.message == "Saved-release provenance does not bind the freshly captured child."
+    assert "saved_source_candidate_mismatch" in result.decision.blocker_codes
+    SchemaRegistry().validate("skill-package-intake.v2", result.model_dump(mode="json"))
+
+
+def _admitted_decision(candidate: object) -> dict[str, Any]:
+    return {
+        "candidate": candidate,
+        "decision": "admit",
+        "checks": dict.fromkeys(("identity", "provenance", "rights", "owner_unchanged"), True),
+        "blocker_codes": [],
+    }
+
+
+def _change_admission_decision(decision: dict[str, Any], defect: str) -> None:
+    if defect == "false_check":
+        decision["checks"]["rights"] = False
+    elif defect == "admit_blocker":
+        decision["blocker_codes"] = ["rights_unconfirmed"]
+    else:
+        decision["decision"] = "block"
+
+
+def _nested_validator(schema_name: str, definition: str) -> Draft202012Validator:
+    schema = SchemaRegistry().load(schema_name)
+    return Draft202012Validator({"$defs": schema["$defs"], "$ref": f"#/$defs/{definition}"})
+
+
+def _normalized_validator(schema_name: str) -> Draft202012Validator:
+    if schema_name == "normalized-package.v2":
+        return Draft202012Validator(SchemaRegistry().load(schema_name))
+    return _nested_validator(schema_name, "NormalizedPackageV2")
+
+
+def _change_normalized_type(normalized: dict[str, Any], defect: str) -> None:
+    if defect == "mismatch":
+        normalized["package_type"] = "plugin" if normalized["package_type"] == "skill" else "skill"
+    else:
+        del normalized["identity"]["package_type"]
+
+
+def saved_request(root: Path) -> tuple[Path, dict[str, object], dict[str, object], dict[str, object]]:
+    """Bind synthetic release provenance without any live provider or repository fiction."""
+    plugin, request, assessments, presentation = _plugin(root)
+    snapshot = _saved_snapshot(request)
     request.update(schema_version="plugin-quality-request/v2", source_snapshot=snapshot)
     for child in request["children"]:
-        old = child["request"]["intake"]
-        child["request"]["schema_version"] = "local-check-request/v3"
-        child["request"]["intent"] = "external-check"
-        child["request"]["intake"] = {
-            "schema_version": "skill-package-intake-context/v2",
-            "source": {
-                "snapshot": deepcopy(snapshot),
-                "path": child["path"],
-                "candidate": child["request"]["candidate"],
-            },
-            "owner": old["owner"],
-            "checks": old["checks"],
-        }
+        _bind_saved_child(child, snapshot)
     return plugin, request, assessments, presentation
 
 
@@ -65,19 +161,10 @@ def test_saved_release_runs_existing_quality_without_repository_field(tmp_path: 
     result = asyncio.run(
         check_plugin_quality(root, request, assessments=assessments, presentation_request=presentation)
     )
+
     assert result.status == "local_checks_passed", result.model_dump_json()
-    assert result.schema_version == "plugin-quality/v2"
-    intake = result.children[0].stages[0].receipt
-    assert intake.schema_version == "skill-package-intake/v2"
-    assert intake.source.provenance.snapshot.release_id == "release-one"
-    assert "repository" not in intake.source.provenance.model_dump()
-    assert "source_repository" not in intake.context.model_dump()
-    assert result.release_ready is result.execution_authorized is result.evaluation_executed is False
-    assert PluginQualityResultV2.model_validate(result.model_dump(mode="json")) == result
-    registry = SchemaRegistry()
-    payload = result.model_dump(mode="json")
-    registry.validate("plugin-quality.v2", payload)
-    assert Draft202012Validator(registry.load("plugin-quality.v2")).is_valid(payload)
+    _assert_saved_quality_result(result)
+    _assert_schema_valid("plugin-quality.v2", result.model_dump(mode="json"))
     with pytest.raises(ValidationError):
         PluginQualityRequest.model_validate(request)
 
@@ -101,23 +188,9 @@ def test_saved_release_rejects_changed_or_mixed_source_before_child_checks(tmp_p
     """Frozen-source mismatches never become a child quality result."""
     root, request, _, _ = saved_request(tmp_path)
     source = request["children"][0]["request"]["intake"]["source"]
-    if defect == "release":
-        source["snapshot"]["release_id"] = "release-two"
-    elif defect == "archive":
-        source["snapshot"]["archive_sha256"] = "b" * 64
-    elif defect == "root":
-        source["snapshot"]["root_candidate"]["content_sha256"] = "b" * 64
-    elif defect == "mode":
-        source["snapshot"]["root_mode_manifest_sha256"] = "b" * 64
-    elif defect == "child":
-        source["candidate"] = {**source["candidate"], "content_sha256": "b" * 64}
-    elif defect == "path":
-        source["path"] = "skills/other"
-    elif defect == "credentials":
-        source["snapshot"]["locator"] = "https://user:fake@example.invalid/plugin"
-    else:
-        source["snapshot"]["release_id"] = " release-one "
+    _change_saved_source(source, defect)
     result = asyncio.run(check_plugin_quality(root, request))
+
     assert result.status == "blocked" and result.initial_capture is None and not result.children
     assert result.blocker.code == "plugin_quality_request_invalid"
 
@@ -130,17 +203,10 @@ def test_saved_release_stale_source_blocks_at_actual_intake(tmp_path: Path) -> N
     target = root / child["path"] / "SKILL.md"
     original = target.read_text()
     target.write_text(original + "\nChanged source.\n")
-    result = intake_skill_package(root / child["path"], context)
-    assert result.status == "blocked" and result.blocker.code == "saved_source_candidate_mismatch"
-    assert result.execution_performed is result.network_used is result.mutation_performed is False
-    assert result.schema_version == "skill-package-intake/v2"
-    (finding,) = result.validation.findings
-    assert finding.message == result.blocker.message
-    assert finding.message == "Saved-release provenance does not bind the freshly captured child."
-    assert "saved_source_candidate_mismatch" in result.decision.blocker_codes
-    SchemaRegistry().validate("skill-package-intake.v2", result.model_dump(mode="json"))
+    _assert_stale_saved_intake(intake_skill_package(target.parent, context))
+
     target.write_text(original)
-    restored = intake_skill_package(root / child["path"], context)
+    restored = intake_skill_package(target.parent, context)
     assert restored.status == "normalized" and restored.blocker is None
     assert restored.candidate == context.source.candidate
 
@@ -218,7 +284,7 @@ def test_recomputed_descriptor_is_not_authenticated_release_proof(tmp_path: Path
     root, request, _, _ = saved_request(tmp_path)
     descriptor = request["source_snapshot"]
     descriptor["release_id"] = "other-consistent-release"
-    descriptor["binding_sha256"] = canonical_json_sha256({k: v for k, v in descriptor.items() if k != "binding_sha256"})
+    _refresh_binding(descriptor)
     context = request["children"][0]["request"]["intake"]
     context["source"]["snapshot"] = deepcopy(descriptor)
     context["checks"]["provenance"] = False
@@ -270,7 +336,7 @@ def test_consistent_wrong_version_stops_at_fresh_root(tmp_path: Path) -> None:
     root, request, _, _ = saved_request(tmp_path)
     snapshot = request["source_snapshot"]
     snapshot["version"] = "2.0.0"
-    snapshot["binding_sha256"] = canonical_json_sha256({k: v for k, v in snapshot.items() if k != "binding_sha256"})
+    _refresh_binding(snapshot)
     request["children"][0]["request"]["intake"]["source"]["snapshot"] = deepcopy(snapshot)
     result = asyncio.run(check_plugin_quality(root, request))
     assert result.blocker.code == "plugin_quality_root_mismatch"
@@ -282,25 +348,14 @@ def test_consistent_wrong_version_stops_at_fresh_root(tmp_path: Path) -> None:
 def test_saved_result_schemas_reject_inconsistent_decisions(tmp_path: Path, schema_name: str, defect: str) -> None:
     """Raw schema consumers retain expressible admission rules in nested results."""
     _, request, _, _ = saved_request(tmp_path)
-    decision = {
-        "candidate": request["children"][0]["request"]["candidate"],
-        "decision": "admit",
-        "checks": dict.fromkeys(("identity", "provenance", "rights", "owner_unchanged"), True),
-        "blocker_codes": [],
-    }
-    schema = SchemaRegistry().load(schema_name)
-    validator = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/IntakeDecision"})
+    decision = _admitted_decision(request["children"][0]["request"]["candidate"])
+    validator = _nested_validator(schema_name, "IntakeDecision")
     assert validator.is_valid(decision)
     rejected = deepcopy(decision)
-    if defect == "false_check":
-        rejected["checks"]["rights"] = False
-    elif defect == "admit_blocker":
-        rejected["blocker_codes"] = ["rights_unconfirmed"]
-    else:
-        rejected["decision"] = "block"
+    _change_admission_decision(rejected, defect)
+
     assert not validator.is_valid(rejected)
-    rejected["decision"] = "block"
-    rejected["blocker_codes"] = ["rights_unconfirmed"]
+    rejected.update(decision="block", blocker_codes=["rights_unconfirmed"])
     assert validator.is_valid(rejected)
 
 
@@ -314,15 +369,10 @@ def test_saved_result_schemas_reject_normalized_type_mismatch(tmp_path: Path, sc
     child = request["children"][0]
     receipt = intake_skill_package(root / child["path"], child["request"]["intake"])
     normalized = receipt.normalized_package.model_dump(mode="json")
-    schema = SchemaRegistry().load(schema_name)
-    if schema_name != "normalized-package.v2":
-        schema = {"$defs": schema["$defs"], "$ref": "#/$defs/NormalizedPackageV2"}
-    validator = Draft202012Validator(schema)
+    validator = _normalized_validator(schema_name)
     assert validator.is_valid(normalized)
-    if defect == "mismatch":
-        normalized["package_type"] = "plugin" if normalized["package_type"] == "skill" else "skill"
-    else:
-        del normalized["identity"]["package_type"]
+    _change_normalized_type(normalized, defect)
+
     with pytest.raises(ValidationError):
         NormalizedPackageV2.model_validate(normalized)
     assert not validator.is_valid(normalized)

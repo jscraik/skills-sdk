@@ -13,6 +13,11 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import ContentReviewInput, check_local_quality
 from skills_sdk.models import LocalCheckResultV2, PackageSafetyReviewer
 
+REQUEST_FILE = "request.json"
+ASSESSMENT_FILE = "assessment.json"
+PACKAGE_DIRECTORY = "synthetic-skill"
+RECEIPT_SCHEMA = "local-check.v2"
+
 
 class FixtureReviewer:
     """Execute a synthetic callback; never claim general semantic accuracy."""
@@ -36,44 +41,64 @@ def prepare(root: Path) -> None:
     root.mkdir()
     request = _request(root)
     package = _package_path(root)
-    (root / "request.json").write_text(json.dumps(request), encoding="utf-8")
-    (root / "assessment.json").write_text(json.dumps(_assessment(package)), encoding="utf-8")
+    (root / REQUEST_FILE).write_text(json.dumps(request), encoding="utf-8")
+    (root / ASSESSMENT_FILE).write_text(json.dumps(_assessment(package)), encoding="utf-8")
 
 
 def _cli(root: Path) -> tuple[int, dict[str, object]]:
     """Run the installed quality CLI and return its exit code and parsed JSON result."""
-    command = [
-        str(Path(sys.executable).with_name("skills-sdk.exe" if sys.platform == "win32" else "skills-sdk")),
-        "check-quality",
-        str(root / "synthetic-skill"),
-        "--request",
-        str(root / "request.json"),
-        "--assessment",
-        str(root / "assessment.json"),
-        "--json",
-        "--robot",
-    ]
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+    result = subprocess.run(_cli_command(root), cwd=root, capture_output=True, text=True, check=False)
     assert not result.stderr, result.stderr
     return result.returncode, json.loads(result.stdout)
 
 
+def _cli_command(root: Path) -> list[str]:
+    """Build the installed invocation using the prepared local input files."""
+    executable = Path(sys.executable).with_name("skills-sdk.exe" if sys.platform == "win32" else "skills-sdk")
+    return [
+        str(executable),
+        "check-quality",
+        str(root / PACKAGE_DIRECTORY),
+        "--request",
+        str(root / REQUEST_FILE),
+        "--assessment",
+        str(root / ASSESSMENT_FILE),
+        "--json",
+        "--robot",
+    ]
+
+
 def _api(root: Path, request: dict[str, object], assessment: dict[str, object]) -> None:
-    """Check installed API acceptance for each intent, content recovery, and observed review."""
-    package = root / "synthetic-skill"
+    """Exercise supplied and observed API paths with a source-bound synthetic assessment."""
+    package = root / PACKAGE_DIRECTORY
     for intent in ("create", "external-check", "update"):
-        selected = {**request, "intent": intent}
-        baseline = None
-        if intent == "update":
-            selected["update_baseline"] = request["candidate"]
-            baseline = package
+        selected, baseline = _select_intent(package, request, intent)
         result = asyncio.run(check_local_quality(package, selected, baseline_root=baseline, assessment=assessment))
         assert result.status == "local_checks_passed"
-        SchemaRegistry().validate("local-check.v2", result.model_dump(mode="json"))
+        SchemaRegistry().validate(RECEIPT_SCHEMA, result.model_dump(mode="json"))
+    _check_api_recovery(package, request, assessment)
+    _check_observed_api(package, request, assessment)
+
+
+def _select_intent(package: Path, request: dict[str, object], intent: str) -> tuple[dict[str, object], Path | None]:
+    """Bind updates to the captured baseline and select the supplied intent."""
+    selected = {**request, "intent": intent}
+    if intent == "update":
+        selected["update_baseline"] = request["candidate"]
+        return selected, package
+    return selected, None
+
+
+def _check_api_recovery(package: Path, request: dict[str, object], assessment: dict[str, object]) -> None:
+    """Check malformed assessment evidence blocks only content review before recovery."""
     rejected = asyncio.run(check_local_quality(package, request, assessment={}))
     assert rejected.blocked_stage == "content-review"
     recovered = asyncio.run(check_local_quality(package, request, assessment=assessment))
     assert recovered.status == "local_checks_passed" and recovered.stages[:-1] == rejected.stages[:-1]
+
+
+def _check_observed_api(package: Path, request: dict[str, object], assessment: dict[str, object]) -> None:
+    """Verify a real fixture callback and the resulting authority flags."""
     observed = asyncio.run(
         check_local_quality(
             package,
@@ -89,21 +114,26 @@ def check(root: Path) -> None:
     """Prove installed provenance, rejection and exact recovery with no source imports."""
     assert "site-packages" in str(Path(skills_sdk.__file__).resolve())
     assert "pytest" not in sys.modules
-    request = json.loads((root / "request.json").read_text(encoding="utf-8"))
-    assessment_path = root / "assessment.json"
+    request = json.loads((root / REQUEST_FILE).read_text(encoding="utf-8"))
+    assessment_path = root / ASSESSMENT_FILE
     assessment = json.loads(assessment_path.read_text(encoding="utf-8"))
     _api(root, request, assessment)
+    _check_cli_recovery(root, assessment_path, assessment)
+    assert not any("agent_skills" in name or "skills_foundry" in name for name in sys.modules)
+    print("installed local quality API/CLI acceptance, rejection, recovery and callback: pass")
+
+
+def _check_cli_recovery(root: Path, assessment_path: Path, assessment: dict[str, object]) -> None:
+    """Verify malformed content review blocks and restoring it recovers the same receipt."""
     code, accepted = _cli(root)
     assert code == 0 and accepted["status"] == "local_checks_passed"
     LocalCheckResultV2.model_validate(accepted)
     assessment_path.write_text("{}", encoding="utf-8")
     code, blocked = _cli(root)
     assert code == 2 and blocked["blocked_stage"] == "content-review"
-    SchemaRegistry().validate("local-check.v2", blocked)
+    SchemaRegistry().validate(RECEIPT_SCHEMA, blocked)
     assessment_path.write_text(json.dumps(assessment), encoding="utf-8")
     assert _cli(root) == (0, accepted)
-    assert not any("agent_skills" in name or "skills_foundry" in name for name in sys.modules)
-    print("installed local quality API/CLI acceptance, rejection, recovery and callback: pass")
 
 
 def main() -> int:

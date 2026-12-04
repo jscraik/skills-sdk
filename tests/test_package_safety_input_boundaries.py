@@ -25,6 +25,10 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "package-receipts"
 
 
 def _payload() -> dict[str, object]:
+    return {**_review_identity(), **_review_observation()}
+
+
+def _review_identity() -> dict[str, object]:
     return {
         "schema_version": "package-safety-evidence/v1",
         "receipt_id": "package-safety-review-1234",
@@ -37,21 +41,15 @@ def _payload() -> dict[str, object]:
         "lane": "safety_review",
         "input_receipt_id": "package-receipt-1234",
         "package_digest": "a" * 64,
-        "reviewer": {
-            "adapter_id": "review/manual",
-            "adapter_version_or_digest": "v1",
-            "method": "manual_review",
-        },
+    }
+
+
+def _review_observation() -> dict[str, object]:
+    return {
+        "reviewer": {"adapter_id": "review/manual", "adapter_version_or_digest": "v1", "method": "manual_review"},
         "status": "reviewed_no_issue",
         "observed_at": "2026-08-30T14:00:00Z",
-        "evidence": [
-            {
-                "evidence_id": "review-report",
-                "kind": "manual_review",
-                "ref": "evidence/safety-review.json",
-                "sha256": "c" * 64,
-            }
-        ],
+        "evidence": [_review_evidence()],
         "findings": [],
         "blocker": None,
         "blockers": [],
@@ -59,6 +57,43 @@ def _payload() -> dict[str, object]:
         "rights_decision_performed": False,
         "admission_performed": False,
     }
+
+
+def _review_evidence() -> dict[str, str]:
+    return {
+        "evidence_id": "review-report",
+        "kind": "manual_review",
+        "ref": "evidence/safety-review.json",
+        "sha256": "c" * 64,
+    }
+
+
+def _finding_payload(category: str, message: str) -> dict[str, object]:
+    return {
+        "code": "unsafe_operation",
+        "category": category,
+        "severity": "blocker",
+        "message": message,
+        "evidence_ids": ["review-report"],
+    }
+
+
+def _issue_found(finding: object) -> dict[str, object]:
+    blocker = {
+        "code": "issue_found",
+        "message": "package safety issue found",
+        "evidence_refs": ["evidence/safety-review.json"],
+    }
+    return {**_payload(), "status": "issue_found", "findings": [finding], "blocker": blocker, "blockers": [blocker]}
+
+
+def _assert_rejected_at_all_boundaries(payload: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        PackageSafetyEvidenceReceipt.model_validate(payload)
+    schema = SchemaRegistry().load("package-safety-evidence.v1")
+    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
+    with pytest.raises(ContractError, match="contract_validation_failed"):
+        SchemaRegistry().validate("package-safety-evidence.v1", payload)
 
 
 def test_safety_receipt_rejects_excessive_adapter_input_nesting() -> None:
@@ -76,70 +111,19 @@ def test_safety_observed_at_rejects_non_rfc3339_offsets_at_all_boundaries() -> N
     payload = _payload()
     payload["observed_at"] = "2026-08-30T14:00:00+0000"
 
-    with pytest.raises(ValidationError, match="observed_at must be an RFC3339 string"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    _assert_rejected_at_all_boundaries(payload, "observed_at must be an RFC3339 string")
 
 
 @pytest.mark.parametrize("value", ['{"token":"opaque-value"}', "{'password':'opaque-value'}"])
 def test_safety_rejects_quoted_credential_keys_at_all_boundaries(value: str) -> None:
-    payload = _payload()
-    payload["status"] = "issue_found"
-    payload["findings"] = [
-        {
-            "code": "unsafe_operation",
-            "category": "unsafe_operation",
-            "severity": "blocker",
-            "message": f"declared credential-shaped input {value}",
-            "evidence_ids": ["review-report"],
-        }
-    ]
-    blocker = {
-        "code": "issue_found",
-        "message": "package safety issue found",
-        "evidence_refs": ["evidence/safety-review.json"],
-    }
-    payload["blocker"] = blocker
-    payload["blockers"] = [blocker]
-
-    with pytest.raises(ValidationError, match="credential-shaped"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    finding = _finding_payload("unsafe_operation", f"declared credential-shaped input {value}")
+    _assert_rejected_at_all_boundaries(_issue_found(finding), "credential-shaped")
 
 
 @pytest.mark.parametrize("value", ["AWS_ACCESS_KEY_ID=opaque-value", "access_key_id: opaque-value"])
 def test_safety_rejects_access_key_assignments_at_all_boundaries(value: str) -> None:
-    payload = _payload()
-    payload["status"] = "issue_found"
-    payload["findings"] = [
-        {
-            "code": "unsafe_operation",
-            "category": "secret",
-            "severity": "blocker",
-            "message": value,
-            "evidence_ids": ["review-report"],
-        }
-    ]
-    blocker = {
-        "code": "issue_found",
-        "message": "package safety issue found",
-        "evidence_refs": ["evidence/safety-review.json"],
-    }
-    payload["blocker"] = blocker
-    payload["blockers"] = [blocker]
-
-    with pytest.raises(ValidationError, match="credential-shaped"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    finding = _finding_payload("secret", value)
+    _assert_rejected_at_all_boundaries(_issue_found(finding), "credential-shaped")
 
 
 @pytest.mark.parametrize(
@@ -153,117 +137,39 @@ def test_safety_rejects_access_key_assignments_at_all_boundaries(value: str) -> 
     ],
 )
 def test_safety_rejects_environment_paths_and_raw_jwts_at_all_boundaries(value: str) -> None:
-    payload = _payload()
-    payload["status"] = "issue_found"
-    payload["findings"] = [
-        {
-            "code": "unsafe_operation",
-            "category": "secret",
-            "severity": "blocker",
-            "message": value,
-            "evidence_ids": ["review-report"],
-        }
-    ]
-    blocker = {
-        "code": "issue_found",
-        "message": "package safety issue found",
-        "evidence_refs": ["evidence/safety-review.json"],
-    }
-    payload["blocker"] = blocker
-    payload["blockers"] = [blocker]
-
-    with pytest.raises(ValidationError, match="credential-shaped"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    finding = _finding_payload("secret", value)
+    _assert_rejected_at_all_boundaries(_issue_found(finding), "credential-shaped")
 
 
 def test_safety_package_digest_rejects_whitespace_at_all_boundaries() -> None:
     payload = _payload()
     payload["package_digest"] = " " + "a" * 64 + " "
 
-    with pytest.raises(ValidationError, match="package digest must already be normalized"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    _assert_rejected_at_all_boundaries(payload, "package digest must already be normalized")
 
 
 def test_safety_revalidates_mutated_nested_model_instances() -> None:
-    payload = _payload()
-    payload["status"] = "issue_found"
-    payload["findings"] = [
-        PackageSafetyFinding(
-            code="unsafe_operation",
-            category="secret",
-            severity="blocker",
-            message="declared operation requires review",
-            evidence_ids=("review-report",),
-        ).model_copy(update={"message": "password=hunter2"})
-    ]
-    blocker = {
-        "code": "issue_found",
-        "message": "package safety issue found",
-        "evidence_refs": ["evidence/safety-review.json"],
-    }
-    payload["blocker"] = blocker
-    payload["blockers"] = [blocker]
-
+    finding = PackageSafetyFinding(
+        code="unsafe_operation",
+        category="secret",
+        severity="blocker",
+        message="declared operation requires review",
+        evidence_ids=("review-report",),
+    )
+    payload = _issue_found(finding.model_copy(update={"message": "password=hunter2"}))
     with pytest.raises(ValidationError, match="credential-shaped"):
         PackageSafetyEvidenceReceipt.model_validate(payload)
 
 
 def test_safety_rejects_control_whitespace_credential_keys_at_all_boundaries() -> None:
-    payload = _payload()
-    payload["status"] = "issue_found"
-    payload["findings"] = [
-        {
-            "code": "unsafe_operation",
-            "category": "unsafe_operation",
-            "severity": "blocker",
-            "message": "declared token\x1c=opaque-value",
-            "evidence_ids": ["review-report"],
-        }
-    ]
-    blocker = {
-        "code": "issue_found",
-        "message": "package safety issue found",
-        "evidence_refs": ["evidence/safety-review.json"],
-    }
-    payload["blocker"] = blocker
-    payload["blockers"] = [blocker]
-
-    with pytest.raises(ValidationError, match="credential-shaped"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    finding = _finding_payload("unsafe_operation", "declared token\x1c=opaque-value")
+    _assert_rejected_at_all_boundaries(_issue_found(finding), "credential-shaped")
 
 
 def test_safety_rejects_generator_carried_bytes_at_direct_model_boundary() -> None:
-    payload = _payload()
-    payload["status"] = "issue_found"
-    payload["findings"] = [
-        {
-            "code": "unsafe_operation",
-            "category": "unsafe_operation",
-            "severity": "blocker",
-            "message": "declared operation requires review",
-            "evidence_ids": (value for value in [b"review-report"]),
-        }
-    ]
-    blocker = {
-        "code": "issue_found",
-        "message": "package safety issue found",
-        "evidence_refs": ["evidence/safety-review.json"],
-    }
-    payload["blocker"] = blocker
-    payload["blockers"] = [blocker]
-
+    finding = _finding_payload("unsafe_operation", "declared operation requires review")
+    finding["evidence_ids"] = (value for value in [b"review-report"])
+    payload = _issue_found(finding)
     with pytest.raises(ValidationError, match="JSON-compatible containers"):
         PackageSafetyEvidenceReceipt.model_validate(payload)
     with pytest.raises(ContractError, match="invalid_json_value"):
@@ -287,22 +193,21 @@ def test_safety_rejects_whitespace_candidate_identity_before_upstream_binding() 
     upstream = PackageReceiptV2.model_validate(
         json.loads((FIXTURE_ROOT / "accepted-v2.json").read_text(encoding="utf-8"))
     )
+    payload = _bound_payload(upstream)
+    candidate = payload["candidate"]
+    assert isinstance(candidate, dict)
+    candidate["package_id"] = f" {candidate['package_id']} "
+    _assert_rejected_at_all_boundaries(payload, "safety candidate identity fields must already be normalized")
+
+
+def _bound_payload(upstream: PackageReceipt | PackageReceiptV2) -> dict[str, object]:
     assert upstream.candidate is not None
     assert upstream.package_digest is not None
     payload = _payload()
     payload["candidate"] = upstream.candidate.model_dump(mode="json")
-    candidate = payload["candidate"]
-    assert isinstance(candidate, dict)
-    candidate["package_id"] = f" {upstream.candidate.package_id} "
     payload["input_receipt_id"] = upstream.receipt_id
     payload["package_digest"] = upstream.package_digest
-
-    with pytest.raises(ValidationError, match="safety candidate identity fields must already be normalized"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    return payload
 
 
 def test_package_candidate_identity_keeps_its_existing_whitespace_normalization() -> None:
@@ -329,12 +234,7 @@ def test_safety_false_only_proof_fields_reject_non_boolean_values_at_all_boundar
     payload = _payload()
     payload[field] = value
 
-    with pytest.raises(ValidationError, match="false-only proof fields must be JSON booleans"):
-        PackageSafetyEvidenceReceipt.model_validate(payload)
-    schema = SchemaRegistry().load("package-safety-evidence.v1")
-    assert list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("package-safety-evidence.v1", payload)
+    _assert_rejected_at_all_boundaries(payload, "false-only proof fields must be JSON booleans")
 
 
 def test_safety_direct_binding_revalidates_mutated_typed_upstream_receipts() -> None:
@@ -358,12 +258,7 @@ def test_safety_rejects_historical_v1_upstream_receipt_binding() -> None:
     upstream_receipt = PackageReceipt.model_validate(
         json.loads((FIXTURE_ROOT / "accepted.json").read_text(encoding="utf-8"))
     )
-    assert upstream_receipt.candidate is not None
-    assert upstream_receipt.package_digest is not None
-    payload = _payload()
-    payload["candidate"] = upstream_receipt.candidate.model_dump(mode="json")
-    payload["input_receipt_id"] = upstream_receipt.receipt_id
-    payload["package_digest"] = upstream_receipt.package_digest
+    payload = _bound_payload(upstream_receipt)
     safety_receipt = PackageSafetyEvidenceReceipt.model_validate(payload)
 
     with pytest.raises(ValueError, match="built v2 upstream package receipt"):

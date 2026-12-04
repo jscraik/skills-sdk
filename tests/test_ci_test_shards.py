@@ -18,123 +18,137 @@ from scripts.circleci_standards import command_contract_findings, validation_sch
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_real_pytest_shards_fail_closed_then_cover_the_full_fixture(tmp_path: Path) -> None:
-    """Run the actual adapter, pytest workers, JUnit and success join together."""
-    (tmp_path / "test_fixture.py").write_text(
-        "import os\nimport pytest\n"
-        "@pytest.mark.parametrize('number', range(8))\n"
-        "def test_value(number):\n"
-        "    assert not (number == 7 and os.environ.get('SDK_SHARD_FAIL') == '1')\n"
-    )
-    environment = {
+_FIXTURE_TEST = (
+    "import os\nimport pytest\n"
+    "@pytest.mark.parametrize('number', range(8))\n"
+    "def test_value(number):\n"
+    "    if number == 7 and os.environ.get('SDK_SHARD_SKIP') == '1':\n"
+    "        pytest.skip('unexpected fixture skip')\n"
+    "    assert not (number == 7 and os.environ.get('SDK_SHARD_FAIL') == '1')\n"
+)
+_FIXTURE_GIT_COMMANDS = (
+    ("init",),
+    ("add", "."),
+    (
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    ),
+)
+
+
+def _fixture_environment() -> dict[str, str]:
+    return {
         name: value
         for name, value in os.environ.items()
         if not name.startswith("GIT_") and name not in {"PYTEST_ADDOPTS", "BASH_ENV"}
     }
-    for arguments in (
-        ["init"],
-        ["add", "."],
-        [
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-m",
-            "fixture",
-        ],
-    ):
-        subprocess.run(["git", *arguments], cwd=tmp_path, env=environment, capture_output=True, check=True)
-    command = [sys.executable, str(ROOT / "scripts/ci_test_shards.py")]
-    subprocess.run([*command, "collect"], cwd=tmp_path, env=environment, capture_output=True, check=True)
-    failed = subprocess.run(
-        [*command, "run", "--index", "1"],
-        cwd=tmp_path,
-        env={**environment, "SDK_SHARD_FAIL": "1"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+
+
+def _initialize_fixture(root: Path, environment: dict[str, str]) -> None:
+    (root / "test_fixture.py").write_text(_FIXTURE_TEST)
+    for arguments in _FIXTURE_GIT_COMMANDS:
+        subprocess.run(["git", *arguments], cwd=root, env=environment, capture_output=True, check=True)
+
+
+def _run_shard_command(
+    root: Path, environment: dict[str, str], *arguments: str, check: bool = False
+) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, str(ROOT / "scripts/ci_test_shards.py"), *arguments]
+    return subprocess.run(command, cwd=root, env=environment, capture_output=True, text=True, check=check)
+
+
+def test_real_pytest_shards_fail_closed_then_cover_the_full_fixture(tmp_path: Path) -> None:
+    """Run the actual adapter, pytest workers, JUnit and success join together."""
+    environment = _fixture_environment()
+    _initialize_fixture(tmp_path, environment)
+    _run_shard_command(tmp_path, environment, "collect", check=True)
+    failed = _run_shard_command(tmp_path, {**environment, "SDK_SHARD_FAIL": "1"}, "run", "--index", "1")
     assert failed.returncode == 1, failed.stdout + failed.stderr
     assert not (tmp_path / "test-results/shard-1.json").exists()
+    _assert_skipped_shard_rejected(tmp_path, environment)
     for index in range(2):
-        passed = subprocess.run(
-            [*command, "run", "--index", str(index)],
-            cwd=tmp_path,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        passed = _run_shard_command(tmp_path, environment, "run", "--index", str(index))
         assert passed.returncode == 0, passed.stdout + passed.stderr
-    joined = subprocess.run(
-        [*command, "verify"], cwd=tmp_path, env=environment, capture_output=True, text=True, check=False
-    )
+    joined = _run_shard_command(tmp_path, environment, "verify")
     assert joined.returncode == 0, joined.stdout + joined.stderr
+
+
+def _assert_skipped_shard_rejected(root: Path, environment: dict[str, str]) -> None:
+    skipped = _run_shard_command(root, {**environment, "SDK_SHARD_SKIP": "1"}, "run", "--index", "1")
+    assert skipped.returncode == 1, skipped.stdout + skipped.stderr
+    assert "unexpected skip" in skipped.stderr
+    assert not (root / "test-results/shard-1.json").exists()
 
 
 def _evidence(root: Path) -> None:
     """Create bounded synthetic successful receipts for verifier negative controls."""
     identities = [f"tests/test_fixture.py::test_case[{index}]" for index in range(7)]
-    (root / "collection.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "revision": "candidate",
-                "collection": identities,
-            }
-        )
-    )
+    catalog = {"schema_version": 1, "revision": "candidate", "collection": identities}
+    (root / "collection.json").write_text(json.dumps(catalog))
     for index in range(2):
         selected = select(identities, index, 2)
-        (root / f"shard-{index}.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "revision": "candidate",
-                    "index": index,
-                    "total": 2,
-                    "collection": identities,
-                    "selected": selected,
-                }
-            )
-        )
-        xml = ET.Element("testsuites")
-        for identity in selected:
-            ET.SubElement(xml, "testcase", classname="tests.test_fixture", name=identity.split("::")[1])
-        ET.ElementTree(xml).write(root / f"shard-{index}.xml")
+        receipt = {**catalog, "index": index, "total": 2, "selected": selected}
+        (root / f"shard-{index}.json").write_text(json.dumps(receipt))
+        _write_shard_results(root / f"shard-{index}.xml", selected)
 
 
-@pytest.mark.parametrize("damage", ["missing", "stale", "duplicate", "foreign", "collection", "failed", "short"])
+def _write_shard_results(path: Path, selected: list[str]) -> None:
+    xml = ET.Element("testsuites")
+    for identity in selected:
+        ET.SubElement(xml, "testcase", classname="tests.test_fixture", name=identity.split("::")[1])
+    ET.ElementTree(xml).write(path)
+
+
+def _damage_shard(root: Path, damage: str) -> None:
+    receipt_path = root / "shard-1.json"
+    receipt = json.loads(receipt_path.read_text())
+    if damage == "missing":
+        receipt_path.unlink()
+    elif damage in {"failed", "short", "skipped"}:
+        _damage_shard_results(root / "shard-1.xml", damage)
+    else:
+        _damage_shard_receipt(receipt, damage)
+        receipt_path.write_text(json.dumps(receipt))
+
+
+def _damage_shard_results(path: Path, damage: str) -> None:
+    tree = ET.parse(path)
+    case = tree.getroot()[0]
+    if damage == "failed":
+        ET.SubElement(case, "failure")
+    elif damage == "skipped":
+        ET.SubElement(case, "skipped", type="pytest.skip", message="unexpected condition")
+    else:
+        tree.getroot().remove(case)
+    tree.write(path)
+
+
+def _damage_shard_receipt(receipt: dict, damage: str) -> None:
+    if damage == "stale":
+        receipt["revision"] = "old"
+    elif damage == "duplicate":
+        receipt["selected"][1] = receipt["selected"][0]
+    elif damage == "foreign":
+        receipt["selected"][0] = "tests/test_elsewhere.py::test_wrong"
+    else:
+        receipt["collection"].append("tests/test_fixture.py::test_new")
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing", "stale", "duplicate", "foreign", "collection", "failed", "short", "skipped"]
+)
 def test_incomplete_or_failed_shards_cannot_turn_green(tmp_path: Path, damage: str) -> None:
     """Require exact selection, matching source and successful complete results."""
     _evidence(tmp_path)
     verify(tmp_path, "candidate")
-    path = tmp_path / "shard-1.json"
-    receipt = json.loads(path.read_text())
-    if damage == "missing":
-        path.unlink()
-    elif damage in {"failed", "short"}:
-        xml = tmp_path / "shard-1.xml"
-        tree = ET.parse(xml)
-        case = tree.getroot()[0]
-        if damage == "failed":
-            ET.SubElement(case, "failure")
-        else:
-            tree.getroot().remove(case)
-        tree.write(xml)
-    else:
-        if damage == "stale":
-            receipt["revision"] = "old"
-        elif damage == "duplicate":
-            receipt["selected"][1] = receipt["selected"][0]
-        elif damage == "foreign":
-            receipt["selected"][0] = "tests/test_elsewhere.py::test_wrong"
-        else:
-            receipt["collection"].append("tests/test_fixture.py::test_new")
-        path.write_text(json.dumps(receipt))
+    _damage_shard(tmp_path, damage)
     with pytest.raises((ValueError, FileNotFoundError)):
         verify(tmp_path, "candidate")
     _evidence(tmp_path)
@@ -172,6 +186,28 @@ def test_collection_errors_in_junit_are_not_success(tmp_path: Path) -> None:
         check_results(path, ["test_fixture.py::test_value"])
 
 
+@pytest.mark.parametrize(
+    ("kind", "reason", "accepted"),
+    [
+        ("pytest.skip", "requires native Linux procfs zombie observation", True),
+        ("pytest.skip", "unexpected environment failure", False),
+        ("pytest.xfail", "requires native Linux procfs zombie observation", False),
+    ],
+)
+def test_only_documented_platform_skip_is_accepted(tmp_path: Path, kind: str, reason: str, accepted: bool) -> None:
+    path = tmp_path / "result.xml"
+    name = "test_native_linux_zombie_is_dead_even_while_pid_probe_succeeds"
+    case = ET.Element("testcase", classname="tests.test_process_observation", name=name)
+    ET.SubElement(case, "skipped", type=kind, message=reason)
+    ET.ElementTree(case).write(path)
+    identities = [f"tests/test_process_observation.py::{name}"]
+    if accepted:
+        check_results(path, identities)
+    else:
+        with pytest.raises(ValueError, match="unexpected skip"):
+            check_results(path, identities)
+
+
 def test_equal_count_wrong_junit_and_shared_omissions_fail(tmp_path: Path) -> None:
     """Reject the independent review's equal-count substitution and common omission controls."""
     _evidence(tmp_path)
@@ -182,14 +218,18 @@ def test_equal_count_wrong_junit_and_shared_omissions_fail(tmp_path: Path) -> No
     with pytest.raises(ValueError):
         verify(tmp_path, "candidate")
     _evidence(tmp_path)
+    _shorten_shared_collection(tmp_path)
+    with pytest.raises(ValueError):
+        verify(tmp_path, "candidate")
+
+
+def _shorten_shared_collection(root: Path) -> None:
     for index in range(2):
-        path = tmp_path / f"shard-{index}.json"
+        path = root / f"shard-{index}.json"
         receipt = json.loads(path.read_text())
         receipt["collection"] = receipt["collection"][:-1]
         receipt["selected"] = select(receipt["collection"], index, 2)
         path.write_text(json.dumps(receipt))
-    with pytest.raises(ValueError):
-        verify(tmp_path, "candidate")
 
 
 def test_required_join_cannot_omit_a_shard_or_installed_proof() -> None:

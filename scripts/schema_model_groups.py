@@ -114,154 +114,135 @@ from skills_sdk.models.scenario_quality import ScenarioQualityReceipt, ScenarioQ
 from skills_sdk.models.scorer_quality import ScorerCalibrationReceipt, ScorerQualityReceipt
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 
-
-def evaluation_schema_models() -> tuple[tuple[type[Any], str], ...]:
-    """Return stable evaluation schema registrations in generation order."""
-
-    return (
-        (ScenarioSet, "scenario-set.v1.schema.json"),
-        (ScorerProfile, "scorer-profile.v1.schema.json"),
-        (ScenarioObservation, "scenario-observation.v1.schema.json"),
-        (ScenarioCaseResult, "scenario-case-result.v1.schema.json"),
-        (EvaluationReceipt, "evaluation-receipt.v1.schema.json"),
-        (ScenarioSetV2, "scenario-set.v2.schema.json"),
-        (ScenarioObservationV2, "scenario-observation.v2.schema.json"),
-        (ScenarioCaseResultV2, "scenario-case-result.v2.schema.json"),
-        (EvaluationReceiptV2, "evaluation-receipt.v2.schema.json"),
-        (SelectedCaseJudgeEvidence, "selected-case-judge-evidence.v1.schema.json"),
-        (ScenarioQualityReceipt, "scenario-quality.v1.schema.json"),
-        (ScenarioQualityReceiptV2, "scenario-quality.v2.schema.json"),
-        (ScorerQualityReceipt, "scorer-quality.v1.schema.json"),
-        (ScorerCalibrationReceipt, "scorer-calibration.v1.schema.json"),
-        (ObservedCalibrationPlan, "observed-calibration-plan.v1.schema.json"),
-        (ObservedCalibrationReceipt, "observed-calibration.v1.schema.json"),
-        (NativeScorerQualityReceipt, "native-scorer-quality.v1.schema.json"),
-        (NativeScorerCalibrationReceipt, "native-scorer-calibration.v1.schema.json"),
-        (NativeLocalCheckRequest, "native-local-check-request.v1.schema.json"),
-        (NativeLocalCheckResult, "native-local-check.v1.schema.json"),
-        (NativeCalibrationPlan, "native-calibration-plan.v1.schema.json"),
-        (NativeCalibrationReceipt, "native-calibration.v1.schema.json"),
-        (NativeMatchedCalibrationReceipt, "native-matched-calibration.v1.schema.json"),
-        (NativeMatchedVariantCalibrationBundle, "native-matched-variant-calibration.v1.schema.json"),
-        (NativeMatchedComparisonPlan, "native-matched-comparison-plan.v1.schema.json"),
-        (NativeMatchedPairAssessment, "native-matched-pair-assessment.v1.schema.json"),
-        (MatchedComparisonPlan, "matched-comparison-plan.v1.schema.json"),
-        (MatchedPairAssessment, "matched-pair-assessment.v1.schema.json"),
-        (MatchedCalibrationReceipt, "matched-calibration.v1.schema.json"),
-        (MatchedVariantCalibrationBundle, "matched-variant-calibration.v1.schema.json"),
-        (MatchedExecutionReceipt, "matched-execution.v1.schema.json"),
-        (MatchedCloudHandoff, "matched-cloud-handoff.v1.schema.json"),
-        (MatchedCloudExecutionReceipt, "matched-cloud-execution.v1.schema.json"),
-        (MatchedRegressionReceipt, "matched-regression.v1.schema.json"),
-        (MatchedCloudRegressionReceipt, "matched-cloud-regression.v1.schema.json"),
-        (LocalCheckResult, "local-check.v1.schema.json"),
-        (LocalCheckRequestV2, "local-check-request.v2.schema.json"),
-        (LocalCheckResultV2, "local-check.v2.schema.json"),
-        (LocalCheckRequestV3, "local-check-request.v3.schema.json"),
-        (LocalCheckResultV3, "local-check.v3.schema.json"),
-        (ScenarioCoveragePlan, "scenario-coverage-plan.v1.schema.json"),
-        (ScenarioCoverageResult, "scenario-coverage.v1.schema.json"),
-        (ContentReviewAssessment, "content-review-assessment.v1.schema.json"),
-        (ContentReviewResult, "content-review.v1.schema.json"),
-        (ContentReviewExecutionResult, "content-review-execution.v1.schema.json"),
-    )
+EVALUATION_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (ScenarioSet, "scenario-set.v1.schema.json"),
+    (ScorerProfile, "scorer-profile.v1.schema.json"),
+    (ScenarioObservation, "scenario-observation.v1.schema.json"),
+    (ScenarioCaseResult, "scenario-case-result.v1.schema.json"),
+    (EvaluationReceipt, "evaluation-receipt.v1.schema.json"),
+    (ScenarioSetV2, "scenario-set.v2.schema.json"),
+    (ScenarioObservationV2, "scenario-observation.v2.schema.json"),
+    (ScenarioCaseResultV2, "scenario-case-result.v2.schema.json"),
+    (EvaluationReceiptV2, "evaluation-receipt.v2.schema.json"),
+    (SelectedCaseJudgeEvidence, "selected-case-judge-evidence.v1.schema.json"),
+    (ScenarioQualityReceipt, "scenario-quality.v1.schema.json"),
+    (ScenarioQualityReceiptV2, "scenario-quality.v2.schema.json"),
+    (ScorerQualityReceipt, "scorer-quality.v1.schema.json"),
+    (ScorerCalibrationReceipt, "scorer-calibration.v1.schema.json"),
+    (ObservedCalibrationPlan, "observed-calibration-plan.v1.schema.json"),
+    (ObservedCalibrationReceipt, "observed-calibration.v1.schema.json"),
+    (NativeScorerQualityReceipt, "native-scorer-quality.v1.schema.json"),
+    (NativeScorerCalibrationReceipt, "native-scorer-calibration.v1.schema.json"),
+    (NativeLocalCheckRequest, "native-local-check-request.v1.schema.json"),
+    (NativeLocalCheckResult, "native-local-check.v1.schema.json"),
+    (NativeCalibrationPlan, "native-calibration-plan.v1.schema.json"),
+    (NativeCalibrationReceipt, "native-calibration.v1.schema.json"),
+    (NativeMatchedCalibrationReceipt, "native-matched-calibration.v1.schema.json"),
+    (NativeMatchedVariantCalibrationBundle, "native-matched-variant-calibration.v1.schema.json"),
+    (NativeMatchedComparisonPlan, "native-matched-comparison-plan.v1.schema.json"),
+    (NativeMatchedPairAssessment, "native-matched-pair-assessment.v1.schema.json"),
+    (MatchedComparisonPlan, "matched-comparison-plan.v1.schema.json"),
+    (MatchedPairAssessment, "matched-pair-assessment.v1.schema.json"),
+    (MatchedCalibrationReceipt, "matched-calibration.v1.schema.json"),
+    (MatchedVariantCalibrationBundle, "matched-variant-calibration.v1.schema.json"),
+    (MatchedExecutionReceipt, "matched-execution.v1.schema.json"),
+    (MatchedCloudHandoff, "matched-cloud-handoff.v1.schema.json"),
+    (MatchedCloudExecutionReceipt, "matched-cloud-execution.v1.schema.json"),
+    (MatchedRegressionReceipt, "matched-regression.v1.schema.json"),
+    (MatchedCloudRegressionReceipt, "matched-cloud-regression.v1.schema.json"),
+    (LocalCheckResult, "local-check.v1.schema.json"),
+    (LocalCheckRequestV2, "local-check-request.v2.schema.json"),
+    (LocalCheckResultV2, "local-check.v2.schema.json"),
+    (LocalCheckRequestV3, "local-check-request.v3.schema.json"),
+    (LocalCheckResultV3, "local-check.v3.schema.json"),
+    (ScenarioCoveragePlan, "scenario-coverage-plan.v1.schema.json"),
+    (ScenarioCoverageResult, "scenario-coverage.v1.schema.json"),
+    (ContentReviewAssessment, "content-review-assessment.v1.schema.json"),
+    (ContentReviewResult, "content-review.v1.schema.json"),
+    (ContentReviewExecutionResult, "content-review-execution.v1.schema.json"),
+)
 
 
-def provider_execution_schema_models() -> tuple[tuple[type[Any], str], ...]:
-    """Return provider execution schemas in request-before-result order."""
-
-    return (
-        (CodexNativeJudgeParameters, "codex-native-judge-parameters.v1.schema.json"),
-        (ProviderExecutionRequest, "provider-execution-request.v1.schema.json"),
-        (ProviderExecutionResult, "provider-execution-result.v1.schema.json"),
-        (PreExecutionSafetyEvidence, "pre-execution-safety-evidence.v1.schema.json"),
-        (PluginPreExecutionSafetyEvidence, "plugin-pre-execution-safety-evidence.v1.schema.json"),
-    )
+PROVIDER_EXECUTION_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (CodexNativeJudgeParameters, "codex-native-judge-parameters.v1.schema.json"),
+    (ProviderExecutionRequest, "provider-execution-request.v1.schema.json"),
+    (ProviderExecutionResult, "provider-execution-result.v1.schema.json"),
+    (PreExecutionSafetyEvidence, "pre-execution-safety-evidence.v1.schema.json"),
+    (PluginPreExecutionSafetyEvidence, "plugin-pre-execution-safety-evidence.v1.schema.json"),
+)
 
 
-def provider_call_schema_models() -> tuple[tuple[type[Any], str], ...]:
-    """Return provider-call and separate advisory schemas in dependency order."""
-
-    return (
-        (TextProviderAdapterDescriptor, "provider-call-adapter.v1.schema.json"),
-        (ProviderCallPublicResult, "provider-call-result.v1.schema.json"),
-        (FMAdvisoryRequest, "fm-advisory-request.v1.schema.json"),
-        (FMAdvisoryResult, "fm-advisory.v1.schema.json"),
-    )
+PROVIDER_CALL_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (TextProviderAdapterDescriptor, "provider-call-adapter.v1.schema.json"),
+    (ProviderCallPublicResult, "provider-call-result.v1.schema.json"),
+    (FMAdvisoryRequest, "fm-advisory-request.v1.schema.json"),
+    (FMAdvisoryResult, "fm-advisory.v1.schema.json"),
+)
 
 
-def intake_schema_models() -> tuple[tuple[type[Any], str], ...]:
-    """Return executable intake receipt schemas."""
-
-    return (
-        (PluginPackageValidation, "plugin-package-validation.v1.schema.json"),
-        (PluginImageApproval, "plugin-image-approval.v1.schema.json"),
-        (PluginPresentationCopyApproval, "plugin-presentation-copy-approval.v1.schema.json"),
-        (PluginPresentationRequest, "plugin-presentation-request.v1.schema.json"),
-        (PluginPresentationCheck, "plugin-presentation-check.v1.schema.json"),
-        (PluginQualityRequest, "plugin-quality-request.v1.schema.json"),
-        (PluginQualityResult, "plugin-quality.v1.schema.json"),
-        (SkillPackageIntakeContext, "skill-package-intake-context.v1.schema.json"),
-        (SkillPackageIntakeReceipt, "skill-package-intake.v1.schema.json"),
-        (ArchiveSourceSnapshot, "archive-source-snapshot.v1.schema.json"),
-        (ArchiveSourceProvenance, "archive-source-provenance.v1.schema.json"),
-        (ArchivePackageSource, "archive-package-source.v1.schema.json"),
-        (NormalizedPackageV3, "normalized-package.v3.schema.json"),
-        (SkillPackageIntakeContextV3, "skill-package-intake-context.v3.schema.json"),
-        (SkillPackageIntakeReceiptV3, "skill-package-intake.v3.schema.json"),
-        (LocalCheckRequestV4, "local-check-request.v4.schema.json"),
-        (LocalCheckResultV4, "local-check.v4.schema.json"),
-        (PluginQualityRequestV3, "plugin-quality-request.v3.schema.json"),
-        (PluginQualityResultV3, "plugin-quality.v3.schema.json"),
-        (SavedReleaseSnapshot, "saved-release-snapshot.v1.schema.json"),
-        (SavedReleaseProvenance, "saved-release-provenance.v1.schema.json"),
-        (SavedReleasePackageSource, "saved-release-package-source.v1.schema.json"),
-        (NormalizedPackageV2, "normalized-package.v2.schema.json"),
-        (SkillPackageIntakeContextV2, "skill-package-intake-context.v2.schema.json"),
-        (SkillPackageIntakeReceiptV2, "skill-package-intake.v2.schema.json"),
-        (PluginQualityRequestV2, "plugin-quality-request.v2.schema.json"),
-        (PluginQualityResultV2, "plugin-quality.v2.schema.json"),
-        (PluginNormalizationMetadata, "plugin-normalization-metadata.v1.schema.json"),
-        (PluginNormalizationReceipt, "plugin-normalization.v1.schema.json"),
-    )
+INTAKE_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (PluginPackageValidation, "plugin-package-validation.v1.schema.json"),
+    (PluginImageApproval, "plugin-image-approval.v1.schema.json"),
+    (PluginPresentationCopyApproval, "plugin-presentation-copy-approval.v1.schema.json"),
+    (PluginPresentationRequest, "plugin-presentation-request.v1.schema.json"),
+    (PluginPresentationCheck, "plugin-presentation-check.v1.schema.json"),
+    (PluginQualityRequest, "plugin-quality-request.v1.schema.json"),
+    (PluginQualityResult, "plugin-quality.v1.schema.json"),
+    (SkillPackageIntakeContext, "skill-package-intake-context.v1.schema.json"),
+    (SkillPackageIntakeReceipt, "skill-package-intake.v1.schema.json"),
+    (ArchiveSourceSnapshot, "archive-source-snapshot.v1.schema.json"),
+    (ArchiveSourceProvenance, "archive-source-provenance.v1.schema.json"),
+    (ArchivePackageSource, "archive-package-source.v1.schema.json"),
+    (NormalizedPackageV3, "normalized-package.v3.schema.json"),
+    (SkillPackageIntakeContextV3, "skill-package-intake-context.v3.schema.json"),
+    (SkillPackageIntakeReceiptV3, "skill-package-intake.v3.schema.json"),
+    (LocalCheckRequestV4, "local-check-request.v4.schema.json"),
+    (LocalCheckResultV4, "local-check.v4.schema.json"),
+    (PluginQualityRequestV3, "plugin-quality-request.v3.schema.json"),
+    (PluginQualityResultV3, "plugin-quality.v3.schema.json"),
+    (SavedReleaseSnapshot, "saved-release-snapshot.v1.schema.json"),
+    (SavedReleaseProvenance, "saved-release-provenance.v1.schema.json"),
+    (SavedReleasePackageSource, "saved-release-package-source.v1.schema.json"),
+    (NormalizedPackageV2, "normalized-package.v2.schema.json"),
+    (SkillPackageIntakeContextV2, "skill-package-intake-context.v2.schema.json"),
+    (SkillPackageIntakeReceiptV2, "skill-package-intake.v2.schema.json"),
+    (PluginQualityRequestV2, "plugin-quality-request.v2.schema.json"),
+    (PluginQualityResultV2, "plugin-quality.v2.schema.json"),
+    (PluginNormalizationMetadata, "plugin-normalization-metadata.v1.schema.json"),
+    (PluginNormalizationReceipt, "plugin-normalization.v1.schema.json"),
+)
 
 
-def packaging_schema_models() -> tuple[tuple[type[Any], str], ...]:
-    """Return package manifest and receipt schemas in dependency order."""
-
-    return (
-        (PackageManifest, "package-manifest.v1.schema.json"),
-        (PackageReceipt, "package-receipt.v1.schema.json"),
-        (PackageReceiptV2, "package-receipt.v2.schema.json"),
-        (PackageArchiveVerificationReceipt, "package-archive-verification.v1.schema.json"),
-        (PackageHardeningReceipt, "package-hardening.v1.schema.json"),
-        (PluginBuildReceipt, "plugin-build.v1.schema.json"),
-        (PluginHardeningReceipt, "plugin-hardening.v1.schema.json"),
-    )
+PACKAGING_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (PackageManifest, "package-manifest.v1.schema.json"),
+    (PackageReceipt, "package-receipt.v1.schema.json"),
+    (PackageReceiptV2, "package-receipt.v2.schema.json"),
+    (PackageArchiveVerificationReceipt, "package-archive-verification.v1.schema.json"),
+    (PackageHardeningReceipt, "package-hardening.v1.schema.json"),
+    (PluginBuildReceipt, "plugin-build.v1.schema.json"),
+    (PluginHardeningReceipt, "plugin-hardening.v1.schema.json"),
+)
 
 
-def runtime_lifecycle_schema_models() -> tuple[tuple[type[Any], str], ...]:
-    """Return planning and adapter-supplied runtime evidence schemas."""
-
-    return (
-        (RuntimeLock, "runtime-lock.v1.schema.json"),
-        (InstallPlan, "install-plan.v1.schema.json"),
-        (InstallationResult, "installation-result.v1.schema.json"),
-        (RollbackJournal, "rollback-journal.v1.schema.json"),
-        (RollbackOutcome, "rollback-outcome.v1.schema.json"),
-        (DiscoveryObservation, "discovery-observation.v1.schema.json"),
-        (ActivationObservation, "activation-observation.v1.schema.json"),
-        (RuntimeOutcomeReceipt, "runtime-outcome.v1.schema.json"),
-        (RuntimeCopyComparison, "runtime-copy-comparison.v1.schema.json"),
-        (EntrypointMaintenanceResult, "entrypoint-maintenance-result.v1.schema.json"),
-    )
+RUNTIME_LIFECYCLE_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (RuntimeLock, "runtime-lock.v1.schema.json"),
+    (InstallPlan, "install-plan.v1.schema.json"),
+    (InstallationResult, "installation-result.v1.schema.json"),
+    (RollbackJournal, "rollback-journal.v1.schema.json"),
+    (RollbackOutcome, "rollback-outcome.v1.schema.json"),
+    (DiscoveryObservation, "discovery-observation.v1.schema.json"),
+    (ActivationObservation, "activation-observation.v1.schema.json"),
+    (RuntimeOutcomeReceipt, "runtime-outcome.v1.schema.json"),
+    (RuntimeCopyComparison, "runtime-copy-comparison.v1.schema.json"),
+    (EntrypointMaintenanceResult, "entrypoint-maintenance-result.v1.schema.json"),
+)
 
 
 __all__ = [
-    "evaluation_schema_models",
-    "intake_schema_models",
-    "packaging_schema_models",
-    "provider_call_schema_models",
-    "provider_execution_schema_models",
-    "runtime_lifecycle_schema_models",
+    "EVALUATION_SCHEMA_MODELS",
+    "INTAKE_SCHEMA_MODELS",
+    "PACKAGING_SCHEMA_MODELS",
+    "PROVIDER_CALL_SCHEMA_MODELS",
+    "PROVIDER_EXECUTION_SCHEMA_MODELS",
+    "RUNTIME_LIFECYCLE_SCHEMA_MODELS",
 ]

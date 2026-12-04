@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from test_selected_case_evaluation import REVISION, _prepared_request, _safety_for, _skill
@@ -14,12 +14,12 @@ import skills_sdk.evaluation.live_selected_case as live_selected_case
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation import (
     SelectedCaseDefinition,
-    SelectedCaseJudgeAdapter,
     SelectedCaseJudgeInput,
     execute_selected_case_with_judge,
     load_selected_case,
 )
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
+from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionBlocker, ProviderExecutionRequest
@@ -54,21 +54,25 @@ class _Judge:
         assert len(inputs.assertions) == 2
         if self.failure:
             raise RuntimeError("private host failure")
-        return SelectedCaseJudgeEvidence(
-            candidate=inputs.request.candidate,
-            scenario_set_id=inputs.request.scenario_set_id,
-            case_id=inputs.request.case_id,
-            provider=inputs.request.provider,
-            assertion_contract_sha256=inputs.assertion_contract_sha256,
-            judge=self.identity,
-            satisfied_assertion_ids=tuple(item[0] for item in inputs.assertions),
-            evidence_refs=("evidence/assertion-review.json", f"judge-results/{'c' * 64}"),
-            output_sha256=inputs.output_sha256,
-            judge_result_sha256="c" * 64,
-        )
+        return _judge_evidence(inputs, self.identity)
 
     async def cleanup(self) -> None:
         self.events.append("judge_cleanup")
+
+
+def _judge_evidence(inputs: SelectedCaseJudgeInput, identity: ProviderIdentityV2) -> SelectedCaseJudgeEvidence:
+    return SelectedCaseJudgeEvidence(
+        candidate=inputs.request.candidate,
+        scenario_set_id=inputs.request.scenario_set_id,
+        case_id=inputs.request.case_id,
+        provider=inputs.request.provider,
+        assertion_contract_sha256=inputs.assertion_contract_sha256,
+        judge=identity,
+        satisfied_assertion_ids=tuple(item[0] for item in inputs.assertions),
+        evidence_refs=("evidence/assertion-review.json", f"judge-results/{'c' * 64}"),
+        output_sha256=inputs.output_sha256,
+        judge_result_sha256="c" * 64,
+    )
 
 
 def _setup(tmp_path: Path) -> tuple[SelectedCaseDefinition, dict[str, str], ProviderExecutionRequest, list[str]]:
@@ -81,15 +85,7 @@ def _setup(tmp_path: Path) -> tuple[SelectedCaseDefinition, dict[str, str], Prov
 
 def test_live_path_calls_provider_once_then_judge_actual_output(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _Judge(request.provider, events),
-        )
-    )
+    receipt = _run_case(definition, payload, request, _Provider(request, events), _Judge(request.provider, events))
     assert receipt.status == "pass"
     assert events == ["provider", "provider_cleanup", "judge", "judge_cleanup"]
 
@@ -99,25 +95,15 @@ def test_missing_capability_blocks_before_dispatch(tmp_path: Path, missing: str)
     definition, payload, request, events = _setup(tmp_path)
     provider = None if missing == "provider" else _Provider(request, events)
     judge = None if missing == "judge" else _Judge(request.provider, events)
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition, request, SelectedCaseExecutionInput(payload, _safety_for(definition, request)), provider, judge
-        )
-    )
+    receipt = _run_case(definition, payload, request, provider, judge)
     assert receipt.status == "blocked"
     assert events == []
 
 
 def test_request_mismatch_blocks_before_dispatch(tmp_path: Path) -> None:
     definition, _payload, request, events = _setup(tmp_path)
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput({"prompt": "other"}, _safety_for(definition, request)),
-            _Provider(request, events),
-            _Judge(request.provider, events),
-        )
+    receipt = _run_case(
+        definition, {"prompt": "other"}, request, _Provider(request, events), _Judge(request.provider, events)
     )
     assert receipt.status == "blocked"
     assert events == []
@@ -125,22 +111,9 @@ def test_request_mismatch_blocks_before_dispatch(tmp_path: Path) -> None:
 
 def test_blocked_request_preserves_original_reason_and_refs(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
-    blocked_request = request.model_copy(
-        update={
-            "status": "blocked",
-            "blocker": ProviderExecutionBlocker(
-                code="safety_unavailable", category="safety", evidence_refs=("safety/decision.json",)
-            ),
-        }
-    )
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            blocked_request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, blocked_request)),
-            _Provider(request, events),
-            _Judge(request.provider, events),
-        )
+    blocked_request = _blocked_request(request)
+    receipt = _run_case(
+        definition, payload, blocked_request, _Provider(request, events), _Judge(request.provider, events)
     )
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
@@ -155,70 +128,32 @@ def test_forged_private_provider_identity_rejects_before_dispatch(tmp_path: Path
     judge = _Judge(request.provider, events)
     object.__setattr__(request.provider, "model_id", "sk-private")
     with pytest.raises(ContractError, match="invalid_provider_request"):
-        asyncio.run(
-            execute_selected_case_with_judge(
-                definition,
-                request,
-                SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-                provider,
-                judge,
-            )
-        )
+        _run_case(definition, payload, request, provider, judge)
     assert events == []
 
 
 def test_request_serializer_failure_is_typed_before_dispatch(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _UnserializableRequest(ProviderExecutionRequest):
-        def model_dump(self, *args: object, **kwargs: object) -> dict[str, object]:
-            raise OSError("private serializer failure")
-
     broken = _UnserializableRequest.model_construct(**request.model_dump())
     with pytest.raises(ContractError, match="invalid_provider_request"):
-        asyncio.run(
-            execute_selected_case_with_judge(
-                definition,
-                broken,
-                SelectedCaseExecutionInput(payload, _safety_for(definition, broken)),
-                _Provider(request, events),
-                _Judge(request.provider, events),
-            )
-        )
+        _run_case(definition, payload, broken, _Provider(request, events), _Judge(request.provider, events))
     assert events == []
 
 
 def test_input_string_subclass_is_canonicalized_before_dispatch(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _HostString(str):
-        def encode(self, *args: object, **kwargs: object) -> bytes:
-            raise OSError("private host failure")
-
     host_payload = {"prompt": _HostString(payload["prompt"])}
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(host_payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _Judge(request.provider, events),
-        )
-    )
+    receipt = _run_case(definition, host_payload, request, _Provider(request, events), _Judge(request.provider, events))
     assert receipt.status == "pass"
     assert events == ["provider", "provider_cleanup", "judge", "judge_cleanup"]
 
 
 def test_judge_failure_blocks_and_cleans_up(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _Judge(request.provider, events, failure=True),
-        )
+    receipt = _run_case(
+        definition, payload, request, _Provider(request, events), _Judge(request.provider, events, failure=True)
     )
     assert receipt.status == "blocked"
     assert receipt.case_results[0].runner_id == request.provider.adapter_id
@@ -228,19 +163,12 @@ def test_judge_failure_blocks_and_cleans_up(tmp_path: Path) -> None:
 def test_first_judge_failure_survives_cleanup_failure(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _DoubleFailureJudge(_Judge):
-        async def cleanup(self) -> None:
-            self.events.append("judge_cleanup")
-            raise RuntimeError("private cleanup failure")
-
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _DoubleFailureJudge(request.provider, events, failure=True),
-        )
+    receipt = _run_case(
+        definition,
+        payload,
+        request,
+        _Provider(request, events),
+        _DoubleFailureJudge(request.provider, events, failure=True),
     )
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
@@ -252,37 +180,9 @@ def test_first_judge_failure_survives_cleanup_failure(tmp_path: Path) -> None:
 def test_invalid_judge_signature_blocks_before_provider(tmp_path: Path, invalid_hook: str) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _WrongJudgeSignature:
-        identity = request.provider
-
-        async def judge(self) -> object:
-            raise AssertionError("must not be called")
-
-        async def cleanup(self) -> None:
-            raise AssertionError("must not be called")
-
-    class _WrongCleanupSignature:
-        identity = request.provider
-
-        async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
-            raise AssertionError("must not be called")
-
-        async def cleanup(self, state: object) -> None:
-            raise AssertionError("must not be called")
-
-    judge = cast(
-        SelectedCaseJudgeAdapter,
-        _WrongJudgeSignature() if invalid_hook == "judge" else _WrongCleanupSignature(),
-    )
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            judge,
-        )
-    )
+    judge_type = _WrongJudgeSignature if invalid_hook == "judge" else _WrongCleanupSignature
+    judge = judge_type(request.provider)
+    receipt = _run_case(definition, payload, request, _Provider(request, events), judge)
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
     assert receipt.case_results[0].blocker.code == "judge_adapter_required"
@@ -296,29 +196,8 @@ def test_judge_capability_access_failure_blocks_before_provider(
 ) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _UnavailableJudge:
-        def __getattribute__(self, name: str) -> object:
-            if name == unavailable_member:
-                raise failure_type("private unavailable configuration")
-            return object.__getattribute__(self, name)
-
-        identity = request.provider
-
-        async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
-            raise AssertionError("must not be called")
-
-        async def cleanup(self) -> None:
-            raise AssertionError("must not be called")
-
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            cast(SelectedCaseJudgeAdapter, _UnavailableJudge()),
-        )
-    )
+    judge = _UnavailableJudge(request.provider, unavailable_member, failure_type)
+    receipt = _run_case(definition, payload, request, _Provider(request, events), judge)
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
     assert receipt.case_results[0].blocker.code == "judge_adapter_required"
@@ -329,21 +208,8 @@ def test_judge_capability_access_failure_blocks_before_provider(
 def test_judge_binding_origin_cancellation_blocks_before_provider(tmp_path: Path, unavailable_member: str) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _CancelledBindingJudge(_Judge):
-        def __getattribute__(self, name: str) -> object:
-            if name == unavailable_member:
-                raise asyncio.CancelledError
-            return object.__getattribute__(self, name)
-
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _CancelledBindingJudge(request.provider, events),
-        )
-    )
+    judge = _UnavailableJudge(request.provider, unavailable_member, asyncio.CancelledError)
+    receipt = _run_case(definition, payload, request, _Provider(request, events), judge)
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
     assert receipt.case_results[0].blocker.code == "judge_adapter_required"
@@ -353,20 +219,8 @@ def test_judge_binding_origin_cancellation_blocks_before_provider(tmp_path: Path
 def test_judge_identity_serialization_failure_blocks_before_provider(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _UnserializableIdentity(ProviderIdentityV2):
-        def model_dump(self, *args: object, **kwargs: object) -> dict[str, object]:
-            raise OSError("private serializer failure")
-
     judge = _Judge(_UnserializableIdentity.model_construct(**request.provider.model_dump()), events)
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            judge,
-        )
-    )
+    receipt = _run_case(definition, payload, request, _Provider(request, events), judge)
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
     assert receipt.case_results[0].blocker.code == "judge_adapter_required"
@@ -377,26 +231,8 @@ def test_judge_identity_serialization_failure_blocks_before_provider(tmp_path: P
 def test_judge_hooks_are_bound_once_before_provider(tmp_path: Path, stateful_hook: str) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _SingleReadJudge(_Judge):
-        reads = 0
-
-        def __getattribute__(self, name: str) -> object:
-            if name == stateful_hook:
-                reads = object.__getattribute__(self, "reads") + 1
-                object.__setattr__(self, "reads", reads)
-                if reads > 1:
-                    raise RuntimeError("host hook changed after preflight")
-            return object.__getattribute__(self, name)
-
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _SingleReadJudge(request.provider, events),
-        )
-    )
+    judge = _SingleReadJudge(request.provider, events, stateful_hook)
+    receipt = _run_case(definition, payload, request, _Provider(request, events), judge)
     assert receipt.status == "pass"
     assert events == ["provider", "provider_cleanup", "judge", "judge_cleanup"]
 
@@ -406,15 +242,7 @@ def test_forged_judge_limits_block_before_provider(tmp_path: Path, monkeypatch: 
     forged = replace(live_selected_case.DEFAULT_PROVIDER_CALL_LIMITS)
     object.__setattr__(forged, "overall_seconds", 3600.0)
     monkeypatch.setattr(live_selected_case, "DEFAULT_PROVIDER_CALL_LIMITS", forged)
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _Judge(request.provider, events),
-        )
-    )
+    receipt = _run_case(definition, payload, request, _Provider(request, events), _Judge(request.provider, events))
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
     assert receipt.case_results[0].blocker.code == "invalid_judge_limits"
@@ -426,20 +254,8 @@ def test_judge_cannot_mutate_receipt_request_identity(tmp_path: Path, forged_ada
     definition, payload, request, events = _setup(tmp_path)
     original_provider = request.provider.model_dump(mode="json")
 
-    class _MutatingJudge(_Judge):
-        async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
-            object.__setattr__(inputs.request.provider, "adapter_id", forged_adapter_id)
-            return await super().judge(inputs)
-
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _Provider(request, events),
-            _MutatingJudge(request.provider, events),
-        )
-    )
+    judge = _MutatingJudge(request.provider, events, forged_adapter_id)
+    receipt = _run_case(definition, payload, request, _Provider(request, events), judge)
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
     assert receipt.case_results[0].blocker.code == "selected_case_request_mutated"
@@ -449,20 +265,8 @@ def test_judge_cannot_mutate_receipt_request_identity(tmp_path: Path, forged_ada
 def test_provider_cannot_mutate_receipt_request_identity(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    class _MutatingProvider(_Provider):
-        async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
-            self.events.append("provider")
-            object.__setattr__(request.provider, "adapter_id", object())
-            return ProviderAdapterComplete(text=self.text)
-
-    receipt = asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request)),
-            _MutatingProvider(request, events),
-            _Judge(request.provider, events),
-        )
+    receipt = _run_case(
+        definition, payload, request, _MutatingProvider(request, events), _Judge(request.provider, events)
     )
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
@@ -498,3 +302,110 @@ class _CleanupValueJudge(_Judge):
     async def cleanup(self) -> None:
         self.events.append("judge_cleanup")
         return cast(None, False)
+
+
+class _UnserializableRequest(ProviderExecutionRequest):
+    def model_dump(self, *args: object, **kwargs: object) -> dict[str, object]:
+        raise OSError("private serializer failure")
+
+
+class _HostString(str):
+    def encode(self, *args: object, **kwargs: object) -> bytes:
+        raise OSError("private host failure")
+
+
+class _DoubleFailureJudge(_Judge):
+    async def cleanup(self) -> None:
+        self.events.append("judge_cleanup")
+        raise RuntimeError("private cleanup failure")
+
+
+class _UnserializableIdentity(ProviderIdentityV2):
+    def model_dump(self, *args: object, **kwargs: object) -> dict[str, object]:
+        raise OSError("private serializer failure")
+
+
+class _MutatingProvider(_Provider):
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
+        self.events.append("provider")
+        object.__setattr__(request.provider, "adapter_id", object())
+        return ProviderAdapterComplete(text=self.text)
+
+
+def _blocked_request(request: ProviderExecutionRequest) -> ProviderExecutionRequest:
+    blocker = ProviderExecutionBlocker(
+        code="safety_unavailable", category="safety", evidence_refs=("safety/decision.json",)
+    )
+    return request.model_copy(update={"status": "blocked", "blocker": blocker})
+
+
+def _run_case(
+    definition: SelectedCaseDefinition,
+    payload: dict[str, str],
+    request: ProviderExecutionRequest,
+    provider: Any,
+    judge: Any,
+) -> EvaluationReceiptV2:
+    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    return asyncio.run(execute_selected_case_with_judge(definition, request, inputs, provider, judge))
+
+
+class _UncalledJudge:
+    def __init__(self, identity: ProviderIdentityV2) -> None:
+        self.identity = identity
+
+    async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
+        raise AssertionError("must not be called")
+
+    async def cleanup(self) -> None:
+        raise AssertionError("must not be called")
+
+
+class _WrongJudgeSignature(_UncalledJudge):
+    async def judge(self) -> object:
+        raise AssertionError("must not be called")
+
+
+class _WrongCleanupSignature(_UncalledJudge):
+    async def cleanup(self, state: object) -> None:
+        raise AssertionError("must not be called")
+
+
+class _UnavailableJudge(_UncalledJudge):
+    def __init__(self, identity: ProviderIdentityV2, unavailable: str, error: type[BaseException]) -> None:
+        super().__init__(identity)
+        self.unavailable = unavailable
+        self.error = error
+
+    def __getattribute__(self, name: str) -> object:
+        if name == object.__getattribute__(self, "unavailable"):
+            error = object.__getattribute__(self, "error")
+            if error is asyncio.CancelledError:
+                raise error
+            raise error("private unavailable configuration")
+        return object.__getattribute__(self, name)
+
+
+class _SingleReadJudge(_Judge):
+    def __init__(self, identity: ProviderIdentityV2, events: list[str], hook: str) -> None:
+        super().__init__(identity, events)
+        self.reads = 0
+        self.hook = hook
+
+    def __getattribute__(self, name: str) -> object:
+        if name == object.__getattribute__(self, "hook"):
+            reads = object.__getattribute__(self, "reads") + 1
+            object.__setattr__(self, "reads", reads)
+            if reads > 1:
+                raise RuntimeError("host hook changed after preflight")
+        return object.__getattribute__(self, name)
+
+
+class _MutatingJudge(_Judge):
+    def __init__(self, identity: ProviderIdentityV2, events: list[str], adapter_id: object) -> None:
+        super().__init__(identity, events)
+        self.adapter_id = adapter_id
+
+    async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
+        object.__setattr__(inputs.request.provider, "adapter_id", self.adapter_id)
+        return await super().judge(inputs)

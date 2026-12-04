@@ -3,20 +3,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import traceback
 from collections.abc import AsyncIterator, Awaitable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import Literal, TypeVar, cast
 
 import pytest
-from jsonschema import Draft202012Validator
-from pydantic import ValidationError
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
-from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.provider_call import (
-    ProviderCallPublicResult,
     ProviderCostObservation,
     TextProviderAdapterDescriptor,
 )
@@ -71,6 +66,14 @@ class FakeClock:
         return await awaitable
 
 
+def _default_stream_values() -> list[object]:
+    return [
+        ProviderAdapterChunk("an"),
+        ProviderAdapterChunk("swer"),
+        ProviderAdapterTerminal(("evidence/provider-stream.json",)),
+    ]
+
+
 class FakeAdapter:
     def __init__(
         self,
@@ -79,19 +82,14 @@ class FakeAdapter:
         mode: Literal["complete", "stream"] = "complete",
         clock: FakeClock | None = None,
     ) -> None:
-        self.descriptor = TextProviderAdapterDescriptor.model_validate(
-            {
-                "provider": request.provider.model_dump(mode="json"),
-                "mode": mode,
-            }
-        )
+        provider = request.provider.model_dump(mode="json")
+        self.descriptor = TextProviderAdapterDescriptor.model_validate({"provider": provider, "mode": mode})
         self.clock = clock or FakeClock()
         self.complete_value: object = ProviderAdapterComplete("answer", ("evidence/provider-output.json",))
-        self.stream_values: list[object] = [
-            ProviderAdapterChunk("an"),
-            ProviderAdapterChunk("swer"),
-            ProviderAdapterTerminal(("evidence/provider-stream.json",)),
-        ]
+        self.stream_values: list[object] = _default_stream_values()
+        self._reset_tracking()
+
+    def _reset_tracking(self) -> None:
         self.cleanup_calls = 0
         self.cleanup_error: BaseException | None = None
         self.complete_calls = 0
@@ -142,9 +140,7 @@ def test_complete_call_returns_private_output_and_public_bound_evidence() -> Non
     payload = {"prompt": "hello", "metadata": {"case": 1}}
     request = _provider_request(payload)
     adapter = FakeAdapter(request)
-
     outcome = _run(request, payload, adapter)
-
     assert outcome.complete_text == "answer"
     assert outcome.public_result.status == "completed"
     assert outcome.public_result.execution.validate_against_request(request)
@@ -154,8 +150,7 @@ def test_complete_call_returns_private_output_and_public_bound_evidence() -> Non
     assert outcome.public_result.cleanup_succeeded is True
     assert adapter.complete_calls == adapter.cleanup_calls == 1
     public_json = outcome.public_result.model_dump_json()
-    assert "answer" not in public_json
-    assert "hello" not in public_json
+    assert all(text not in public_json for text in ("answer", "hello"))
 
 
 def test_non_ascii_input_uses_the_repository_canonical_digest() -> None:
@@ -182,7 +177,7 @@ def test_stream_call_is_pull_driven_and_has_one_terminal_result() -> None:
     assert adapter.stream_pulls == 3
 
 
-def test_buffered_event_boundary_accepts_eight_and_rejects_nine() -> None:
+def test_buffered_event_boundary_accepts_eight() -> None:
     request = _provider_request(None)
     accepted = FakeAdapter(request, mode="stream")
     accepted.stream_values = [
@@ -195,6 +190,9 @@ def test_buffered_event_boundary_accepts_eight_and_rejects_nine() -> None:
     assert outcome.public_result.event_count == 8
     assert accepted.stream_pulls == 1
 
+
+def test_buffered_event_boundary_rejects_nine() -> None:
+    request = _provider_request(None)
     rejected = FakeAdapter(request, mode="stream")
     rejected.stream_values = [ProviderAdapterBatch(tuple(ProviderAdapterChunk("x") for _ in range(9)))]
     with pytest.raises(ContractError, match="provider_buffer_limit_exceeded"):
@@ -301,126 +299,16 @@ def test_input_metadata_and_depth_accept_exact_limits() -> None:
         _run(deep_request, deeper, FakeAdapter(deep_request), limits=limits)
 
 
-def test_default_input_metadata_and_depth_limits_are_exact() -> None:
-    input_at_limit = "x" * (262_144 - 2)
-    request = _provider_request(input_at_limit)
-    assert _run(request, input_at_limit, FakeAdapter(request)).public_result.status == "completed"
-
-    input_over_limit = input_at_limit + "x"
-    over_request = _provider_request(input_over_limit)
-    with pytest.raises(ContractError, match="provider_input_too_large"):
-        _run(over_request, input_over_limit, FakeAdapter(over_request))
-
-    metadata_at_limit = {"metadata": "x" * (65_536 - 2)}
-    metadata_request = _provider_request(metadata_at_limit)
-    assert _run(metadata_request, metadata_at_limit, FakeAdapter(metadata_request)).public_result.status == "completed"
-
-    metadata_over_limit = {"metadata": "x" * (65_536 - 1)}
-    over_metadata_request = _provider_request(metadata_over_limit)
-    with pytest.raises(ContractError, match="provider_metadata_too_large"):
-        _run(over_metadata_request, metadata_over_limit, FakeAdapter(over_metadata_request))
-
-    nested: object = 0
-    for _ in range(32):
-        nested = [nested]
-    nested_request = _provider_request(nested)
-    assert _run(nested_request, nested, FakeAdapter(nested_request)).public_result.status == "completed"
-    too_deep = [nested]
-    deep_request = _provider_request(too_deep)
-    with pytest.raises(ContractError, match="provider_input_depth_exceeded"):
-        _run(deep_request, too_deep, FakeAdapter(deep_request))
-
-
-@pytest.mark.parametrize(("mode", "limit_name"), [("complete", "output_bytes"), ("stream", "chunk_bytes")])
-def test_output_and_chunk_limits_accept_boundary_and_reject_one_beyond(mode: str, limit_name: str) -> None:
-    payload = None
-    request = _provider_request(payload)
-    accepted = FakeAdapter(request, mode=mode)
-    rejected = FakeAdapter(request, mode=mode)
-    if mode == "complete":
-        accepted.complete_value = ProviderAdapterComplete("x" * 4, ("evidence/output.json",))
-        rejected.complete_value = ProviderAdapterComplete("x" * 5, ("evidence/output.json",))
-    else:
-        accepted.stream_values = [ProviderAdapterChunk("x" * 4), ProviderAdapterTerminal(("evidence/output.json",))]
-        rejected.stream_values = [ProviderAdapterChunk("x" * 5), ProviderAdapterTerminal(("evidence/output.json",))]
-    limits = ProviderCallLimits(**{limit_name: 4})
-
-    assert _run(request, payload, accepted, limits=limits).public_result.status == "completed"
-    with pytest.raises(ContractError):
-        _run(request, payload, rejected, limits=limits)
-
-
-def test_default_complete_and_chunk_limits_are_exact() -> None:
-    request = _provider_request(None)
-    complete = FakeAdapter(request)
-    complete.complete_value = ProviderAdapterComplete("x" * 1_048_576, ("evidence/output.json",))
-    assert _run(request, None, complete).public_result.output_bytes == 1_048_576
-    complete_over = FakeAdapter(request)
-    complete_over.complete_value = ProviderAdapterComplete("x" * 1_048_577, ("evidence/output.json",))
-    with pytest.raises(ContractError, match="provider_output_too_large"):
-        _run(request, None, complete_over)
-
-    stream = FakeAdapter(request, mode="stream")
-    stream.stream_values = [ProviderAdapterChunk("x" * 16_384), ProviderAdapterTerminal(("evidence/output.json",))]
-    assert _run(request, None, stream).public_result.output_bytes == 16_384
-    stream_over = FakeAdapter(request, mode="stream")
-    stream_over.stream_values = [ProviderAdapterChunk("x" * 16_385)]
-    with pytest.raises(ContractError, match="provider_chunk_too_large"):
-        _run(request, None, stream_over)
-
-
-def test_event_limit_accepts_terminal_at_boundary_and_rejects_one_beyond() -> None:
-    request = _provider_request(None)
-    accepted = FakeAdapter(request, mode="stream")
-    accepted.stream_values = [ProviderAdapterChunk("x"), ProviderAdapterTerminal(("evidence/output.json",))]
-    rejected = FakeAdapter(request, mode="stream")
-    rejected.stream_values = [ProviderAdapterChunk("x"), ProviderAdapterChunk("y")]
-    limits = ProviderCallLimits(events=2)
-
-    assert _run(request, None, accepted, limits=limits).public_result.event_count == 2
-    with pytest.raises(ContractError, match="provider_event_limit_exceeded"):
-        _run(request, None, rejected, limits=limits)
-
-
-def test_default_event_limit_is_exact() -> None:
-    request = _provider_request(None)
-    accepted = FakeAdapter(request, mode="stream")
-    accepted.stream_values = [
-        *[ProviderAdapterChunk("x") for _ in range(4_095)],
-        ProviderAdapterTerminal(("evidence/output.json",)),
-    ]
-    assert _run(request, None, accepted).public_result.event_count == 4_096
-
-    rejected = FakeAdapter(request, mode="stream")
-    rejected.stream_values = [ProviderAdapterChunk("x") for _ in range(4_096)]
-    with pytest.raises(ContractError, match="provider_event_limit_exceeded"):
-        _run(request, None, rejected)
-
-
-def test_stream_total_output_accepts_boundary_and_rejects_one_beyond() -> None:
-    request = _provider_request(None)
-    accepted = FakeAdapter(request, mode="stream")
-    accepted.stream_values = [
-        ProviderAdapterChunk("ab"),
-        ProviderAdapterChunk("cd"),
-        ProviderAdapterTerminal(("evidence/output.json",)),
-    ]
-    rejected = FakeAdapter(request, mode="stream")
-    rejected.stream_values = [ProviderAdapterChunk("ab"), ProviderAdapterChunk("cde")]
-    limits = ProviderCallLimits(output_bytes=4)
-
-    assert _run(request, None, accepted, limits=limits).public_result.output_bytes == 4
-    with pytest.raises(ContractError, match="provider_output_too_large"):
-        _run(request, None, rejected, limits=limits)
-
-
-def test_stream_missing_terminal_fails_and_events_after_terminal_are_not_pulled() -> None:
+def test_stream_missing_terminal_fails() -> None:
     request = _provider_request(None)
     missing = FakeAdapter(request, mode="stream")
     missing.stream_values = [ProviderAdapterChunk("x")]
     with pytest.raises(ContractError, match="provider_stream_missing_terminal"):
         _run(request, None, missing)
 
+
+def test_stream_does_not_pull_events_after_terminal() -> None:
+    request = _provider_request(None)
     extra = FakeAdapter(request, mode="stream")
     extra.stream_values = [
         ProviderAdapterChunk("x"),
@@ -432,20 +320,23 @@ def test_stream_missing_terminal_fails_and_events_after_terminal_are_not_pulled(
     assert extra.stream_pulls == 2
 
 
-@pytest.mark.parametrize("status", ["failed", "blocked", "indeterminate"])
-def test_expected_failures_become_redacted_terminal_outcomes(
-    status: Literal["failed", "blocked", "indeterminate"],
-) -> None:
-    request = _provider_request(None)
-    adapter = FakeAdapter(request)
-    adapter.complete_value = ProviderAdapterFailure(
-        code="synthetic_failure",
+def _expected_failure(code: str, status: Literal["failed", "blocked", "indeterminate"]) -> ProviderAdapterFailure:
+    return ProviderAdapterFailure(
+        code=code,
         category="policy" if status == "blocked" else "provider",
         retryable=False,
         evidence_refs=("evidence/failure.json",),
         status=status,
     )
 
+
+@pytest.mark.parametrize("status", ["failed", "blocked", "indeterminate"])
+def test_expected_failures_become_redacted_terminal_outcomes(
+    status: Literal["failed", "blocked", "indeterminate"],
+) -> None:
+    request = _provider_request(None)
+    adapter = FakeAdapter(request)
+    adapter.complete_value = _expected_failure("synthetic_failure", status)
     outcome = _run(request, None, adapter)
 
     assert outcome.complete_text is None
@@ -524,12 +415,7 @@ def test_cleanup_timeout_is_bounded_and_preserves_primary_success() -> None:
 def test_cleanup_failure_preserves_primary_failure() -> None:
     request = _provider_request(None)
     adapter = FakeAdapter(request)
-    adapter.complete_value = ProviderAdapterFailure(
-        code="provider_failed",
-        category="provider",
-        retryable=False,
-        evidence_refs=("evidence/failure.json",),
-    )
+    adapter.complete_value = _expected_failure("provider_failed", "failed")
     adapter.cleanup_error = RuntimeError("private cleanup detail")
 
     outcome = _run(request, None, adapter)
@@ -585,149 +471,3 @@ def test_forged_request_and_malformed_stream_event_are_rejected() -> None:
     adapter.stream_values = [object()]
     with pytest.raises(ContractError, match="invalid_provider_event"):
         _run(request, None, adapter)
-
-
-def test_generated_schemas_and_registry_validate_public_provider_call_models() -> None:
-    request = _provider_request(None)
-    adapter = FakeAdapter(request)
-    outcome = _run(request, None, adapter)
-    registry = SchemaRegistry()
-    descriptor_payload = adapter.descriptor.model_dump(mode="json")
-    result_payload = outcome.public_result.model_dump(mode="json")
-
-    for name, payload in (
-        ("provider-call-adapter.v1", descriptor_payload),
-        ("provider-call-result.v1", result_payload),
-    ):
-        schema = registry.load(name)
-        Draft202012Validator.check_schema(schema)
-        registry.validate(name, payload)
-
-    forged = outcome.public_result.model_copy(update={"retry_attempts": 1})
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        registry.validate("provider-call-result.v1", forged.model_dump(mode="json"))
-
-    for capabilities in ([], ["response_generation", "response_generation"]):
-        invalid_descriptor = {**descriptor_payload, "capabilities": capabilities}
-        with pytest.raises(ValidationError, match="capabilities"):
-            TextProviderAdapterDescriptor.model_validate(invalid_descriptor)
-        with pytest.raises(ContractError, match="contract_validation_failed"):
-            registry.validate("provider-call-adapter.v1", invalid_descriptor)
-
-    invalid_cleanup_result = {**result_payload, "cleanup_succeeded": None}
-    with pytest.raises(ValidationError, match="cleanup_succeeded"):
-        ProviderCallPublicResult.model_validate(invalid_cleanup_result)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        registry.validate("provider-call-result.v1", invalid_cleanup_result)
-
-
-def test_malformed_failure_and_naive_clock_fail_as_contract_errors() -> None:
-    request = _provider_request(None)
-    adapter = FakeAdapter(request)
-    adapter.complete_value = ProviderAdapterFailure(
-        code="synthetic_failure",
-        category="provider",
-        retryable=False,
-        evidence_refs=(),
-    )
-    with pytest.raises(ContractError, match="invalid_provider_failure"):
-        _run(request, None, adapter)
-
-    naive = FakeAdapter(request)
-    naive.clock.current = datetime(2026, 9, 8, 10, 0)
-    with pytest.raises(ContractError, match="invalid_provider_clock"):
-        _run(request, None, naive)
-
-
-def test_custom_clock_and_malformed_success_do_not_expose_private_errors() -> None:
-    request = _provider_request(None)
-
-    class BrokenClock(FakeClock):
-        def now(self) -> datetime:
-            raise KeyError("private clock state")
-
-    with pytest.raises(ContractError, match="invalid_provider_clock") as clock_error:
-        _run(request, None, FakeAdapter(request, clock=BrokenClock()))
-    assert "private clock state" not in str(clock_error.value)
-
-    malformed = FakeAdapter(request)
-    malformed.complete_value = ProviderAdapterComplete("answer", ())
-    with pytest.raises(ContractError, match="invalid_provider_result") as result_error:
-        _run(request, None, malformed)
-    assert "answer" not in str(result_error.value)
-
-
-@pytest.mark.parametrize(
-    ("mode", "member"),
-    [("complete", "complete"), ("stream", "stream"), ("complete", "cleanup")],
-)
-def test_raising_adapter_member_properties_are_redacted(mode: Literal["complete", "stream"], member: str) -> None:
-    request = _provider_request(None)
-
-    class RaisingMemberAdapter(FakeAdapter):
-        def __getattribute__(self, name: str) -> object:
-            if name == member:
-                raise KeyError("PRIVATE_MEMBER_SENTINEL")
-            return super().__getattribute__(name)
-
-    with pytest.raises(ContractError, match="invalid_provider_adapter") as error:
-        _run(request, None, RaisingMemberAdapter(request, mode=mode))
-    assert "PRIVATE_MEMBER_SENTINEL" not in str(error.value)
-
-
-@pytest.mark.parametrize("mode", ["complete", "stream"])
-@pytest.mark.parametrize("field_name", ["usage", "cost"])
-def test_malformed_and_forged_nested_adapter_evidence_is_rejected(
-    mode: Literal["complete", "stream"],
-    field_name: Literal["usage", "cost"],
-) -> None:
-    request = _provider_request(None)
-    valid_usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    valid_cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
-    malformed: object
-    if field_name == "usage":
-        malformed = valid_usage.model_copy(update={"total_units": 3})
-    else:
-        malformed = valid_cost.model_copy(update={"amount": "private-invalid-value"})
-
-    for value in (cast(ProviderUsageMetadata, {"total_units": 1}), malformed):
-        adapter = FakeAdapter(request, mode=mode)
-        usage = value if field_name == "usage" else valid_usage
-        cost = value if field_name == "cost" else valid_cost
-        if mode == "complete":
-            adapter.complete_value = ProviderAdapterComplete(
-                "answer",
-                ("evidence/output.json",),
-                usage=cast(ProviderUsageMetadata, usage),
-                cost=cast(ProviderCostObservation, cost),
-            )
-        else:
-            adapter.stream_values = [
-                ProviderAdapterChunk("answer"),
-                ProviderAdapterTerminal(
-                    ("evidence/output.json",),
-                    usage=cast(ProviderUsageMetadata, usage),
-                    cost=cast(ProviderCostObservation, cost),
-                ),
-            ]
-        with pytest.raises(ContractError, match="invalid_provider_event") as error:
-            _run(request, None, adapter)
-        assert "private-invalid-value" not in str(error.value)
-        assert "private-invalid-value" not in "".join(traceback.format_exception(error.value))
-        assert adapter.cleanup_calls == 1
-
-
-def test_stream_accepts_valid_usage_and_cost_neighbors() -> None:
-    request = _provider_request(None)
-    adapter = FakeAdapter(request, mode="stream")
-    usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    cost = ProviderCostObservation(amount="0.25", currency="JPY", observed_at="2026-09-08T10:00:00Z")
-    adapter.stream_values = [
-        ProviderAdapterChunk("answer"),
-        ProviderAdapterTerminal(("evidence/output.json",), usage=usage, cost=cost),
-    ]
-
-    outcome = _run(request, None, adapter)
-
-    assert outcome.public_result.usage == usage
-    assert outcome.public_result.cost == cost

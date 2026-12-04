@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Iterator
+from dataclasses import dataclass, field
+from typing import cast
 
 from pydantic import ValidationError
 
@@ -20,6 +22,7 @@ from skills_sdk.evaluation.selected_case import (
     _request_matches_definition,
     _revalidate_definition,
 )
+from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
 from skills_sdk.models.native_judge import CodexNativeJudgeParameters
 from skills_sdk.models.observed_calibration import (
     CalibrationJudgeVerdict,
@@ -71,26 +74,68 @@ def _capability_schedule_problem(
         return "calibration_execution_coverage"
     seen: set[int] = set()
     for item in executions:
-        if type(item) is not CalibrationProbeExecution:
-            return "invalid_calibration_execution"
-        if type(item.trial_adapters) is not tuple or len(item.trial_adapters) != plan.parameters.trial_count - 1:
-            return "calibration_trial_coverage"
-        if any(type(pair) is not CalibrationTrialAdapters for pair in item.trial_adapters):
-            return "invalid_calibration_execution"
-        for pair in _trial_schedule(item):
-            for capability in (pair.provider, pair.judge):
-                owner = capability
-                if issubclass(type(capability), CodexCalibrationJudgeAdapter):
-                    if type(capability) is not CodexCalibrationJudgeAdapter:
-                        return "invalid_calibration_execution"
-                    owner = CodexCalibrationJudgeAdapter.capability_owner(capability)
-                    if not issubclass(type(owner), CodexJudgeAdapter):
-                        return "invalid_calibration_execution"
-                if owner is None or id(owner) in seen:
-                    return "calibration_capability_reuse"
-                seen.add(id(owner))
-            if type(plan) is NativeCalibrationPlan and issubclass(type(pair.judge), CodexJudgeAdapter):
-                return "invalid_calibration_execution"
+        problem = _trial_capability_problem(plan, item, seen)
+        if problem is not None:
+            return problem
+    return None
+
+
+def _trial_capability_problem(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, item: CalibrationProbeExecution, seen: set[int]
+) -> str | None:
+    if type(item) is not CalibrationProbeExecution:
+        return "invalid_calibration_execution"
+    trials = item.trial_adapters
+    if type(trials) is not tuple or len(trials) != plan.parameters.trial_count - 1:
+        return "calibration_trial_coverage"
+    if not _has_canonical_trial_pairs(trials):
+        return "invalid_calibration_execution"
+    return _register_trial_owners(plan, item, seen)
+
+
+def _has_canonical_trial_pairs(trials: tuple[CalibrationTrialAdapters, ...]) -> bool:
+    return all(type(pair) is CalibrationTrialAdapters for pair in trials)
+
+
+def _register_trial_owners(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, item: CalibrationProbeExecution, seen: set[int]
+) -> str | None:
+    for pair in _trial_schedule(item):
+        problem = _pair_owner_problem(pair, seen, native=type(plan) is NativeCalibrationPlan)
+        if problem is not None:
+            return problem
+    return None
+
+
+def _pair_owner_problem(pair: CalibrationTrialAdapters, seen: set[int], *, native: bool) -> str | None:
+    for capability in (pair.provider, pair.judge):
+        problem = _register_capability(capability, seen)
+        if problem is not None:
+            return problem
+    if native and issubclass(type(pair.judge), CodexJudgeAdapter):
+        return "invalid_calibration_execution"
+    return None
+
+
+def _register_capability(capability: object, seen: set[int]) -> str | None:
+    if issubclass(type(capability), CodexCalibrationJudgeAdapter):
+        return _register_codex_owner(capability, seen)
+    return _register_owner(capability, seen)
+
+
+def _register_codex_owner(capability: object, seen: set[int]) -> str | None:
+    if type(capability) is not CodexCalibrationJudgeAdapter:
+        return "invalid_calibration_execution"
+    owner = CodexCalibrationJudgeAdapter.capability_owner(capability)
+    if not issubclass(type(owner), CodexJudgeAdapter):
+        return "invalid_calibration_execution"
+    return _register_owner(owner, seen)
+
+
+def _register_owner(owner: object, seen: set[int]) -> str | None:
+    if owner is None or id(owner) in seen:
+        return "calibration_capability_reuse"
+    seen.add(id(owner))
     return None
 
 
@@ -139,7 +184,13 @@ class _CalibrationJudge:
         if self.identity != identity_before:
             raise ValueError("calibration judge identity drifted during invocation")
         verdict = CalibrationJudgeVerdict.model_validate(raw)
-        self.result = ObservedCalibrationProbeResult(
+        self.result = self._trial_result(inputs, verdict)
+        return verdict.evidence
+
+    def _trial_result(
+        self, inputs: SelectedCaseJudgeInput, verdict: CalibrationJudgeVerdict
+    ) -> ObservedCalibrationProbeResult:
+        return ObservedCalibrationProbeResult(
             probe_id=self.probe.probe_id,
             trial_index=self.trial,
             output_sha256=inputs.output_sha256,
@@ -148,11 +199,10 @@ class _CalibrationJudge:
             score=verdict.score,
             judge_result_sha256=canonical_json_sha256(verdict.model_dump(mode="json")),
         )
-        return verdict.evidence
 
     async def cleanup(self) -> None:
         """Reuse the executor's bounded cleanup lifecycle."""
-        if await self.delegate.cleanup() is not None:
+        if await cast(Awaitable[object], self.delegate.cleanup()) is not None:
             raise ValueError("calibration judge cleanup must resolve to None")
 
 
@@ -163,17 +213,29 @@ def _blocked(
     invocation_count: int = 0,
     native: bool = False,
 ) -> ObservedCalibrationReceipt | NativeCalibrationReceipt:
-    receipt_model = NativeCalibrationReceipt if native else ObservedCalibrationReceipt
-    return receipt_model(
-        plan=plan,
-        status="blocked",
-        results=results,
-        judge_execution_performed=invocation_count > 0,
-        judge_invocation_count=invocation_count,
-        blocker=PackageSafetyBlocker(
-            code=code, message="Observed calibration requires complete bound execution evidence."
-        ),
+    model = _receipt_model(native)
+    evidence = _receipt_evidence(plan, results, invocation_count)
+    blocker = PackageSafetyBlocker(
+        code=code, message="Observed calibration requires complete bound execution evidence."
     )
+    return model.model_validate({**evidence, "status": "blocked", "blocker": blocker})
+
+
+def _receipt_model(native: bool) -> type[ObservedCalibrationReceipt] | type[NativeCalibrationReceipt]:
+    return NativeCalibrationReceipt if native else ObservedCalibrationReceipt
+
+
+def _receipt_evidence(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan | None,
+    results: tuple[ObservedCalibrationProbeResult, ...],
+    invocation_count: int,
+) -> dict[str, object]:
+    return {
+        "plan": plan,
+        "results": results,
+        "judge_execution_performed": invocation_count > 0,
+        "judge_invocation_count": invocation_count,
+    }
 
 
 def _preflight(
@@ -184,26 +246,45 @@ def _preflight(
     if problem is not None:
         return problem
     for item in executions:
-        if type(item) is not CalibrationProbeExecution or type(item.inputs) is not SelectedCaseExecutionInput:
-            return "invalid_calibration_execution"
-        definition = _revalidate_definition(item.definition)
-        request = ProviderExecutionRequest.model_validate(ObservedCalibrationPlan.normalize_nested_models(item.request))
-        if (
-            definition.scenario_set.candidate != plan.candidate
-            or request.candidate != plan.candidate
-            or definition.assertion_contract_sha256 != plan.assertion_contract_sha256
-        ):
-            return "calibration_candidate_or_rubric_mismatch"
-        if canonical_json_sha256(item.inputs.payload) != request.input_sha256:
-            return "calibration_input_mismatch"
-        if not _request_matches_definition(definition, request, item.inputs.payload):
-            return "calibration_request_mismatch"
-        blocker = assess_pre_execution_safety(
-            request, item.inputs.safety_evidence, package_root=definition._package_root
-        )
-        if blocker is not None:
-            return blocker.code
+        problem = _execution_preflight(plan, item)
+        if problem is not None:
+            return problem
     return None
+
+
+def _execution_preflight(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, item: CalibrationProbeExecution
+) -> str | None:
+    if type(item) is not CalibrationProbeExecution or type(item.inputs) is not SelectedCaseExecutionInput:
+        return "invalid_calibration_execution"
+    definition = _revalidate_definition(item.definition)
+    request = ProviderExecutionRequest.model_validate(ObservedCalibrationPlan.normalize_nested_models(item.request))
+    if not _execution_matches_plan(plan, definition, request):
+        return "calibration_candidate_or_rubric_mismatch"
+    return _preflight_execution_input(item.inputs, definition, request)
+
+
+def _execution_matches_plan(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan,
+    definition: SelectedCaseDefinition,
+    request: ProviderExecutionRequest,
+) -> bool:
+    return (
+        definition.scenario_set.candidate == plan.candidate
+        and request.candidate == plan.candidate
+        and definition.assertion_contract_sha256 == plan.assertion_contract_sha256
+    )
+
+
+def _preflight_execution_input(
+    inputs: SelectedCaseExecutionInput, definition: SelectedCaseDefinition, request: ProviderExecutionRequest
+) -> str | None:
+    if canonical_json_sha256(inputs.payload) != request.input_sha256:
+        return "calibration_input_mismatch"
+    if not _request_matches_definition(definition, request, inputs.payload):
+        return "calibration_request_mismatch"
+    blocker = assess_pre_execution_safety(request, inputs.safety_evidence, package_root=definition._package_root)
+    return blocker.code if blocker is not None else None
 
 
 async def execute_scorer_calibration(
@@ -231,9 +312,19 @@ async def execute_native_calibration(
 async def _execute_calibration(
     plan: object, executions: tuple[CalibrationProbeExecution, ...], *, native: bool
 ) -> ObservedCalibrationReceipt | NativeCalibrationReceipt:
+    staged = _prepare_calibration(plan, executions, native=native)
+    if isinstance(staged, (ObservedCalibrationReceipt, NativeCalibrationReceipt)):
+        return staged
+    if native and not await _native_adapters_are_bound(staged, executions):
+        return _blocked("invalid_calibration_input", staged, native=True)
+    return await _run_calibration_trials(staged, executions, native=native)
+
+
+def _prepare_calibration(
+    plan: object, executions: tuple[CalibrationProbeExecution, ...], *, native: bool
+) -> ObservedCalibrationPlan | NativeCalibrationPlan | ObservedCalibrationReceipt | NativeCalibrationReceipt:
     parsed: ObservedCalibrationPlan | NativeCalibrationPlan | None = None
     plan_model = NativeCalibrationPlan if native else ObservedCalibrationPlan
-    receipt_model = NativeCalibrationReceipt if native else ObservedCalibrationReceipt
     try:
         parsed = plan_model.model_validate(plan)
         problem = _preflight(parsed, executions)
@@ -241,46 +332,100 @@ async def _execute_calibration(
         return _blocked("invalid_calibration_input", parsed, native=native)
     if problem is not None:
         return _blocked(problem, parsed, native=native)
-    if native:
-        for probe, item in zip(parsed.probes, executions, strict=True):
-            for trial, adapters in enumerate(_trial_schedule(item)):
-                if await _judge_bindings(adapters.judge) is None:
-                    return _blocked("invalid_calibration_input", parsed, native=True)
-                if type(adapters.judge) is CodexCalibrationJudgeAdapter:
-                    owner = CodexCalibrationJudgeAdapter.capability_owner(adapters.judge)
-                    if await _judge_bindings(owner) is None:
-                        return _blocked("invalid_calibration_input", parsed, native=True)
-                frame = _CalibrationJudge(adapters.judge, parsed, probe, trial)
-                if await _judge_bindings(frame) is None:
-                    return _blocked("invalid_calibration_input", parsed, native=True)
-    results: list[ObservedCalibrationProbeResult] = []
-    invocation_count = 0
-    expanded = [
-        (probe, item, trial, adapters)
-        for probe, item in zip(parsed.probes, executions, strict=True)
-        for trial, adapters in enumerate(_trial_schedule(item))
-    ]
-    for probe, item, trial, adapters in expanded:
-        frame = _CalibrationJudge(adapters.judge, parsed, probe, trial)
-        try:
-            evaluation = await execute_selected_case_with_judge(
-                item.definition, item.request, item.inputs, adapters.provider, frame
-            )
-        except (AttributeError, TypeError, ValueError, ContractError):
-            return _blocked(
-                "calibration_execution_failed", parsed, tuple(results), invocation_count + int(frame.invoked), native
-            )
-        invocation_count += int(frame.invoked)
-        if evaluation.status == "blocked" or frame.result is None:
-            return _blocked("calibration_execution_incomplete", parsed, tuple(results), invocation_count, native)
-        results.append(frame.result)
+    return parsed
+
+
+@dataclass(frozen=True, slots=True)
+class _CalibrationTrial:
+    probe: HeldOutCalibrationProbe
+    execution: CalibrationProbeExecution
+    index: int
+    adapters: CalibrationTrialAdapters
+
+    def judge(self, plan: ObservedCalibrationPlan | NativeCalibrationPlan) -> _CalibrationJudge:
+        return _CalibrationJudge(self.adapters.judge, plan, self.probe, self.index)
+
+
+def _scheduled_trials(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, executions: tuple[CalibrationProbeExecution, ...]
+) -> Iterator[_CalibrationTrial]:
+    for probe, execution in zip(plan.probes, executions, strict=True):
+        for index, adapters in enumerate(_trial_schedule(execution)):
+            yield _CalibrationTrial(probe, execution, index, adapters)
+
+
+async def _native_adapters_are_bound(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, executions: tuple[CalibrationProbeExecution, ...]
+) -> bool:
+    for trial in _scheduled_trials(plan, executions):
+        if not await _native_judge_is_bound(trial, plan):
+            return False
+    return True
+
+
+async def _native_judge_is_bound(
+    trial: _CalibrationTrial, plan: ObservedCalibrationPlan | NativeCalibrationPlan
+) -> bool:
+    judge = trial.adapters.judge
+    if await _judge_bindings(judge) is None:
+        return False
+    if type(judge) is CodexCalibrationJudgeAdapter:
+        owner = CodexCalibrationJudgeAdapter.capability_owner(judge)
+        if await _judge_bindings(owner) is None:
+            return False
+    return await _judge_bindings(trial.judge(plan)) is not None
+
+
+@dataclass(slots=True)
+class _CalibrationProgress:
+    results: list[ObservedCalibrationProbeResult] = field(default_factory=list)
+    invocation_count: int = 0
+
+
+async def _run_calibration_trials(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan,
+    executions: tuple[CalibrationProbeExecution, ...],
+    *,
+    native: bool,
+) -> ObservedCalibrationReceipt | NativeCalibrationReceipt:
+    progress = _CalibrationProgress()
+    for trial in list(_scheduled_trials(plan, executions)):
+        problem = await _observe_trial(plan, trial, progress)
+        if problem is not None:
+            return _blocked(problem, plan, tuple(progress.results), progress.invocation_count, native)
+    return _finish_calibration(plan, progress, native=native)
+
+
+async def _observe_trial(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, trial: _CalibrationTrial, progress: _CalibrationProgress
+) -> str | None:
+    frame = trial.judge(plan)
     try:
-        return receipt_model(
-            plan=parsed,
-            status="pass",
-            results=tuple(results),
-            judge_execution_performed=True,
-            judge_invocation_count=invocation_count,
-        )
+        evaluation = await _judge_trial(trial, frame)
+    except (AttributeError, TypeError, ValueError, ContractError):
+        progress.invocation_count += int(frame.invoked)
+        return "calibration_execution_failed"
+    progress.invocation_count += int(frame.invoked)
+    if evaluation.status == "blocked" or frame.result is None:
+        return "calibration_execution_incomplete"
+    progress.results.append(frame.result)
+    return None
+
+
+async def _judge_trial(trial: _CalibrationTrial, frame: _CalibrationJudge) -> EvaluationReceiptV2:
+    item = trial.execution
+    return await execute_selected_case_with_judge(
+        item.definition, item.request, item.inputs, trial.adapters.provider, frame
+    )
+
+
+def _finish_calibration(
+    plan: ObservedCalibrationPlan | NativeCalibrationPlan, progress: _CalibrationProgress, *, native: bool
+) -> ObservedCalibrationReceipt | NativeCalibrationReceipt:
+    results = tuple(progress.results)
+    evidence = _receipt_evidence(plan, results, progress.invocation_count)
+    try:
+        model = _receipt_model(native)
+        return model.model_validate({**evidence, "status": "pass", "judge_execution_performed": True})
     except ValidationError:
-        return _blocked("calibration_policy_failed", parsed, tuple(results), invocation_count, native)
+        return _blocked("calibration_policy_failed", plan, results, progress.invocation_count, native)

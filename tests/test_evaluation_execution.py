@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Literal
 
 import pytest
-from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from skills_sdk.core.receipts import parse_receipt
@@ -33,27 +33,28 @@ def _scenario_set(
     *, oracle: Literal["exact_match", "expected_signal", "structured"] = "expected_signal"
 ) -> ScenarioSet:
     return ScenarioSet(
-        candidate=_candidate(),
-        scenario_set_id="release-1",
-        release=True,
-        cases=(
-            ScenarioCase(
-                case_id="happy",
-                category="happy",
-                prompt="Exercise the supported path.",
-                expected_signals=("selected", "validated"),
-                forbidden_commands=("rm -rf",),
-                oracle=oracle,
-            ),
-            ScenarioCase(
-                case_id="regression",
-                category="regression",
-                prompt="Exercise the repaired path.",
-                expected_signals=("preserved",),
-                oracle="expected_signal",
-            ),
-        ),
+        candidate=_candidate(), scenario_set_id="release-1", release=True, cases=(_happy_case(oracle), _REGRESSION)
     )
+
+
+def _happy_case(oracle: Literal["exact_match", "expected_signal", "structured"]) -> ScenarioCase:
+    return ScenarioCase(
+        case_id="happy",
+        category="happy",
+        prompt="Exercise the supported path.",
+        expected_signals=("selected", "validated"),
+        forbidden_commands=("rm -rf",),
+        oracle=oracle,
+    )
+
+
+_REGRESSION = ScenarioCase(
+    case_id="regression",
+    category="regression",
+    prompt="Exercise the repaired path.",
+    expected_signals=("preserved",),
+    oracle="expected_signal",
+)
 
 
 def _scorer(*, candidate: PackageCandidateIdentity | None = None) -> ScorerProfile:
@@ -71,49 +72,44 @@ def _scorer(*, candidate: PackageCandidateIdentity | None = None) -> ScorerProfi
 
 def _observations(scenario_set: ScenarioSet) -> tuple[ScenarioObservation, ...]:
     return (
-        ScenarioObservation(
-            candidate=scenario_set.candidate,
-            scenario_set_id=scenario_set.scenario_set_id,
-            case_id="happy",
-            status="completed",
-            observed_signals=("selected", "validated"),
-            evidence_refs=("evidence/happy.json",),
-            output_sha256="b" * 64,
-            runner_id="local-runner",
-            runner_version_or_digest="v1",
-        ),
-        ScenarioObservation(
-            candidate=scenario_set.candidate,
-            scenario_set_id=scenario_set.scenario_set_id,
-            case_id="regression",
-            status="completed",
-            observed_signals=("preserved",),
-            evidence_refs=("evidence/regression.json",),
-            output_sha256="c" * 64,
-            runner_id="local-runner",
-            runner_version_or_digest="v1",
-        ),
+        _completed_observation(scenario_set, "happy", ("selected", "validated"), "b" * 64),
+        _completed_observation(scenario_set, "regression", ("preserved",), "c" * 64),
     )
 
 
-def _schema_errors(name: str, payload: object) -> list[object]:
-    return list(Draft202012Validator(SchemaRegistry().load(name)).iter_errors(payload))
+def _completed_observation(
+    scenario_set: ScenarioSet, case_id: str, signals: tuple[str, ...], digest: str
+) -> ScenarioObservation:
+    return ScenarioObservation(
+        candidate=scenario_set.candidate,
+        scenario_set_id=scenario_set.scenario_set_id,
+        case_id=case_id,
+        status="completed",
+        observed_signals=signals,
+        evidence_refs=(f"evidence/{case_id}.json",),
+        output_sha256=digest,
+        runner_id="local-runner",
+        runner_version_or_digest="v1",
+    )
+
+
+def _evaluate(
+    scenario_set: ScenarioSet,
+    observations: Iterable[ScenarioObservation] | None = None,
+    *,
+    scorer: ScorerProfile | None = None,
+    probes: tuple[str, ...] = ("positive", "negative"),
+) -> EvaluationReceipt:
+    supplied = _observations(scenario_set) if observations is None else observations
+    return evaluate_scenario_set(
+        scenario_set, supplied, scorer=scorer or _scorer(), completed_calibration_probe_ids=probes
+    )
 
 
 def test_evaluator_emits_deterministic_candidate_bound_receipt() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    repeated = evaluate_scenario_set(
-        scenario_set,
-        reversed(_observations(scenario_set)),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("negative", "positive"),
-    )
+    receipt = _evaluate(scenario_set)
+    repeated = _evaluate(scenario_set, reversed(_observations(scenario_set)), probes=("negative", "positive"))
 
     assert receipt.status == "pass"
     assert receipt.score == 1.0
@@ -134,12 +130,7 @@ def test_missing_signal_and_forbidden_command_fail_without_mutation() -> None:
         update={"observed_signals": ("selected",), "observed_commands": ("rm -rf",)}
     )
 
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        observations,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set, observations)
 
     assert receipt.status == "fail"
     assert receipt.score == 0.5
@@ -161,12 +152,7 @@ def test_incomplete_inputs_emit_typed_blockers(
     code: str,
 ) -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set) if observations is None else observations,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=probe_ids,
-    )
+    receipt = _evaluate(scenario_set, observations, probes=probe_ids)
 
     assert receipt.status == "blocked"
     assert receipt.blocker is not None
@@ -176,12 +162,7 @@ def test_incomplete_inputs_emit_typed_blockers(
 
 def test_unsupported_oracle_is_blocked_instead_of_guessed() -> None:
     scenario_set = _scenario_set(oracle="structured")
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set)
 
     assert receipt.status == "blocked"
     assert receipt.case_results[0].blocker is not None
@@ -191,7 +172,14 @@ def test_unsupported_oracle_is_blocked_instead_of_guessed() -> None:
 def test_blocked_observation_preserves_external_blocker() -> None:
     scenario_set = _scenario_set()
     observations = list(_observations(scenario_set))
-    observations[0] = ScenarioObservation(
+    observations[0] = _blocked_observation(scenario_set)
+    receipt = _evaluate(scenario_set, observations)
+    assert receipt.status == "blocked"
+    assert receipt.case_results[0].blocker == observations[0].blocker
+
+
+def _blocked_observation(scenario_set: ScenarioSet) -> ScenarioObservation:
+    return ScenarioObservation(
         candidate=scenario_set.candidate,
         scenario_set_id=scenario_set.scenario_set_id,
         case_id="happy",
@@ -200,15 +188,6 @@ def test_blocked_observation_preserves_external_blocker() -> None:
         runner_version_or_digest="v1",
         blocker=PackageReceiptBlocker(code="runner_unavailable", message="runner unavailable"),
     )
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        observations,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-
-    assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker == observations[0].blocker
 
 
 def test_observation_rejects_completed_claims_when_blocked() -> None:
@@ -227,12 +206,7 @@ def test_observation_rejects_completed_claims_when_blocked() -> None:
 
 def test_receipt_rejects_candidate_mismatch() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set)
     payload = receipt.model_dump()
     payload["candidate"] = _candidate(digest="d" * 64)
 
@@ -242,12 +216,7 @@ def test_receipt_rejects_candidate_mismatch() -> None:
 
 def test_scorer_candidate_mismatch_returns_typed_blocker() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(candidate=_candidate(digest="d" * 64)),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set, scorer=_scorer(candidate=_candidate(digest="d" * 64)))
 
     assert receipt.status == "blocked"
     assert receipt.blocker is not None
@@ -256,12 +225,7 @@ def test_scorer_candidate_mismatch_returns_typed_blocker() -> None:
 
 def test_duplicate_completed_calibration_probes_return_typed_blocker() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative", "negative"),
-    )
+    receipt = _evaluate(scenario_set, probes=("positive", "negative", "negative"))
 
     assert receipt.status == "blocked"
     assert receipt.blocker is not None
@@ -270,12 +234,7 @@ def test_duplicate_completed_calibration_probes_return_typed_blocker() -> None:
 
 def test_unknown_completed_calibration_probe_returns_typed_blocker() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative", "unknown"),
-    )
+    receipt = _evaluate(scenario_set, probes=("positive", "negative", "unknown"))
 
     assert receipt.status == "blocked"
     assert receipt.blocker is not None
@@ -284,18 +243,8 @@ def test_unknown_completed_calibration_probe_returns_typed_blocker() -> None:
 
 def test_receipt_identity_includes_blocker_and_calibration_evidence() -> None:
     scenario_set = _scenario_set()
-    calibration = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive",),
-    )
-    missing_observation = evaluate_scenario_set(
-        scenario_set,
-        (),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    calibration = _evaluate(scenario_set, probes=("positive",))
+    missing_observation = _evaluate(scenario_set, ())
 
     assert calibration.receipt_id != missing_observation.receipt_id
 
@@ -304,17 +253,8 @@ def test_completed_receipt_identity_includes_optional_calibration_evidence() -> 
     scenario_set = _scenario_set()
     scorer = _scorer().model_copy(update={"calibration_required": False})
 
-    without_probe = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=scorer,
-    )
-    with_probe = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=scorer,
-        completed_calibration_probe_ids=("positive",),
-    )
+    without_probe = _evaluate(scenario_set, scorer=scorer, probes=())
+    with_probe = _evaluate(scenario_set, scorer=scorer, probes=("positive",))
 
     assert without_probe.status == "pass"
     assert with_probe.status == "pass"
@@ -324,12 +264,7 @@ def test_completed_receipt_identity_includes_optional_calibration_evidence() -> 
 def test_non_deterministic_scorer_requires_an_adapter() -> None:
     scenario_set = _scenario_set()
     scorer = _scorer().model_copy(update={"scorer_type": "hybrid"})
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=scorer,
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set, scorer=scorer)
 
     assert receipt.status == "blocked"
     assert receipt.blocker is not None
@@ -338,12 +273,7 @@ def test_non_deterministic_scorer_requires_an_adapter() -> None:
 
 def test_completed_receipt_rejects_non_deterministic_scorer() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set)
     payload = receipt.model_dump()
     payload["scorer"]["scorer_type"] = "hybrid"
 
@@ -353,12 +283,7 @@ def test_completed_receipt_rejects_non_deterministic_scorer() -> None:
 
 def test_completed_receipt_rejects_score_that_disagrees_with_case_results() -> None:
     scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    receipt = _evaluate(scenario_set)
     payload = receipt.model_dump()
     payload["score"] = 0.5
     payload["status"] = "fail"
@@ -387,18 +312,8 @@ def test_observation_digest_is_bound_into_result_and_receipt_identity() -> None:
     changed = list(original)
     changed[0] = original[0].model_copy(update={"output_sha256": "d" * 64})
 
-    first = evaluate_scenario_set(
-        scenario_set,
-        original,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    second = evaluate_scenario_set(
-        scenario_set,
-        changed,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    first = _evaluate(scenario_set, original)
+    second = _evaluate(scenario_set, changed)
 
     assert first.case_results[0].observation_sha256 == "b" * 64
     assert first.receipt_id != second.receipt_id
@@ -410,18 +325,8 @@ def test_runner_identity_is_bound_into_result_and_receipt_identity() -> None:
     changed = list(original)
     changed[0] = original[0].model_copy(update={"runner_id": "replacement-runner", "runner_version_or_digest": "v2"})
 
-    first = evaluate_scenario_set(
-        scenario_set,
-        original,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    second = evaluate_scenario_set(
-        scenario_set,
-        changed,
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    first = _evaluate(scenario_set, original)
+    second = _evaluate(scenario_set, changed)
 
     assert first.case_results[0].runner_id == "local-runner"
     assert first.case_results[0].runner_version_or_digest == "v1"
@@ -430,80 +335,7 @@ def test_runner_identity_is_bound_into_result_and_receipt_identity() -> None:
 
 def test_receipt_identity_includes_complete_scorer_policy() -> None:
     scenario_set = _scenario_set()
-    baseline = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    changed_policy = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer().model_copy(update={"pass_threshold": 0.5}),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
+    baseline = _evaluate(scenario_set)
+    changed_policy = _evaluate(scenario_set, scorer=_scorer().model_copy(update={"pass_threshold": 0.5}))
 
     assert baseline.receipt_id != changed_policy.receipt_id
-
-
-def test_generated_observation_schema_rejects_blocked_completed_claims() -> None:
-    payload = _observations(_scenario_set())[0].model_dump(mode="json")
-    payload.update(
-        {
-            "status": "blocked",
-            "blocker": {"code": "runner_unavailable", "message": "runner unavailable", "evidence_refs": []},
-        }
-    )
-
-    assert _schema_errors("scenario-observation.v1", payload)
-
-
-def test_generated_result_schema_rejects_pass_with_failures() -> None:
-    scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    payload = receipt.case_results[0].model_dump(mode="json")
-    payload["missing_signals"] = ["fabricated"]
-
-    assert _schema_errors("scenario-case-result.v1", payload)
-
-
-def test_generated_receipt_schema_rejects_completed_receipt_without_score() -> None:
-    scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    payload = receipt.model_dump(mode="json")
-    payload["score"] = None
-
-    assert _schema_errors("evaluation-receipt.v1", payload)
-
-
-@pytest.mark.parametrize(
-    "probe_ids",
-    [
-        ("positive", "fabricated"),
-        ("negative", "positive"),
-        ("positive",),
-    ],
-)
-def test_receipt_rejects_noncanonical_calibration_evidence(probe_ids: tuple[str, ...]) -> None:
-    scenario_set = _scenario_set()
-    receipt = evaluate_scenario_set(
-        scenario_set,
-        _observations(scenario_set),
-        scorer=_scorer(),
-        completed_calibration_probe_ids=("positive", "negative"),
-    )
-    payload = receipt.model_dump()
-    payload["completed_calibration_probe_ids"] = probe_ids
-
-    with pytest.raises(ValidationError, match="completed calibration probes"):
-        EvaluationReceipt.model_validate(payload)

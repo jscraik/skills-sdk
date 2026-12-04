@@ -15,9 +15,9 @@ from pydantic import ValidationError
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.receipts import parse_receipt
 from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.evaluation import ScenarioQualityPolicy, assess_scenario_quality
+from skills_sdk.evaluation import assess_scenario_quality
 from skills_sdk.evaluation import quality as quality_module
-from skills_sdk.models.scenario_quality import ScenarioQualityFinding, ScenarioQualityReceipt
+from skills_sdk.models.scenario_quality import ScenarioQualityFinding, ScenarioQualityReceipt, ScenarioQualityReceiptV2
 from skills_sdk.validation import validate_skill_package
 
 REVISION = "1" * 40
@@ -87,21 +87,16 @@ def test_assessment_passes_valid_neighbor_without_mutation(tmp_path: Path) -> No
 def test_field_obligations_require_field_aware_assertions(tmp_path: Path) -> None:
     case = _case()
     case["output_contract"] = {"required_fields": ["outcome"]}
-    blocked = assess_scenario_quality(
-        _skill(tmp_path / "example", {"schema_version": "2.0", "skill_name": "example", "cases": [case]}),
-        source_revision=REVISION,
-    )
+    blocked = _assess_single_case(tmp_path / "example", case)
     assert blocked.status == "blocked"
     assert [finding.code for finding in blocked.findings] == ["missing_field_assertion"]
-
     case["acceptance"] = [{"type": "text_field_equals", "field": "outcome", "value": "pass"}]
-    assert (
-        assess_scenario_quality(
-            _skill(tmp_path / "neighbor", {"schema_version": "2.0", "skill_name": "neighbor", "cases": [case]}),
-            source_revision=REVISION,
-        ).status
-        == "pass"
-    )
+    assert _assess_single_case(tmp_path / "neighbor", case).status == "pass"
+
+
+def _assess_single_case(root: Path, case: dict[str, object]) -> ScenarioQualityReceipt | ScenarioQualityReceiptV2:
+    payload = {"schema_version": "2.0", "skill_name": root.name, "cases": [case]}
+    return assess_scenario_quality(_skill(root, payload), source_revision=REVISION)
 
 
 @pytest.mark.parametrize(
@@ -125,209 +120,6 @@ def test_invalid_definition_neighbors_are_typed(
     result = assess_scenario_quality(_skill(tmp_path / "example", payload), source_revision=REVISION)
     assert result.status == "blocked"
     assert code in {finding.code for finding in result.findings}
-
-
-def test_release_policy_is_explicit_and_selector_scoped(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}", category="happy") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set([case["id"] for case in cases])],
-        "cases": cases,
-    }
-    root = _skill(tmp_path / "example", payload)
-    assert assess_scenario_quality(root, source_revision=REVISION, scenario_set_id="release").status == "pass"
-    with pytest.raises(ValueError, match="fixed portable 5/8/10 and 1/1"):
-        ScenarioQualityPolicy(minimum_release_cases=9)
-    assert assess_scenario_quality(root, source_revision=REVISION, scenario_set_id="missing").status == "blocked"
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        lambda selector: selector.pop("minimum_scenarios"),
-        lambda selector: selector.update({"minimum_scenarios": True}),
-        lambda selector: selector.update({"target_scenarios": 7}),
-        lambda selector: selector.update({"maximum_scenarios": "10"}),
-    ],
-)
-def test_release_policy_declarations_are_required_and_exact(
-    tmp_path: Path, mutation: Callable[[dict[str, object]], object]
-) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    selector = _release_set([case["id"] for case in cases])
-    mutation(selector)
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [selector],
-        "cases": cases,
-    }
-
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload), source_revision=REVISION, scenario_set_id="release"
-    )
-
-    assert result.status == "blocked"
-    assert "invalid_scenario_set" in {finding.code for finding in result.findings}
-
-
-def test_release_selector_accepts_canonical_flat_cases_shape(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set([case["id"] for case in cases], flat=True)],
-        "cases": cases,
-    }
-
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload), source_revision=REVISION, scenario_set_id="release"
-    )
-
-    assert result.status == "pass"
-
-
-@pytest.mark.parametrize(
-    ("scenario_set_id", "expected_status"), [(None, "pass"), ("historical", "pass"), ("release", "blocked")]
-)
-def test_v1_budget_is_scoped_to_selected_set(tmp_path: Path, scenario_set_id: str | None, expected_status: str) -> None:
-    cases = [_case(f"case-{index}") for index in range(10)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [
-            _release_set([case["id"] for case in cases[:8]], set_id="historical"),
-            _release_set([case["id"] for case in cases], budget=(10, 10, 10)),
-        ],
-        "cases": cases,
-    }
-
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload), source_revision=REVISION, scenario_set_id=scenario_set_id
-    )
-
-    assert result.status == expected_status
-    if expected_status == "blocked":
-        assert any(
-            finding.code == "invalid_scenario_set" and finding.message.endswith("5/8/10") for finding in result.findings
-        )
-    else:
-        assert result.scenario_count == (8 if scenario_set_id else 10)
-        SchemaRegistry().validate("scenario-quality.v1", result.model_dump(mode="json"))
-
-
-def test_v2_selects_exactly_ten_from_larger_yaml_history(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(12)]
-    cases[8]["category"] = "pressure"
-    cases[9]["category"] = "edge"
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [
-            _release_set([case["id"] for case in cases[:8]], set_id="historical"),
-            _release_set([case["id"] for case in cases[:10]], budget=(10, 10, 10)),
-        ],
-        "cases": cases,
-    }
-    root = _skill(tmp_path / "example", payload)
-    historical = root / "references/evals"
-    historical.mkdir()
-    (historical / "old-case.md").write_text("# Retained historical fixture\n", encoding="utf-8")
-
-    result = assess_scenario_quality(root, source_revision=REVISION, scenario_set_id="release", contract_version="v2")
-
-    assert result.status == "pass"
-    assert result.schema_version == "scenario-quality/v2"
-    assert result.scenario_count == 10
-    assert result.effective_policy.target_release_cases == 10
-    SchemaRegistry().validate("scenario-quality.v2", result.model_dump(mode="json"))
-    forged = result.model_dump(mode="json")
-    forged["scenario_count"] = 9
-    with pytest.raises(ValidationError):
-        quality_module.ScenarioQualityReceiptV2.model_validate(forged)
-    assert list(Draft202012Validator(SchemaRegistry().load("scenario-quality.v2")).iter_errors(forged))
-    empty_policy = result.model_dump(mode="json")
-    empty_policy["effective_policy"] = {}
-    invalid_payloads = [empty_policy]
-    for field in ("effective_policy", "pressure_or_regression_count", "negative_or_edge_count"):
-        missing_field = result.model_dump(mode="json")
-        del missing_field[field]
-        invalid_payloads.append(missing_field)
-    for invalid_payload in invalid_payloads:
-        with pytest.raises(ValidationError):
-            quality_module.ScenarioQualityReceiptV2.model_validate(invalid_payload)
-        assert list(Draft202012Validator(SchemaRegistry().load("scenario-quality.v2")).iter_errors(invalid_payload))
-    assert assess_scenario_quality(root, source_revision=REVISION, contract_version="v2").status == "blocked"
-    assert assess_scenario_quality(root, source_revision=REVISION, scenario_set_id="release").status == "blocked"
-
-
-@pytest.mark.parametrize("selected_count", [9, 11])
-def test_v2_rejects_non_ten_active_populations(tmp_path: Path, selected_count: int) -> None:
-    cases = [_case(f"case-{index}") for index in range(selected_count)]
-    cases[-2]["category"] = "pressure"
-    cases[-1]["category"] = "edge"
-    root = _skill(
-        tmp_path / "example",
-        {
-            "schema_version": "2.0",
-            "skill_name": "example",
-            "release_scenario_sets": [_release_set([case["id"] for case in cases], budget=(10, 10, 10))],
-            "cases": cases,
-        },
-    )
-
-    result = assess_scenario_quality(root, source_revision=REVISION, scenario_set_id="release", contract_version="v2")
-
-    assert result.status == "blocked"
-    assert result.scenario_count == selected_count
-    assert "active_case_count" in {finding.code for finding in result.findings}
-
-
-def test_v2_duplicate_selection_blocks_and_correction_retries_through_cli(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(10)]
-    cases[8]["category"] = "pressure"
-    cases[9]["category"] = "edge"
-    selected_ids = [case["id"] for case in cases]
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set([*selected_ids[:9], selected_ids[8]], budget=(10, 10, 10))],
-        "cases": cases,
-    }
-    root = _skill(tmp_path / "example", payload)
-    command = [
-        "skills-sdk",
-        "eval",
-        "scenario-quality",
-        str(root),
-        "--source-revision",
-        REVISION,
-        "--scenario-set",
-        "release",
-        "--contract-version",
-        "v2",
-        "--json",
-        "--robot",
-    ]
-
-    blocked = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
-    assert blocked.returncode == 2
-    assert "duplicate_scenario_id" in {item["code"] for item in json.loads(blocked.stdout)["findings"]}
-
-    payload["release_scenario_sets"] = [_release_set(selected_ids, budget=(10, 10, 10))]
-    (root / "references/evals.yaml").write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-    passed = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
-    assert passed.returncode == 0, passed.stdout
-    assert json.loads(passed.stdout)["scenario_count"] == 10
 
 
 def test_malformed_yaml_aliases_duplicate_keys_and_invalid_revision_block(tmp_path: Path) -> None:
@@ -398,158 +190,27 @@ def test_untrusted_mapping_key_returns_a_typed_blocker_through_service_and_cli(t
     result = assess_scenario_quality(root, source_revision=REVISION)
     assert result.status == "blocked"
     assert result.findings[0].code == "invalid_evals_yaml"
-    completed = subprocess.run(
-        ["skills-sdk", "eval", "scenario-quality", str(root), "--source-revision", REVISION, "--json", "--robot"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    completed = _run_quality_json(root)
     assert completed.returncode == 2, completed.stderr
     assert json.loads(completed.stdout)["findings"][0]["code"] == "invalid_evals_yaml"
+
+
+def _run_quality_json(root: Path) -> subprocess.CompletedProcess[str]:
+    command = ["skills-sdk", "eval", "scenario-quality", str(root), "--source-revision", REVISION, "--json", "--robot"]
+    return subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
 
 
 def test_assertion_payloads_are_closed_and_field_obligations_need_real_proof(tmp_path: Path) -> None:
     case = _case()
     case["output_contract"] = {"required_fields": ["outcome"]}
     case["acceptance"] = [{"type": "text_field_equals", "field": "outcome"}]
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", {"schema_version": "2.0", "skill_name": "example", "cases": [case]}),
-        source_revision=REVISION,
-    )
-    assert {finding.code for finding in result.findings} == {
-        "invalid_acceptance_assertion",
-        "missing_field_assertion",
-    }
+    result = _assess_single_case(tmp_path / "example", case)
+    assert {finding.code for finding in result.findings} == {"invalid_acceptance_assertion", "missing_field_assertion"}
 
     case["acceptance"] = [{"type": "text_field_equals", "field": "outcome", "value": "pass", "unexpected": True}]
     case["output_contract"] = {"required_fields": ["outcome"], "unexpected": True}
-    result = assess_scenario_quality(
-        _skill(tmp_path / "neighbor", {"schema_version": "2.0", "skill_name": "neighbor", "cases": [case]}),
-        source_revision=REVISION,
-    )
-    assert {finding.code for finding in result.findings} == {
-        "invalid_acceptance_assertion",
-        "invalid_output_contract",
-    }
-
-
-def test_release_selection_rejects_smoke_only_cases(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    for case in cases:
-        case["eval_modes"] = ["smoke"]
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set([case["id"] for case in cases])],
-        "cases": cases,
-    }
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload),
-        source_revision=REVISION,
-        scenario_set_id="release",
-    )
-    assert {finding.code for finding in result.findings} == {"release_case_not_eligible"}
-
-
-@pytest.mark.parametrize("groups", [{"all": "case-0"}, {"all": [1]}, ["case-0"]])
-def test_release_selector_rejects_malformed_groups_and_ids(tmp_path: Path, groups: object) -> None:
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [
-            {
-                **_release_set(["case-0"]),
-                "groups": groups,
-            }
-        ],
-        "cases": [_case("case-0")],
-    }
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload),
-        source_revision=REVISION,
-        scenario_set_id="release",
-    )
-
-    assert "invalid_scenario_set" in {finding.code for finding in result.findings}
-
-
-def test_release_selection_reports_duplicate_source_and_selector_ids(tmp_path: Path) -> None:
-    first = _case("duplicate", category="pressure")
-    second = _case("duplicate", category="edge")
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set(["duplicate", "duplicate"])],
-        "cases": [first, second],
-    }
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload),
-        source_revision=REVISION,
-        scenario_set_id="release",
-    )
-
-    assert [finding.code for finding in result.findings].count("duplicate_scenario_id") == 2
-
-
-def test_duplicate_release_set_identifiers_are_rejected(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    selector = _release_set([case["id"] for case in cases])
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [
-            selector,
-            _release_set([case["id"] for case in cases]),
-        ],
-        "cases": cases,
-    }
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload), source_revision=REVISION, scenario_set_id="release"
-    )
-    assert "invalid_scenario_set" in {finding.code for finding in result.findings}
-
-
-def test_duplicate_unselected_release_set_identifiers_are_rejected(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    selected = _release_set([case["id"] for case in cases])
-    duplicate = _release_set([case["id"] for case in cases], set_id="other")
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [
-            selected,
-            duplicate,
-            _release_set([case["id"] for case in cases], set_id="other"),
-        ],
-        "cases": cases,
-    }
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload), source_revision=REVISION, scenario_set_id="release"
-    )
-    assert "invalid_scenario_set" in {finding.code for finding in result.findings}
-
-
-@pytest.mark.parametrize("scenario_set_id", [None, "release"])
-def test_explicit_empty_release_sets_are_rejected(tmp_path: Path, scenario_set_id: str | None) -> None:
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [],
-        "cases": [_case()],
-    }
-    result = assess_scenario_quality(
-        _skill(tmp_path / "example", payload),
-        source_revision=REVISION,
-        scenario_set_id=scenario_set_id,
-    )
-    assert "invalid_scenario_set" in {finding.code for finding in result.findings}
+    result = _assess_single_case(tmp_path / "neighbor", case)
+    assert {finding.code for finding in result.findings} == {"invalid_acceptance_assertion", "invalid_output_contract"}
 
 
 @pytest.mark.parametrize(
@@ -588,7 +249,12 @@ def test_receipt_records_policy_and_enforces_state_scope_and_paths(tmp_path: Pat
     assert result.effective_policy.minimum_release_cases == 5
     assert result.effective_policy.target_release_cases == 8
     assert result.effective_policy.maximum_release_cases == 10
-    payload = result.model_dump(mode="json")
+    _verify_invalid_receipt_variants(result.model_dump(mode="json"))
+    with pytest.raises(ValidationError):
+        ScenarioQualityFinding(code="invalid", message="bad", evidence_refs=("/etc/passwd",))
+
+
+def _verify_invalid_receipt_variants(payload: dict[str, Any]) -> None:
     for mutation in (
         lambda item: item.update({"scenario_count": 0}),
         lambda item: item.update({"scope": "release", "scenario_set_id": None}),
@@ -599,21 +265,14 @@ def test_receipt_records_policy_and_enforces_state_scope_and_paths(tmp_path: Pat
         with pytest.raises(ValidationError):
             ScenarioQualityReceipt.model_validate(invalid)
 
-    with pytest.raises(ValidationError):
-        ScenarioQualityFinding(code="invalid", message="bad", evidence_refs=("/etc/passwd",))
-
 
 def test_published_schema_enforces_receipt_state_invariants(tmp_path: Path) -> None:
     root = _skill(tmp_path / "example", {"schema_version": "2.0", "skill_name": "example", "cases": [_case()]})
     payload = assess_scenario_quality(root, source_revision=REVISION).model_dump(mode="json")
     schema = SchemaRegistry().load("scenario-quality.v1")
     validator = Draft202012Validator(schema)
-    invalid = dict(payload)
-    invalid["candidate"] = None
-    assert list(validator.iter_errors(invalid))
-    invalid = dict(payload)
-    invalid["scenario_count"] = 0
-    assert list(validator.iter_errors(invalid))
+    for field, value in {"candidate": None, "scenario_count": 0}.items():
+        assert list(validator.iter_errors({**payload, field: value}))
     blocked = assess_scenario_quality(root, source_revision=REVISION, scenario_set_id="missing").model_dump(mode="json")
     blocked["findings"] = []
     assert list(validator.iter_errors(blocked))
@@ -735,51 +394,6 @@ def test_blank_case_id_and_empty_yaml_return_typed_findings(tmp_path: Path) -> N
     assert empty.findings[0].code == "invalid_evals_document"
 
 
-def test_release_identifiers_are_canonical_and_schema_rejects_whitespace(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set([case["id"] for case in cases], set_id=" release ")],
-        "cases": cases,
-    }
-    root = _skill(tmp_path / "example", payload)
-    assert assess_scenario_quality(root, source_revision=REVISION, scenario_set_id=" release ").status == "blocked"
-
-    valid_payload = assess_scenario_quality(root, source_revision=REVISION).model_dump(mode="json")
-    valid_payload.update({"scope": "release", "scenario_set_id": "   ", "status": "blocked"})
-    assert list(Draft202012Validator(SchemaRegistry().load("scenario-quality.v1")).iter_errors(valid_payload))
-
-
-def test_release_policy_evidence_is_enforced_by_model_and_schema(tmp_path: Path) -> None:
-    cases = [_case(f"case-{index}") for index in range(8)]
-    cases[6]["category"] = "pressure"
-    cases[7]["category"] = "edge"
-    payload = {
-        "schema_version": "2.0",
-        "skill_name": "example",
-        "release_scenario_sets": [_release_set([case["id"] for case in cases])],
-        "cases": cases,
-    }
-    receipt = assess_scenario_quality(
-        _skill(tmp_path / "example", payload), source_revision=REVISION, scenario_set_id="release"
-    ).model_dump(mode="json")
-    assert receipt["pressure_or_regression_count"] == 1
-    assert receipt["negative_or_edge_count"] == 1
-    forged = dict(receipt)
-    forged["scenario_count"] = 1
-    with pytest.raises(ValidationError):
-        ScenarioQualityReceipt.model_validate(forged)
-    assert list(Draft202012Validator(SchemaRegistry().load("scenario-quality.v1")).iter_errors(forged))
-    forged = dict(receipt)
-    forged["scenario_count"] = 11
-    with pytest.raises(ValidationError):
-        ScenarioQualityReceipt.model_validate(forged)
-    assert list(Draft202012Validator(SchemaRegistry().load("scenario-quality.v1")).iter_errors(forged))
-
-
 def test_validation_receipt_preserves_every_upstream_finding(tmp_path: Path) -> None:
     root = tmp_path / "missing"
     validation = validate_skill_package(root, source_revision="invalid")
@@ -797,3 +411,27 @@ def test_scenario_quality_receipt_is_intentionally_registry_only(tmp_path: Path)
     with pytest.raises(ContractError) as error:
         parse_receipt(payload)
     assert error.value.code == "unsupported_receipt_family"
+
+
+def test_yaml_field_diagnostics_escape_controls_and_redact_private_text(tmp_path: Path) -> None:
+    case = _case("case\x1b[31m")
+    case["line\nfield"] = True
+    case["api_key=private-value"] = True
+    payload = {"schema_version": "2.0", "skill_name": "example", "top\u202efield": True, "cases": [case]}
+    result = assess_scenario_quality(_skill(tmp_path / "example", payload), source_revision=REVISION)
+    messages = "\n".join(item.message for item in result.findings)
+    _assert_safe_messages(messages, ("\x1b", "\u202e", "private-value"))
+    assert json.dumps(r"line\x0afield") in messages
+    assert json.dumps(r"top\u202efield") in messages
+    assert json.dumps("<redacted identifier>") in messages
+    unsupported = _finding_by_code(result, "unsupported_scenario_field")
+    assert unsupported.case_id is None
+
+
+def _assert_safe_messages(messages: str, private: tuple[str, ...]) -> None:
+    for value in private:
+        assert value not in messages
+
+
+def _finding_by_code(result: ScenarioQualityReceipt | ScenarioQualityReceiptV2, code: str) -> ScenarioQualityFinding:
+    return next(item for item in result.findings if item.code == code)

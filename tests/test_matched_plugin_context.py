@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import stat
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -13,7 +15,7 @@ import yaml
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation import matched_plugin_context as service
 from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext, prepare_matched_plugin_context
-from skills_sdk.evaluation.selected_case import load_selected_case
+from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, load_selected_case
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
 from skills_sdk.validation.plugin_package import validate_plugin_package
 
@@ -42,15 +44,16 @@ def _plugin(tmp_path: Path, names: tuple[str, ...] = ("alpha",)) -> Path:
     (references / "shared.md").write_text("Shared public guidance.\n")
     (references / "hidden-evals.md").write_text("secret label\n")
     for name in names:
-        child = root / "skills" / name
-        (child / "references").mkdir(parents=True)
-        (child / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: Test {name}.\n---\n# {name}\n", encoding="utf-8"
-        )
-        (child / "references" / "evals.yaml").write_text(
-            yaml.safe_dump({"schema_version": "2.0", "skill_name": name, "cases": [_case()]}), encoding="utf-8"
-        )
+        _write_child(root / "skills" / name, name)
     return root
+
+
+def _write_child(child: Path, name: str) -> None:
+    """Write the named child with its selected case."""
+    (child / "references").mkdir(parents=True)
+    (child / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Test {name}.\n---\n# {name}\n", encoding="utf-8")
+    case_set = {"schema_version": "2.0", "skill_name": name, "cases": [_case()]}
+    (child / "references" / "evals.yaml").write_text(yaml.safe_dump(case_set), encoding="utf-8")
 
 
 def _prepared(root: Path, selected: tuple[str, ...]) -> tuple[object, PluginExecutionContext]:
@@ -97,11 +100,16 @@ def test_fresh_non_utf8_selected_reference_blocks_then_recaptured_input_recovers
         prepare_matched_plugin_context(definition, context)
     assert rejected.value.code == "invalid_matched_plugin_context"
     target.write_text("Corrected public guidance.\n", encoding="utf-8")
-    repaired_definition, repaired_context = _prepared(root, ("skills/alpha",))
-    assert repaired_context.validation.candidate != context.validation.candidate
-    payload = prepare_matched_plugin_context(repaired_definition, repaired_context)
-    assert payload["plugin_context"]["documents"][-1]["text"] == "Corrected public guidance.\n"
-    assert "binary.bin" not in [item["path"] for item in payload["plugin_context"]["documents"]]
+    _assert_recaptured_reference(root, context)
+
+
+def _assert_recaptured_reference(root: Path, original: PluginExecutionContext) -> None:
+    """Require fresh identity and readable selected text without the unrelated binary."""
+    definition, repaired = _prepared(root, ("skills/alpha",))
+    assert repaired.validation.candidate != original.validation.candidate
+    documents = prepare_matched_plugin_context(definition, repaired)["plugin_context"]["documents"]
+    assert documents[-1]["text"] == "Corrected public guidance.\n"
+    assert "binary.bin" not in [item["path"] for item in documents]
 
 
 @pytest.mark.parametrize("reference", ["skills/beta/SKILL.md", "skills/beta/references/guide.md"])
@@ -113,6 +121,15 @@ def test_unselected_child_references_block_and_selected_shared_recover(tmp_path:
     definition, context = _prepared(root, ("skills/alpha",))
     with pytest.raises(ContractError, match="selected child"):
         prepare_matched_plugin_context(definition, replace(context, reference_paths=(reference,)))
+    _assert_selected_guidance(definition, context)
+    cross = replace(context, selected_skill_paths=("skills/alpha", "skills/beta"))
+    if reference.endswith("SKILL.md"):
+        reference = "skills/beta/references/guide.md"
+    assert prepare_matched_plugin_context(definition, replace(cross, reference_paths=(reference,)))
+
+
+def _assert_selected_guidance(definition: SelectedCaseDefinition, context: PluginExecutionContext) -> None:
+    """Verify a narrow context includes only the declared child and shared documents."""
     safe = replace(context, reference_paths=("references/shared.md", "skills/alpha/references/guide.md"))
     documents = prepare_matched_plugin_context(definition, safe)["plugin_context"]["documents"]
     assert [item["path"] for item in documents] == [
@@ -121,10 +138,6 @@ def test_unselected_child_references_block_and_selected_shared_recover(tmp_path:
         "skills/alpha/references/guide.md",
     ]
     assert "Private beta instructions." not in json.dumps(documents)
-    cross = replace(context, selected_skill_paths=("skills/alpha", "skills/beta"))
-    if reference.endswith("SKILL.md"):
-        reference = "skills/beta/references/guide.md"
-    assert prepare_matched_plugin_context(definition, replace(cross, reference_paths=(reference,)))
 
 
 def test_relative_plugin_root_retains_same_context_without_following_links(
@@ -146,22 +159,28 @@ def test_relative_plugin_root_retains_same_context_without_following_links(
 
 @pytest.mark.parametrize("mutation", ["shared", "mode", "child"])
 def test_source_drift_is_rejected_and_corrected_input_recovers(tmp_path: Path, mutation: str) -> None:
-    """Reject shared-file, mode and child-byte drift, then accept freshly retained evidence."""
+    """Reject shared-file, mode and child-byte drift, then accept restored source."""
     root = _plugin(tmp_path)
     definition, context = _prepared(root, ("skills/alpha",))
     target = root / ("references/shared.md" if mutation == "shared" else "skills/alpha/SKILL.md")
-    original_mode = stat.S_IMODE(target.stat().st_mode)
-    if mutation == "mode":
-        target.chmod(original_mode ^ stat.S_IXUSR)
-    else:
-        target.write_text(target.read_text() + "changed\n", encoding="utf-8")
-    with pytest.raises(ContractError):
+    with _temporary_source_change(target, mutation), pytest.raises(ContractError):
         prepare_matched_plugin_context(definition, context)
-    if mutation == "mode":
-        target.chmod(original_mode)
-    else:
-        target.write_text(target.read_text().removesuffix("changed\n"), encoding="utf-8")
     assert prepare_matched_plugin_context(definition, context)["prompt"] == "Review the plugin."
+
+
+@contextmanager
+def _temporary_source_change(target: Path, mutation: str) -> Iterator[None]:
+    """Temporarily change the captured file's mode or contents."""
+    with ExitStack() as restore:
+        if mutation == "mode":
+            original = stat.S_IMODE(target.stat().st_mode)
+            target.chmod(original ^ stat.S_IXUSR)
+            restore.callback(target.chmod, original)
+        else:
+            content = target.read_text()
+            target.write_text(content + "changed\n", encoding="utf-8")
+            restore.callback(target.write_text, content, encoding="utf-8")
+        yield
 
 
 @pytest.mark.parametrize("reference", ["../shared.md", "references/hidden-evals.md", "references/missing.md"])

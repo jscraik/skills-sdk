@@ -75,19 +75,23 @@ def test_boolean_collections_remain_distinct_from_scalar_flags(form: str) -> Non
     """Confidence collections retain strict members without becoming scalar flags."""
     good = _summary()
     raw = good.model_dump(mode="json")
-    if form == "json":
-        assert MatchedLaneSummary.model_validate_json(good.model_dump_json()) == good
-    else:
-        value = raw
-        if form == "copy":
-            value = good.model_copy(update=raw)
-        elif form == "construct":
-            value = MatchedLaneSummary.model_construct(**raw)
-        assert MatchedLaneSummary.model_validate(value) == good
+    _assert_lane_summary_round_trip(good, raw, form)
     raw["cases"][0]["qualifying_confidence"] = [1, 1]
     with pytest.raises(ValueError):
         MatchedLaneSummary.model_validate(raw)
     assert MatchedLaneSummary.model_validate(good) == good
+
+
+def _assert_lane_summary_round_trip(good: MatchedLaneSummary, raw: dict, form: str) -> None:
+    if form == "json":
+        assert MatchedLaneSummary.model_validate_json(good.model_dump_json()) == good
+        return
+    value = raw
+    if form == "copy":
+        value = good.model_copy(update=raw)
+    elif form == "construct":
+        value = MatchedLaneSummary.model_construct(**raw)
+    assert MatchedLaneSummary.model_validate(value) == good
 
 
 def test_outlier_mean_without_qualifying_case_count_cannot_select() -> None:
@@ -135,22 +139,24 @@ def test_builder_rejects_bad_delta_values(value: object) -> None:
 @pytest.mark.parametrize("kind", ["empty", "nine", "eleven", "duplicate", "oversize", "mismatched", "padded"])
 def test_observation_closure_and_work_bounds(kind: str) -> None:
     observations = list(_observations())
-    if kind == "empty":
-        observations[0] = ("case-0", (), ())
-    elif kind == "nine":
+    _alter_observations(observations, kind)
+    with pytest.raises(ValueError):
+        build_matched_lane_summary(tuple(observations), policy=_policy(), minimum_normalized_delta=0.1)
+
+
+def _alter_observations(observations: list, kind: str) -> None:
+    if kind == "nine":
         observations.pop()
     elif kind == "eleven":
         observations.append(("case-10", (0.2, 0.2), (True, True)))
-    elif kind == "duplicate":
-        observations[0] = observations[1]
-    elif kind == "oversize":
-        observations[0] = ("case-0", (0.2,) * 65, (True,) * 65)
-    elif kind == "mismatched":
-        observations[0] = ("case-0", (0.2, 0.2), (True,))
     else:
-        observations[0] = (" case-0 ", (0.2, 0.2), (True, True))
-    with pytest.raises(ValueError):
-        build_matched_lane_summary(tuple(observations), policy=_policy(), minimum_normalized_delta=0.1)
+        observations[0] = {
+            "empty": ("case-0", (), ()),
+            "duplicate": observations[1],
+            "oversize": ("case-0", (0.2,) * 65, (True,) * 65),
+            "mismatched": ("case-0", (0.2, 0.2), (True,)),
+            "padded": (" case-0 ", (0.2, 0.2), (True, True)),
+        }[kind]
 
 
 @pytest.mark.parametrize(

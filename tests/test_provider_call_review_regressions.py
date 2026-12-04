@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.models.provider_call import ProviderCallPublicResult, ProviderCostObservation
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import (
     ProviderAdapterChunk,
     ProviderAdapterComplete,
@@ -39,23 +40,27 @@ def test_limits_subclass_cannot_bypass_default_ceilings() -> None:
 def test_malformed_clock_protocol_is_rejected_before_adapter_execution(missing_member: str) -> None:
     request = _provider_request(None)
 
-    class MalformedClock:
-        def now(self) -> datetime:
-            return datetime(2026, 9, 8, 10, 0, tzinfo=UTC)
-
-        async def wait_for(self, awaitable: Awaitable[_T], timeout_seconds: float) -> _T:
-            return await awaitable
-
-        def __getattribute__(self, name: str) -> object:
-            if name == missing_member:
-                raise AttributeError("private missing clock member")
-            return super().__getattribute__(name)
-
     adapter = FakeAdapter(request)
     with pytest.raises(ContractError, match="invalid_provider_clock") as error:
-        asyncio.run(execute_provider_call(request, None, adapter, clock=cast(object, MalformedClock())))
+        asyncio.run(execute_provider_call(request, None, adapter, clock=cast(object, _MalformedClock(missing_member))))
     assert "private missing clock member" not in str(error.value)
     assert adapter.complete_calls == adapter.cleanup_calls == 0
+
+
+class _MalformedClock:
+    def __init__(self, missing_member: str) -> None:
+        self.missing_member = missing_member
+
+    def now(self) -> datetime:
+        return datetime(2026, 9, 8, 10, 0, tzinfo=UTC)
+
+    async def wait_for(self, awaitable: Awaitable[_T], timeout_seconds: float) -> _T:
+        return await awaitable
+
+    def __getattribute__(self, name: str) -> object:
+        if name == object.__getattribute__(self, "missing_member"):
+            raise AttributeError("private missing clock member")
+        return super().__getattribute__(name)
 
 
 def test_clock_scheduler_must_return_an_awaitable() -> None:
@@ -110,20 +115,14 @@ def test_asynchronous_clock_scheduler_failures_are_redacted() -> None:
 
 def test_cleanup_originated_cancellation_is_reported_as_cleanup_failure() -> None:
     request = _provider_request(None)
-    base = FakeAdapter(request)
-
-    class CancelledCleanupAdapter:
-        descriptor = base.descriptor
-
-        async def complete(self, request: object, input_payload: object) -> ProviderAdapterComplete:
-            return await base.complete(request, input_payload)
-
-        async def cleanup(self) -> None:
-            raise asyncio.CancelledError
-
-    outcome = asyncio.run(execute_provider_call(request, None, CancelledCleanupAdapter()))
+    outcome = asyncio.run(execute_provider_call(request, None, _CancelledCleanupAdapter(request)))
     assert outcome.complete_text == "answer"
     assert outcome.public_result.cleanup_succeeded is False
+
+
+class _CancelledCleanupAdapter(FakeAdapter):
+    async def cleanup(self) -> None:
+        raise asyncio.CancelledError
 
 
 def test_complete_hook_must_be_declared_async() -> None:
@@ -148,39 +147,27 @@ def test_stream_factory_must_return_an_async_iterator(invalid_stream: object) ->
     request = _provider_request(None)
     base = FakeAdapter(request, mode="stream")
 
-    class MalformedStreamAdapter:
-        descriptor = base.descriptor
-
-        async def stream(self, request: object, input_payload: object) -> object:
-            return invalid_stream
-
-        async def cleanup(self) -> None:
-            base.cleanup_calls += 1
-
     with pytest.raises(ContractError, match="invalid_provider_adapter"):
-        asyncio.run(execute_provider_call(request, None, cast(object, MalformedStreamAdapter())))
+        asyncio.run(execute_provider_call(request, None, _MalformedStreamAdapter(base, invalid_stream)))
     assert base.cleanup_calls == 1
+
+
+class _MalformedStreamAdapter:
+    def __init__(self, base: FakeAdapter, stream_value: object) -> None:
+        self.base = base
+        self.descriptor = base.descriptor
+        self.stream_value = stream_value
+
+    async def stream(self, request: object, input_payload: object) -> object:
+        return self.stream_value
+
+    async def cleanup(self) -> None:
+        self.base.cleanup_calls += 1
 
 
 def test_asyncio_clock_rejects_late_result_after_deadline() -> None:
     request = _provider_request(None)
-
-    class CancellationSuppressingAdapter(FakeAdapter):
-        async def complete(self, request: object, input_payload: object) -> ProviderAdapterComplete:
-            try:
-                await asyncio.sleep(60)
-            except asyncio.CancelledError:
-                return ProviderAdapterComplete("late", ())
-            raise AssertionError("unreachable")
-
-    outcome = asyncio.run(
-        execute_provider_call(
-            request,
-            None,
-            CancellationSuppressingAdapter(request),
-            limits=ProviderCallLimits(overall_seconds=0.01),
-        )
-    )
+    outcome = _timed_late_completion(request, _LateCompletion(request))
     assert outcome.public_result.status == "failed"
     assert outcome.public_result.execution.error is not None
     assert outcome.public_result.execution.error.code == "provider_call_timeout"
@@ -188,23 +175,24 @@ def test_asyncio_clock_rejects_late_result_after_deadline() -> None:
 
 
 def test_asyncio_clock_cancels_nested_task_when_caller_is_cancelled() -> None:
+    asyncio.run(_cancel_scheduled_clock_task())
+
+
+async def _cancel_scheduled_clock_task() -> None:
     cancelled = asyncio.Event()
 
-    async def run() -> None:
-        async def nested() -> None:
-            try:
-                await asyncio.sleep(60)
-            finally:
-                cancelled.set()
+    async def nested() -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.set()
 
-        waiter = asyncio.create_task(AsyncioProviderCallClock().wait_for(nested(), 60))
-        await asyncio.sleep(0)
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
-        await asyncio.wait_for(cancelled.wait(), 1)
-
-    asyncio.run(run())
+    waiter = asyncio.create_task(AsyncioProviderCallClock().wait_for(nested(), 60))
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    await asyncio.wait_for(cancelled.wait(), 1)
 
 
 def test_cleanup_must_return_an_awaitable() -> None:
@@ -239,43 +227,31 @@ def test_stream_pull_must_return_an_awaitable() -> None:
     request = _provider_request(None)
     base = FakeAdapter(request, mode="stream")
 
-    class InvalidIterator:
-        def __aiter__(self) -> InvalidIterator:
-            return self
-
-        def __anext__(self) -> object:
-            return ProviderAdapterTerminal(("evidence/output.json",))
-
-    class InvalidPullAdapter:
-        descriptor = base.descriptor
-
-        async def stream(self, request: object, input_payload: object) -> object:
-            return InvalidIterator()
-
-        async def cleanup(self) -> None:
-            base.cleanup_calls += 1
-
     with pytest.raises(ContractError, match="invalid_provider_adapter"):
-        asyncio.run(execute_provider_call(request, None, cast(object, InvalidPullAdapter())))
+        asyncio.run(execute_provider_call(request, None, _MalformedStreamAdapter(base, _InvalidIterator())))
     assert base.cleanup_calls == 1
+
+
+class _InvalidIterator:
+    def __aiter__(self) -> _InvalidIterator:
+        return self
+
+    def __anext__(self) -> object:
+        return ProviderAdapterTerminal(("evidence/output.json",))
 
 
 def test_synchronous_stream_factory_is_rejected_before_execution() -> None:
     request = _provider_request(None)
     base = FakeAdapter(request, mode="stream")
 
-    class BlockingStreamAdapter:
-        descriptor = base.descriptor
-
-        def stream(self, request: object, input_payload: object) -> object:
-            return iter(())
-
-        async def cleanup(self) -> None:
-            base.cleanup_calls += 1
-
     with pytest.raises(ContractError, match="invalid_provider_adapter"):
-        asyncio.run(execute_provider_call(request, None, cast(object, BlockingStreamAdapter())))
+        asyncio.run(execute_provider_call(request, None, _BlockingStreamAdapter(base, None)))
     assert base.cleanup_calls == 0
+
+
+class _BlockingStreamAdapter(_MalformedStreamAdapter):
+    def stream(self, request: object, input_payload: object) -> object:
+        return iter(())
 
 
 def test_provider_outcome_repr_redacts_private_text() -> None:
@@ -345,33 +321,38 @@ def test_cost_amount_rejects_noncanonical_wire_forms(amount: str) -> None:
 
 def test_timeout_waits_for_cancelled_adapter_before_cleanup() -> None:
     request = _provider_request(None)
-    runner_finished = False
-
-    class CancellationSuppressingAdapter(FakeAdapter):
-        async def complete(self, request: object, input_payload: object) -> ProviderAdapterComplete:
-            nonlocal runner_finished
-            try:
-                await asyncio.sleep(60)
-            except asyncio.CancelledError:
-                await asyncio.sleep(0)
-                runner_finished = True
-                return ProviderAdapterComplete("late", ())
-            raise AssertionError("unreachable")
-
-        async def cleanup(self) -> None:
-            assert runner_finished
-            await super().cleanup()
-
-    outcome = asyncio.run(
-        execute_provider_call(
-            request,
-            None,
-            CancellationSuppressingAdapter(request),
-            limits=ProviderCallLimits(overall_seconds=0.01),
-        )
-    )
+    outcome = _timed_late_completion(request, _DelayedCancellation(request))
     assert outcome.public_result.execution.error is not None
     assert outcome.public_result.execution.error.code == "provider_call_timeout"
+
+
+class _LateCompletion(FakeAdapter):
+    async def complete(self, request: object, input_payload: object) -> ProviderAdapterComplete:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            return await self._after_cancel()
+        raise AssertionError("unreachable")
+
+    async def _after_cancel(self) -> ProviderAdapterComplete:
+        return ProviderAdapterComplete("late", ())
+
+
+class _DelayedCancellation(_LateCompletion):
+    runner_finished = False
+
+    async def _after_cancel(self) -> ProviderAdapterComplete:
+        await asyncio.sleep(0)
+        self.runner_finished = True
+        return await super()._after_cancel()
+
+    async def cleanup(self) -> None:
+        assert self.runner_finished
+        await super().cleanup()
+
+
+def _timed_late_completion(request: ProviderExecutionRequest, adapter: FakeAdapter) -> ProviderCallOutcome:
+    return asyncio.run(execute_provider_call(request, None, adapter, limits=ProviderCallLimits(overall_seconds=0.01)))
 
 
 def test_selected_adapter_hook_signature_is_validated() -> None:

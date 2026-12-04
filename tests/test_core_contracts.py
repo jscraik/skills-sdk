@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 from collections import UserList
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 from importlib.resources import files
 from typing import Any, cast
 
@@ -13,9 +13,6 @@ from jsonschema import Draft202012Validator
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import (
     PORTABLE_PATH_CONTROL_PATTERN,
-    require_distinct_portable_restore_paths,
-    require_portable_relative_path,
-    require_portable_restore_path,
 )
 from skills_sdk.core.receipts import CandidateIdentity, parse_receipt
 from skills_sdk.core.schema_registry import SCHEMA_NAMES, SchemaRegistry, _packaged_validation_resources
@@ -89,16 +86,20 @@ def test_candidate_mismatch_is_typed() -> None:
         receipt.require_candidate(other)
 
 
-def test_schema_validation_reuses_packaged_resources_across_instances(monkeypatch: pytest.MonkeyPatch) -> None:
+def _counted_schema_load(names: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     load = SchemaRegistry.load
-    names: list[str] = []
 
     def counted_load(registry: SchemaRegistry, name: str) -> dict[str, Any]:
         names.append(name)
         return load(registry, name)
 
-    _packaged_validation_resources.cache_clear()
     monkeypatch.setattr(SchemaRegistry, "load", counted_load)
+
+
+def test_schema_validation_reuses_packaged_resources_across_instances(monkeypatch: pytest.MonkeyPatch) -> None:
+    names: list[str] = []
+    _packaged_validation_resources.cache_clear()
+    _counted_schema_load(names, monkeypatch)
     try:
         SchemaRegistry().validate("receipt-base.v1", _receipt())
         invalid = {**_receipt(), "candidate": {"package_id": "incomplete"}}
@@ -272,73 +273,6 @@ def test_non_blocked_receipt_rejects_blocker() -> None:
         parse_receipt(payload)
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        "/" + "tmp/receipt.json",
-        "../receipt.json",
-        "C:/receipt.json",
-        "a\\b.json",
-        "receipt.json\n",
-        "receipt.json\r",
-        "receipt\tname.json",
-        "receipt\x07name.json",
-        "receipt\x1b[31mname.json",
-        "receipt\x9b31mname.json",
-        "receipt\u202ename.json",
-        "receipt\u2066name.json",
-        "   ",
-    ],
-)
-def test_non_portable_paths_are_rejected(value: str) -> None:
-    with pytest.raises(ContractError, match="invalid_portable_path"):
-        require_portable_relative_path(value)
-
-
-def test_printable_unicode_paths_remain_portable() -> None:
-    value = "références/指南-🙂.md"
-
-    assert require_portable_relative_path(value).as_posix() == value
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "NUL",
-        "assets/COM1.log",
-        "references/guide.md.",
-        "references/guide.md ",
-        "assets/a?.txt",
-        "assets/a:b",
-    ],
-)
-def test_restore_paths_reject_host_rewritten_components(value: str) -> None:
-    with pytest.raises(ContractError, match="invalid_portable_restore_path"):
-        require_portable_restore_path(value)
-
-
-@pytest.mark.parametrize(
-    "paths",
-    [
-        ("SKILL.md", "skill.md"),
-        ("café.txt", "cafe\u0301.txt"),
-        ("Straße", "STRASSE"),
-        ("assets/a.txt", "Assets/b.txt"),
-        ("assets", "assets/file.txt"),
-    ],
-)
-def test_restore_paths_reject_file_and_parent_aliases(paths: tuple[str, ...]) -> None:
-    with pytest.raises(ContractError, match="portable_restore_path_collision"):
-        require_distinct_portable_restore_paths(paths, include_parents=True)
-
-
-def test_restore_paths_preserve_distinct_unicode_and_shared_parents() -> None:
-    paths = ("references/résumé.md", "references/指南-🙂.md")
-
-    require_distinct_portable_restore_paths(paths, include_parents=True)
-    assert tuple(require_portable_restore_path(value).as_posix() for value in paths) == paths
-
-
 def test_receipt_schema_rejects_candidate_shape_drift() -> None:
     payload: dict[str, Any] = copy.deepcopy(_receipt())
     payload["candidate"]["runtime_path"] = "/" + "tmp/synthetic"
@@ -348,10 +282,14 @@ def test_receipt_schema_rejects_candidate_shape_drift() -> None:
 
 def _contains_pattern(node: object, pattern: str) -> bool:
     if isinstance(node, dict):
-        return node.get("pattern") == pattern or any(_contains_pattern(value, pattern) for value in node.values())
+        return node.get("pattern") == pattern or _contains_child_pattern(node.values(), pattern)
     if isinstance(node, list):
-        return any(_contains_pattern(value, pattern) for value in node)
+        return _contains_child_pattern(node, pattern)
     return False
+
+
+def _contains_child_pattern(children: Iterable[object], pattern: str) -> bool:
+    return any(_contains_pattern(value, pattern) for value in children)
 
 
 @pytest.mark.parametrize("name", PORTABLE_PATH_SCHEMA_NAMES)

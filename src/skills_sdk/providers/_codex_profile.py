@@ -11,8 +11,8 @@ import ipaddress
 import re
 import tomllib
 from dataclasses import dataclass
-from typing import Literal
-from urllib.parse import urlsplit
+from typing import Literal, cast
+from urllib.parse import SplitResult, urlsplit
 
 from skills_sdk.core.errors import ContractError
 
@@ -65,7 +65,7 @@ def _parse_codex_defaults(payload: bytes | None) -> dict[str, object]:
     """Read caller-supplied defaults without falling back to runtime settings."""
     if payload is None:
         return {}
-    if type(payload) is not bytes or not 0 < len(payload) <= _MAX_PROFILE_BYTES:
+    if not _valid_profile_bytes(payload):
         raise _invalid()
     try:
         data = tomllib.loads(payload.decode("utf-8"))
@@ -77,105 +77,182 @@ def _parse_codex_defaults(payload: bytes | None) -> dict[str, object]:
         raise _invalid() from None
 
 
+def _valid_profile_bytes(value: object) -> bool:
+    return type(value) is bytes and 0 < len(value) <= _MAX_PROFILE_BYTES
+
+
 def _text(value: object) -> bool:
-    return (
-        type(value) is str
-        and 0 < len(value) <= 4096
-        and value == value.strip()
-        and not any(ord(character) < 32 for character in value)
-        and not _SECRET.search(value)
-    )
+    return type(value) is str and 0 < len(value) <= 4096 and value == value.strip() and _public_profile_text(value)
+
+
+def _public_profile_text(value: str) -> bool:
+    return not any(ord(character) < 32 for character in value) and not _SECRET.search(value)
 
 
 def _validate_settings(data: dict[str, object]) -> None:
     """Check the bounded adapter's supported options without resolving host policy."""
-    if any(not _text(data[key]) for key in (_SETTING_FIELDS - _BOOLEANS) & data.keys()):
+    if not _text_fields_match(data, _SETTING_FIELDS - _BOOLEANS):
         raise _invalid()
-    if any(type(data[key]) is not bool for key in _BOOLEANS & data.keys()):
+    if not _boolean_fields_match(data):
         raise _invalid()
-    if any(data[key] not in choices for key, choices in _CLOSED_SETTINGS.items() if key in data):
+    if not _closed_settings_match(data):
         raise _invalid()
+
+
+def _text_fields_match(data: dict[str, object], fields: set[str]) -> bool:
+    return all(_text(data[key]) for key in fields & data.keys())
+
+
+def _boolean_fields_match(data: dict[str, object]) -> bool:
+    return all(type(data[key]) is bool for key in _BOOLEANS & data.keys())
+
+
+def _closed_settings_match(data: dict[str, object]) -> bool:
+    return all(data[key] in choices for key, choices in _CLOSED_SETTINGS.items() if key in data)
 
 
 def _disabled_mcp(value: object) -> None:
     if type(value) is not dict or len(value) > 64:
         raise _invalid()
     for name, entry in value.items():
-        if not _text(name) or type(entry) is not dict or set(entry) - _MCP_FIELDS:
-            raise _invalid()
-        if entry.get("enabled") is not False or entry.get("required", False) is not False:
-            raise _invalid()
-        if any(not _text(entry[key]) for key in ("url", "command") if key in entry):
-            raise _invalid()
-        args = entry.get("args", [])
-        if type(args) is not list or len(args) > 32 or any(not _text(arg) for arg in args):
-            raise _invalid()
+        _validate_disabled_server(name, entry)
+
+
+def _validate_disabled_server(name: object, entry: object) -> None:
+    if not _disabled_server_has_supported_fields(name, entry):
+        raise _invalid()
+    server = cast(dict[str, object], entry)
+    if not _server_is_disabled(server):
+        raise _invalid()
+    if not _text_fields_match(server, {"url", "command"}) or not _valid_disabled_args(server.get("args", [])):
+        raise _invalid()
+
+
+def _disabled_server_has_supported_fields(name: object, entry: object) -> bool:
+    return _text(name) and type(entry) is dict and not (set(entry) - _MCP_FIELDS)
+
+
+def _server_is_disabled(server: dict[str, object]) -> bool:
+    return server.get("enabled") is False and server.get("required", False) is False
+
+
+def _valid_disabled_args(args: object) -> bool:
+    return type(args) is list and len(args) <= 32 and all(map(_text, args))
 
 
 def _providers(value: object, selected: str) -> bool:
     if type(value) is not dict or len(value) > 16:
         raise _invalid()
     for name, entry in value.items():
-        if not _text(name) or not _PROVIDER.fullmatch(name) or type(entry) is not dict:
-            raise _invalid()
-        if set(entry) - _PROVIDER_FIELDS or any(not _text(item) for item in entry.values()):
-            raise _invalid()
-        if entry.get("wire_api") not in {"responses", "chat"} or not entry.get("base_url"):
-            raise _invalid()
-        endpoint = urlsplit(entry["base_url"])
-        _validate_authority(endpoint.netloc, endpoint.hostname)
-        # Accessing .port rejects non-numeric ports and values above 65535.
-        port = endpoint.port
-        if (
-            endpoint.scheme not in {"http", "https"}
-            or not endpoint.hostname
-            or endpoint.username is not None
-            or endpoint.password is not None
-            or endpoint.query
-            or endpoint.fragment
-            or port == 0
-        ):
-            raise _invalid()
-        if "env_key" in entry and not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}", entry["env_key"]):
-            raise _invalid()
+        _validate_provider(name, entry)
     return selected in value
+
+
+def _validate_provider(name: object, entry: object) -> None:
+    if not _valid_provider_name(name) or type(entry) is not dict:
+        raise _invalid()
+    if set(entry) - _PROVIDER_FIELDS or not all(map(_text, entry.values())):
+        raise _invalid()
+    _validate_provider_endpoint(entry)
+    _require_environment_reference(entry)
+
+
+def _require_environment_reference(entry: dict[str, object]) -> None:
+    if "env_key" in entry and not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}", cast(str, entry["env_key"])):
+        raise _invalid()
+
+
+def _valid_provider_name(name: object) -> bool:
+    return _text(name) and _PROVIDER.fullmatch(cast(str, name)) is not None
+
+
+def _validate_provider_endpoint(entry: dict[str, object]) -> None:
+    if entry.get("wire_api") not in {"responses", "chat"} or not entry.get("base_url"):
+        raise _invalid()
+    endpoint = urlsplit(cast(str, entry["base_url"]))
+    _validate_authority(endpoint.netloc, endpoint.hostname)
+    port = endpoint.port
+    if not _plain_endpoint(endpoint) or port == 0:
+        raise _invalid()
+
+
+def _plain_endpoint(endpoint: SplitResult) -> bool:
+    if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
+        return False
+    return _endpoint_references_are_clear(endpoint)
+
+
+def _endpoint_references_are_clear(endpoint: SplitResult) -> bool:
+    return endpoint.username is None and endpoint.password is None and not endpoint.query and not endpoint.fragment
 
 
 def _validate_authority(authority: str, hostname: str | None) -> None:
     """Reject malformed endpoints without resolving DNS or contacting a provider."""
-    if not hostname or authority.endswith(":") or any(character.isspace() for character in authority):
+    if not hostname or not _well_formed_authority(authority):
         raise _invalid()
     if ":" in hostname:
-        if "%" in hostname or not re.fullmatch(
-            r"\[" + re.escape(hostname) + r"\](?::[0-9]+)?", authority, flags=re.IGNORECASE
-        ):
-            raise _invalid()
-        ipaddress.IPv6Address(hostname)
-        return
-    name = hostname.encode("idna").decode("ascii").removesuffix(".")
-    if len(name) > 253 or not all(
-        re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in name.split(".")
+        _validate_ipv6_authority(authority, hostname)
+    else:
+        _validate_dns_or_ipv4_host(hostname)
+
+
+def _well_formed_authority(authority: str) -> bool:
+    return not authority.endswith(":") and not any(character.isspace() for character in authority)
+
+
+def _validate_ipv6_authority(authority: str, hostname: str) -> None:
+    if "%" in hostname or not re.fullmatch(
+        r"\[" + re.escape(hostname) + r"\](?::[0-9]+)?", authority, flags=re.IGNORECASE
     ):
         raise _invalid()
-    if all(character in "0123456789." for character in name) and "." in name:
+    ipaddress.IPv6Address(hostname)
+
+
+def _validate_dns_or_ipv4_host(hostname: str) -> None:
+    name = hostname.encode("idna").decode("ascii").removesuffix(".")
+    if len(name) > 253 or not all(map(_valid_dns_label, name.split("."))):
+        raise _invalid()
+    if _numeric_ipv4_host(name):
         ipaddress.IPv4Address(name)
+
+
+def _valid_dns_label(label: str) -> bool:
+    return re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) is not None
+
+
+def _numeric_ipv4_host(name: str) -> bool:
+    return all(character in "0123456789." for character in name) and "." in name
 
 
 def _validate_profile(data: dict[str, object]) -> None:
     if set(data) - (_STRINGS | _BOOLEANS | _TABLES):
         raise _invalid()
-    if any(not _text(data[key]) for key in _STRINGS & data.keys()):
+    if not _text_fields_match(data, _STRINGS):
         raise _invalid()
     _validate_settings(data)
-    model, provider = data.get("model"), data.get("model_provider")
-    if not _text(model) or not _MODEL.fullmatch(model) or len(model) > 128:
-        raise _invalid()
-    if not _text(provider) or not _PROVIDER.fullmatch(provider) or len(provider) > 64:
-        raise _invalid()
-    features = data.get("features", {})
-    if type(features) is not dict or set(features) - _FEATURES or any(item is not False for item in features.values()):
-        raise _invalid()
+    _validate_model_selection(data.get("model"), data.get("model_provider"))
+    _require_disabled_features(data.get("features", {}))
     _disabled_mcp(data.get("mcp_servers", {}))
+
+
+def _validate_model_selection(model: object, provider: object) -> None:
+    if not _valid_model_name(model):
+        raise _invalid()
+    if not _valid_provider_name(provider) or len(cast(str, provider)) > 64:
+        raise _invalid()
+
+
+def _valid_model_name(model: object) -> bool:
+    return _text(model) and _MODEL.fullmatch(cast(str, model)) is not None and len(cast(str, model)) <= 128
+
+
+def _require_disabled_features(features: object) -> None:
+    if type(features) is not dict or set(features) - _FEATURES or not all(map(_literal_false, features.values())):
+        raise _invalid()
+
+
+def _literal_false(value: object) -> bool:
+    return value is False
 
 
 def _parse_codex_profile(payload: bytes, lane: Literal["local", "cloud"]) -> _ParsedCodexProfile:
@@ -185,24 +262,28 @@ def _parse_codex_profile(payload: bytes, lane: Literal["local", "cloud"]) -> _Pa
     rejected. A declared catalogue or inherited provider remains a dependency,
     not a silently accepted effective model configuration.
     """
-    if (
-        type(payload) is not bytes
-        or not 0 < len(payload) <= _MAX_PROFILE_BYTES
-        or type(lane) is not str
-        or lane not in {"local", "cloud"}
-    ):
+    if not _valid_profile_bytes(payload) or not _valid_lane(lane):
         raise _invalid()
     try:
         data = tomllib.loads(payload.decode("utf-8"))
         _validate_profile(data)
-        declared = _providers(data.get("model_providers", {}), data["model_provider"])
-        return _ParsedCodexProfile(
-            lane,
-            hashlib.sha256(payload).hexdigest(),
-            data["model"],
-            data["model_provider"],
-            "model_catalog_json" in data,
-            declared,
-        )
+        return _parsed_selection(payload, lane, data)
     except (ValueError, TypeError, RecursionError, KeyError):
         raise _invalid() from None
+
+
+def _valid_lane(lane: object) -> bool:
+    return type(lane) is str and lane in {"local", "cloud"}
+
+
+def _parsed_selection(payload: bytes, lane: Literal["local", "cloud"], data: dict[str, object]) -> _ParsedCodexProfile:
+    provider = cast(str, data["model_provider"])
+    declared = _providers(data.get("model_providers", {}), provider)
+    return _ParsedCodexProfile(
+        lane,
+        hashlib.sha256(payload).hexdigest(),
+        cast(str, data["model"]),
+        provider,
+        "model_catalog_json" in data,
+        declared,
+    )

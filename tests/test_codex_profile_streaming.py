@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 from test_codex_profile_binding import _profile_plan
@@ -15,12 +16,14 @@ from skills_sdk.providers import (
     ProviderAdapterChunk,
     ProviderAdapterStreamItem,
     ProviderAdapterTerminal,
+    _codex_profile_adapter,
     execute_provider_call,
 )
 from skills_sdk.providers._codex_profile_adapter import _CodexProfiledStreamingAdapter
+from skills_sdk.providers.codex_profiles import CodexProfileSource
 
 
-def _stream_plan(source: object = _CONFIGURED) -> MatchedComparisonPlan:
+def _stream_plan(source: CodexProfileSource = _CONFIGURED) -> MatchedComparisonPlan:
     data = _profile_plan(source).model_dump(mode="json")
     data["lanes"][0]["generator_mode"] = "stream"
     return MatchedComparisonPlan.model_validate(data)
@@ -37,19 +40,18 @@ class _StreamDriver:
     ) -> AsyncIterator[ProviderAdapterStreamItem]:
         self.opens += 1
         self.invocation = invocation
+        return self._values()
 
-        async def values() -> AsyncIterator[ProviderAdapterStreamItem]:
-            try:
-                self.pulls += 1
-                yield ProviderAdapterChunk("controlled answer")
-                if self.mutate is not None:
-                    self.mutate()
-                self.pulls += 1
-                yield ProviderAdapterTerminal(("evidence/profile-stream.json",))
-            finally:
-                self.closes += 1
-
-        return values()
+    async def _values(self) -> AsyncIterator[ProviderAdapterStreamItem]:
+        try:
+            self.pulls += 1
+            yield ProviderAdapterChunk("controlled answer")
+            if self.mutate is not None:
+                self.mutate()
+            self.pulls += 1
+            yield ProviderAdapterTerminal(("evidence/profile-stream.json",))
+        finally:
+            self.closes += 1
 
     async def cleanup(self) -> None:
         self.cleanups += 1
@@ -97,47 +99,35 @@ def test_equal_mutable_source_bytes_do_not_bypass_cached_validation() -> None:
     with pytest.raises(ContractError, match="invalid_provider_adapter"):
         asyncio.run(execute_provider_call(request, None, adapter))
     assert driver.opens == 0
-    corrected = _CodexProfiledStreamingAdapter(_stream_plan(), _CONFIGURED, _StreamDriver())
-    assert (
-        asyncio.run(execute_provider_call(_request_for(corrected), None, corrected)).public_result.status == "completed"
-    )
+    _assert_corrected_stream_completes()
 
 
 def test_large_catalogue_stream_compiles_once_and_preserves_public_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
-    import skills_sdk.providers._codex_profile_adapter as module
-
-    catalogue = json.loads(_CONFIGURED.catalogue_bytes)
-    catalogue["models"] += [{"slug": f"other-{index}", "base_instructions": "x" * 3500} for index in range(255)]
-    source = replace(_CONFIGURED, catalogue_bytes=json.dumps(catalogue).encode())
-    original = module._compile_codex_profile
-    compilations = []
-
-    def compile_once(*args: object) -> object:
-        compilations.append(True)
-        return original(*args)
-
-    monkeypatch.setattr(module, "_compile_codex_profile", compile_once)
-
-    class Driver(_StreamDriver):
-        async def stream(
-            self, invocation: object, request: object, payload: object
-        ) -> AsyncIterator[ProviderAdapterStreamItem]:
-            async def values() -> AsyncIterator[ProviderAdapterStreamItem]:
-                try:
-                    for _ in range(4095):
-                        yield ProviderAdapterChunk("x")
-                    yield ProviderAdapterTerminal(("evidence/profile-stream.json",))
-                finally:
-                    self.closes += 1
-
-            return values()
-
-    driver = Driver()
+    source = _large_catalogue_source()
+    compile_spy = Mock(wraps=_codex_profile_adapter._compile_codex_profile)
+    monkeypatch.setattr(_codex_profile_adapter, "_compile_codex_profile", compile_spy)
+    driver = _LongStreamDriver()
     adapter = _CodexProfiledStreamingAdapter(_stream_plan(source), source, driver)
     outcome = asyncio.run(execute_provider_call(_request_for(adapter), None, adapter))
     assert outcome.public_result.status == "completed" and outcome.complete_text == "x" * 4095
-    assert len(compilations) == 1
+    assert compile_spy.call_count == 1
     assert driver.cleanups == driver.closes == 1
+
+
+def _large_catalogue_source() -> CodexProfileSource:
+    catalogue = json.loads(_CONFIGURED.catalogue_bytes)
+    catalogue["models"] += [{"slug": f"other-{index}", "base_instructions": "x" * 3500} for index in range(255)]
+    return replace(_CONFIGURED, catalogue_bytes=json.dumps(catalogue).encode())
+
+
+class _LongStreamDriver(_StreamDriver):
+    async def _values(self) -> AsyncIterator[ProviderAdapterStreamItem]:
+        try:
+            for _ in range(4095):
+                yield ProviderAdapterChunk("x")
+            yield ProviderAdapterTerminal(("evidence/profile-stream.json",))
+        finally:
+            self.closes += 1
 
 
 def test_nested_plan_mutation_mid_stream_blocks_and_recovers() -> None:
@@ -147,7 +137,14 @@ def test_nested_plan_mutation_mid_stream_blocks_and_recovers() -> None:
     with pytest.raises(ContractError, match="model_profile_binding_changed"):
         asyncio.run(execute_provider_call(_request_for(adapter), None, adapter))
     assert driver.cleanups == driver.closes == 1
-    corrected = _CodexProfiledStreamingAdapter(_stream_plan(), _CONFIGURED, _StreamDriver())
-    assert (
-        asyncio.run(execute_provider_call(_request_for(corrected), None, corrected)).public_result.status == "completed"
-    )
+    _assert_corrected_stream_completes()
+
+
+def _assert_corrected_stream_completes() -> None:
+    driver = _StreamDriver()
+    corrected = _CodexProfiledStreamingAdapter(_stream_plan(), _CONFIGURED, driver)
+    recovered = asyncio.run(execute_provider_call(_request_for(corrected), None, corrected))
+    assert recovered.public_result.status == "completed"
+    assert recovered.complete_text == "controlled answer"
+    assert (driver.opens, driver.pulls) == (1, 2)
+    assert driver.closes == driver.cleanups == 1

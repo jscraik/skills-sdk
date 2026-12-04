@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,12 @@ from pydantic import ValidationError
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.distribution import prepare_private_registry_candidate
 from skills_sdk.models.package import PackageCandidateIdentity
-from skills_sdk.models.packaging import PackageHardeningCheck, PackageReceiptBlocker, PackageReceiptV2
+from skills_sdk.models.packaging import (
+    PackageHardeningCheck,
+    PackageHardeningReceipt,
+    PackageReceiptBlocker,
+    PackageReceiptV2,
+)
 from skills_sdk.models.registry import RegistryIdentity, RegistryPreparationReceipt, RegistryPreparationRequest
 from skills_sdk.packaging import harden_skill_package
 
@@ -39,12 +45,7 @@ def test_safe_identifier_and_relative_evidence_survive_screening() -> None:
 
     assert registry_evidence_is_redaction_safe("client-keyboard")
     assert (
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="client-keyboard",
-            version="0.1.0",
-            evidence=("evidence/build-/report.json",),
-        ).package_name
+        _request(package_name="client-keyboard", evidence=("evidence/build-/report.json",)).package_name
         == "client-keyboard"
     )
     assert registry_evidence_is_redaction_safe("evidence/build-/report.json")
@@ -57,10 +58,41 @@ def _nested_strings(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
     if isinstance(value, dict):
-        return tuple(text for item in value.values() for text in _nested_strings(item))
+        return _strings_from_items(value.values())
     if isinstance(value, list):
-        return tuple(text for item in value for text in _nested_strings(item))
+        return _strings_from_items(value)
     return ()
+
+
+def _strings_from_items(items: Iterable[object]) -> tuple[str, ...]:
+    return tuple(text for item in items for text in _nested_strings(item))
+
+
+def _request(
+    *,
+    package_name: str = "synthetic-skill",
+    version: str = "0.1.0",
+    evidence: tuple[str, ...] = ("evidence/private-registry-preparation.json",),
+    namespace: str = "example-team",
+) -> RegistryPreparationRequest:
+    return RegistryPreparationRequest(
+        registry=RegistryIdentity(registry_id="private-registry", namespace=namespace),
+        package_name=package_name,
+        version=version,
+        evidence=evidence,
+    )
+
+
+def _with_hardening_blocker(
+    baseline: PackageHardeningReceipt, blocker: PackageHardeningCheck
+) -> PackageHardeningReceipt:
+    return baseline.model_copy(
+        update={
+            "status": "blocked",
+            "hardening_checks": (*baseline.hardening_checks, blocker),
+            "blockers": (blocker,),
+        }
+    )
 
 
 def _package_receipt() -> PackageReceiptV2:
@@ -68,23 +100,30 @@ def _package_receipt() -> PackageReceiptV2:
     return PackageReceiptV2.model_validate(payload)
 
 
+def _policy_blocker(
+    evidence: tuple[str, ...], message: str = "policy blocked", *, check_id: str = "policy_blocked"
+) -> PackageHardeningCheck:
+    return PackageHardeningCheck(id=check_id, status="blocker", message=message, evidence=evidence)
+
+
+def _blocked_package(code: str, message: str) -> PackageReceiptV2:
+    payload = json.loads((FIXTURE_ROOT / "blocked-v2.json").read_text(encoding="utf-8"))
+    blocker = PackageReceiptBlocker(code=code, message=message, evidence_refs=("evidence/safe.json",))
+    return PackageReceiptV2.model_validate(payload).model_copy(update={"blocker": blocker})
+
+
 def _prepare(
-    package_receipt: PackageReceiptV2,
+    package: PackageReceiptV2,
     *,
     package_name: str = "synthetic-skill",
     version: str = "0.1.0",
     evidence: tuple[str, ...] = ("evidence/private-registry-preparation.json",),
+    namespace: str = "example-team",
+    hardening: PackageHardeningReceipt | None = None,
 ) -> RegistryPreparationReceipt:
-    return prepare_private_registry_candidate(
-        package_receipt,
-        harden_skill_package(package_receipt),
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name=package_name,
-            version=version,
-            evidence=evidence,
-        ),
-    )
+    source = harden_skill_package(package) if hardening is None else hardening
+    request = _request(package_name=package_name, version=version, evidence=evidence, namespace=namespace)
+    return prepare_private_registry_candidate(package, source, request)
 
 
 def test_preparation_is_deterministic_bound_and_non_publishing() -> None:
@@ -105,16 +144,7 @@ def test_preparation_identity_binds_evidence_and_registry() -> None:
     package_receipt = _package_receipt()
     first = _prepare(package_receipt)
     changed_evidence = _prepare(package_receipt, evidence=("evidence/other.json",))
-    changed_registry = prepare_private_registry_candidate(
-        package_receipt,
-        harden_skill_package(package_receipt),
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="other-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    changed_registry = _prepare(package_receipt, namespace="other-team")
     assert first.receipt_id != changed_evidence.receipt_id
     assert first.receipt_id != changed_registry.receipt_id
 
@@ -130,29 +160,9 @@ def test_preparation_rejects_duplicate_evidence_paths() -> None:
 def test_duplicate_projected_hardening_evidence_is_deduplicated() -> None:
     package_receipt = _package_receipt()
     baseline = harden_skill_package(package_receipt)
-    blocker = PackageHardeningCheck(
-        id="policy_blocked",
-        status="blocker",
-        message="policy blocked",
-        evidence=("evidence/repeated.json", "evidence/repeated.json"),
-    )
-    hardening = baseline.model_copy(
-        update={
-            "status": "blocked",
-            "hardening_checks": (*baseline.hardening_checks, blocker),
-            "blockers": (blocker,),
-        }
-    )
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    blocker = _policy_blocker(("evidence/repeated.json", "evidence/repeated.json"))
+    hardening = _with_hardening_blocker(baseline, blocker)
+    result = _prepare(package_receipt, hardening=hardening)
 
     assert result.status == "blocked"
     assert result.blocker is not None
@@ -193,16 +203,7 @@ def test_blocked_package_receipt_stays_blocked_without_digest_claims() -> None:
 
 @pytest.mark.parametrize("unsafe_text", _UNSAFE_PUBLIC_TEXTS)
 def test_unsafe_package_blocker_metadata_is_redacted(unsafe_text: str) -> None:
-    payload = json.loads((FIXTURE_ROOT / "blocked-v2.json").read_text(encoding="utf-8"))
-    package_receipt = PackageReceiptV2.model_validate(payload).model_copy(
-        update={
-            "blocker": PackageReceiptBlocker(
-                code="source_blocked",
-                message=unsafe_text,
-                evidence_refs=("evidence/safe.json",),
-            )
-        }
-    )
+    package_receipt = _blocked_package("source_blocked", unsafe_text)
     result = _prepare(package_receipt)
 
     assert package_receipt.blocker is not None
@@ -217,16 +218,7 @@ def test_unsafe_package_blocker_metadata_is_redacted(unsafe_text: str) -> None:
 
 
 def test_credential_shaped_package_blocker_code_is_redacted() -> None:
-    payload = json.loads((FIXTURE_ROOT / "blocked-v2.json").read_text(encoding="utf-8"))
-    package_receipt = PackageReceiptV2.model_validate(payload).model_copy(
-        update={
-            "blocker": PackageReceiptBlocker(
-                code="ghp_secret_marker",
-                message="source blocked",
-                evidence_refs=("evidence/safe.json",),
-            )
-        }
-    )
+    package_receipt = _blocked_package("ghp_secret_marker", "source blocked")
     result = _prepare(package_receipt)
 
     assert package_receipt.blocker is not None
@@ -239,37 +231,26 @@ def test_credential_shaped_package_blocker_code_is_redacted() -> None:
     assert all("ghp_secret_marker" not in text for text in _nested_strings(result.model_dump(mode="json")))
 
 
-def test_hardening_identity_mismatch_is_typed_and_identity_bound() -> None:
-    package_receipt = _package_receipt()
-    hardening = harden_skill_package(package_receipt)
-    assert hardening.candidate is not None
-    other = PackageCandidateIdentity(
-        package_id="synthetic-skill",
-        source_revision="2" * 40,
-        content_sha256="d" * 64,
-    )
+def _mismatched_hardening(hardening: PackageHardeningReceipt) -> PackageHardeningReceipt:
+    other = PackageCandidateIdentity(package_id="synthetic-skill", source_revision="2" * 40, content_sha256="d" * 64)
     unrelated_warning = PackageHardeningCheck(
-        id="unrelated_warning",
-        status="warning",
-        message="warning from a different candidate",
+        id="unrelated_warning", status="warning", message="warning from a different candidate"
     )
-    mismatched = hardening.model_copy(
+    return hardening.model_copy(
         update={
             "candidate": other,
             "hardening_checks": (*hardening.hardening_checks, unrelated_warning),
             "warnings": (unrelated_warning,),
         }
     )
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        mismatched,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+
+
+def test_hardening_identity_mismatch_is_typed_and_identity_bound() -> None:
+    package_receipt = _package_receipt()
+    hardening = harden_skill_package(package_receipt)
+    assert hardening.candidate is not None
+    mismatched = _mismatched_hardening(hardening)
+    result = _prepare(package_receipt, hardening=mismatched)
     assert result.status == "blocked"
     assert result.blocker is not None
     assert result.blocker.code == "hardening_identity_mismatch"
@@ -283,26 +264,8 @@ def test_blocked_identity_binds_complete_hardening_receipt() -> None:
     assert hardening.candidate is not None
     first_candidate = hardening.candidate.model_copy(update={"source_revision": "2" * 40})
     second_candidate = hardening.candidate.model_copy(update={"source_revision": "3" * 40})
-    first = prepare_private_registry_candidate(
-        package_receipt,
-        hardening.model_copy(update={"candidate": first_candidate}),
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
-    second = prepare_private_registry_candidate(
-        package_receipt,
-        hardening.model_copy(update={"candidate": second_candidate}),
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    first = _prepare(package_receipt, hardening=hardening.model_copy(update={"candidate": first_candidate}))
+    second = _prepare(package_receipt, hardening=hardening.model_copy(update={"candidate": second_candidate}))
     assert first.receipt_id != second.receipt_id
 
 
@@ -316,30 +279,10 @@ def test_manifest_version_mismatch_is_typed_blocker() -> None:
 def test_manifest_version_mismatch_retains_hardening_blockers() -> None:
     package_receipt = _package_receipt()
     baseline = harden_skill_package(package_receipt)
-    hardening_blocker = PackageHardeningCheck(
-        id="policy_blocked",
-        status="blocker",
-        message="policy blocked",
-        evidence=("evidence/policy.json",),
-    )
-    hardening = baseline.model_copy(
-        update={
-            "status": "blocked",
-            "hardening_checks": (*baseline.hardening_checks, hardening_blocker),
-            "blockers": (hardening_blocker,),
-        }
-    )
+    hardening_blocker = _policy_blocker(("evidence/policy.json",))
+    hardening = _with_hardening_blocker(baseline, hardening_blocker)
 
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="9.9.9",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    result = _prepare(package_receipt, hardening=hardening, version="9.9.9")
 
     assert result.blocker is not None
     assert result.blocker.code == "package_version_mismatch"
@@ -387,29 +330,26 @@ def test_valid_non_semver_package_version_returns_typed_registry_blocker() -> No
     assert result.publication_performed is False
 
 
-def test_all_hardening_blockers_and_evidence_are_preserved_deterministically() -> None:
-    package_receipt = _package_receipt()
-    baseline = harden_skill_package(package_receipt)
-    first_blocker = PackageHardeningCheck(
+def _blocked_checks() -> tuple[PackageHardeningCheck, ...]:
+    first = PackageHardeningCheck(
         id="hardening_blocked",
         status="blocker",
         message="hardening blocked",
         evidence=("evidence/hardening-first.json",),
     )
-    second_blocker = PackageHardeningCheck(
+    second = PackageHardeningCheck(
         id="provenance_blocked",
         status="blocker",
         message="provenance blocked",
         evidence=("sensor:policy",),
     )
-    blockers = (first_blocker, second_blocker)
-    warning = PackageHardeningCheck(
-        id="budget_warning",
-        status="warning",
-        message="warning contains sk-live-secret",
-        evidence=("ghp_synthetic-secret",),
-    )
-    hardening = baseline.model_copy(
+    return first, second
+
+
+def _blocked_with_warning(baseline: PackageHardeningReceipt) -> tuple[PackageHardeningCheck, PackageHardeningReceipt]:
+    blockers = _blocked_checks()
+    warning = _budget_warning("warning contains sk-live-secret", ("ghp_synthetic-secret",))
+    return warning, baseline.model_copy(
         update={
             "status": "blocked",
             "hardening_checks": (*baseline.hardening_checks, *blockers, warning),
@@ -417,26 +357,23 @@ def test_all_hardening_blockers_and_evidence_are_preserved_deterministically() -
             "warnings": (warning,),
         }
     )
-    request = RegistryPreparationRequest(
-        registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-        package_name="synthetic-skill",
-        version="0.1.0",
-        evidence=("evidence/private-registry-preparation.json",),
-    )
-    first = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        request,
-    )
-    second = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        request,
-    )
 
+
+def test_all_hardening_blockers_and_evidence_are_preserved_deterministically() -> None:
+    package_receipt = _package_receipt()
+    baseline = harden_skill_package(package_receipt)
+    warning, hardening = _blocked_with_warning(baseline)
+    first = _prepare(package_receipt, hardening=hardening)
+    second = _prepare(package_receipt, hardening=hardening)
     assert first == second
     assert first.status == "blocked"
     assert first.blocker == first.blockers[0]
+    _assert_projected_blockers(first)
+    _assert_projected_warning(first, warning)
+    assert first.publication_performed is False
+
+
+def _assert_projected_blockers(first: RegistryPreparationReceipt) -> None:
     assert [(item.code, item.evidence_refs) for item in first.blockers] == [
         ("hardening_blocked", ("evidence/hardening-first.json",)),
         ("provenance_blocked", ()),
@@ -446,41 +383,23 @@ def test_all_hardening_blockers_and_evidence_are_preserved_deterministically() -
         (),
         (canonical_json_sha256("sensor:policy"),),
     ]
+
+
+def _assert_projected_warning(first: RegistryPreparationReceipt, warning: PackageHardeningCheck) -> None:
     assert first.warnings[0].warning_sha256 == canonical_json_sha256(warning.model_dump(mode="json"))
     assert first.warnings[0].evidence_refs == ()
     assert first.warnings[0].source_evidence_sha256 == (canonical_json_sha256("ghp_synthetic-secret"),)
     assert "sk-live-secret" not in first.model_dump_json()
     assert "ghp_synthetic-secret" not in first.model_dump_json()
-    assert first.publication_performed is False
 
 
 @pytest.mark.parametrize("unsafe_evidence", _UNSAFE_PUBLIC_TEXTS)
 def test_unsafe_hardening_evidence_is_digest_bound_not_exposed(unsafe_evidence: str) -> None:
     package_receipt = _package_receipt()
     baseline = harden_skill_package(package_receipt)
-    blocker = PackageHardeningCheck(
-        id="policy_blocked",
-        status="blocker",
-        message="policy blocked",
-        evidence=(unsafe_evidence,),
-    )
-    hardening = baseline.model_copy(
-        update={
-            "status": "blocked",
-            "hardening_checks": (*baseline.hardening_checks, blocker),
-            "blockers": (blocker,),
-        }
-    )
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    blocker = _policy_blocker((unsafe_evidence,))
+    hardening = _with_hardening_blocker(baseline, blocker)
+    result = _prepare(package_receipt, hardening=hardening)
 
     assert result.status == "blocked"
     assert result.blocker is not None
@@ -493,29 +412,9 @@ def test_unsafe_hardening_evidence_is_digest_bound_not_exposed(unsafe_evidence: 
 def test_unsafe_hardening_blocker_metadata_is_redacted_and_digest_bound(unsafe_text: str) -> None:
     package_receipt = _package_receipt()
     baseline = harden_skill_package(package_receipt)
-    blocker = PackageHardeningCheck(
-        id="policy_blocked",
-        status="blocker",
-        message=unsafe_text,
-        evidence=("evidence/safe.json",),
-    )
-    hardening = baseline.model_copy(
-        update={
-            "status": "blocked",
-            "hardening_checks": (*baseline.hardening_checks, blocker),
-            "blockers": (blocker,),
-        }
-    )
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    blocker = _policy_blocker(("evidence/safe.json",), message=unsafe_text)
+    hardening = _with_hardening_blocker(baseline, blocker)
+    result = _prepare(package_receipt, hardening=hardening)
 
     assert result.blocker is not None
     assert result.blocker.code == "source_blocker_redacted"
@@ -528,29 +427,9 @@ def test_unsafe_hardening_blocker_metadata_is_redacted_and_digest_bound(unsafe_t
 def test_credential_shaped_hardening_blocker_code_is_redacted() -> None:
     package_receipt = _package_receipt()
     baseline = harden_skill_package(package_receipt)
-    blocker = PackageHardeningCheck(
-        id="ghp_secret_marker",
-        status="blocker",
-        message="source blocked",
-        evidence=("evidence/safe.json",),
-    )
-    hardening = baseline.model_copy(
-        update={
-            "status": "blocked",
-            "hardening_checks": (*baseline.hardening_checks, blocker),
-            "blockers": (blocker,),
-        }
-    )
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+    blocker = _policy_blocker(("evidence/safe.json",), "source blocked", check_id="ghp_secret_marker")
+    hardening = _with_hardening_blocker(baseline, blocker)
+    result = _prepare(package_receipt, hardening=hardening)
 
     assert result.blocker is not None
     assert result.blocker.code == "source_blocker_redacted"
@@ -559,31 +438,27 @@ def test_credential_shaped_hardening_blocker_code_is_redacted() -> None:
     assert all("ghp_secret_marker" not in text for text in _nested_strings(result.model_dump(mode="json")))
 
 
-def test_prepared_warning_is_digest_bound_and_secret_free() -> None:
-    package_receipt = _package_receipt()
-    baseline = harden_skill_package(package_receipt)
-    warning = PackageHardeningCheck(
-        id="budget_warning",
-        status="warning",
-        message="warning$sk-live-secret",
-        evidence=("evidence/safe.json", "token=ghp_synthetic-secret"),
-    )
-    hardening = baseline.model_copy(
+def _with_hardening_warning(
+    baseline: PackageHardeningReceipt, warning: PackageHardeningCheck
+) -> PackageHardeningReceipt:
+    return baseline.model_copy(
         update={
             "hardening_checks": (*baseline.hardening_checks, warning),
             "warnings": (warning,),
         }
     )
-    result = prepare_private_registry_candidate(
-        package_receipt,
-        hardening,
-        RegistryPreparationRequest(
-            registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-            package_name="synthetic-skill",
-            version="0.1.0",
-            evidence=("evidence/private-registry-preparation.json",),
-        ),
-    )
+
+
+def _budget_warning(message: str, evidence: tuple[str, ...]) -> PackageHardeningCheck:
+    return PackageHardeningCheck(id="budget_warning", status="warning", message=message, evidence=evidence)
+
+
+def test_prepared_warning_is_digest_bound_and_secret_free() -> None:
+    package_receipt = _package_receipt()
+    baseline = harden_skill_package(package_receipt)
+    warning = _budget_warning("warning$sk-live-secret", ("evidence/safe.json", "token=ghp_synthetic-secret"))
+    hardening = _with_hardening_warning(baseline, warning)
+    result = _prepare(package_receipt, hardening=hardening)
 
     assert result.status == "prepared"
     assert result.warnings[0].warning_sha256 == canonical_json_sha256(warning.model_dump(mode="json"))

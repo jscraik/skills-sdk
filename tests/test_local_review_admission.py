@@ -8,12 +8,13 @@ import json
 import os
 import time
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+import matched_execution_fixtures as matched_fixture
 import pytest
-import test_matched_execution as matched_fixture
 from test_matched_execution import _matched
 
 from skills_sdk.core.digests import canonical_json_sha256
@@ -27,6 +28,8 @@ from skills_sdk.evaluation.local_review_admission import (
 )
 from skills_sdk.evaluation.matched_admission import MatchedCaseExecution
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
+from skills_sdk.models.matched_execution import MatchedExecutionReceipt
+from skills_sdk.models.plugin import PluginPackageValidation
 
 
 class _Host:
@@ -56,7 +59,50 @@ class _Host:
         return True
 
 
-def test_large_captures_preserve_plan_ingress_and_later_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+_REVIEW_REPORT = "SYNTHETIC source review; not actual release authority"
+_EVENT_DEFECTS = {
+    "issuer": ("thread", "id", "forged"),
+    "turn": ("turn", "id", "forged"),
+    "message": ("item", "id", "forged"),
+    "phase": ("item", "phase", "commentary"),
+    "report": ("item", "text", "forged"),
+    "failed": ("turn", "status", "failed"),
+    "completion": ("turn", "completedAt", 0),
+}
+
+
+@dataclass
+class _ObservedLane:
+    plan: MatchedComparisonPlan
+    calibrations: tuple[object, ...]
+    batch: tuple[MatchedCaseExecution, ...]
+    events: list[str]
+    accesses: list[str] = field(default_factory=list)
+
+    def execute(
+        self, policy: LocalReviewPolicy | None, host: _Host, *, incoming: object = None
+    ) -> MatchedExecutionReceipt:
+        plan = self.plan if incoming is None else incoming
+        authority = LocalReviewAuthority(policy, host)
+        return asyncio.run(
+            execute_reviewed_matched_lane(
+                plan, "local", self.calibrations, _observe(self.batch, self.accesses), authority=authority
+            )
+        )
+
+    def assert_rejected(
+        self, policy: LocalReviewPolicy | None, host: _Host, code: str, *, match: str | None = None
+    ) -> None:
+        with pytest.raises(ContractError, match=match) as error:
+            self.execute(policy, host)
+        assert error.value.code == code
+        self.assert_no_access()
+
+    def assert_no_access(self) -> None:
+        assert not self.accesses and not self.events
+
+
+def _patch_large_captures(monkeypatch: pytest.MonkeyPatch) -> None:
     original = matched_fixture._plugin_definitions
 
     def definitions(root: Path, score: float, count: int) -> tuple[object, ...]:
@@ -66,6 +112,136 @@ def test_large_captures_preserve_plan_ingress_and_later_gates(tmp_path: Path, mo
         return result
 
     monkeypatch.setattr(matched_fixture, "_plugin_definitions", definitions)
+
+
+def _assert_later_calibration_gate(
+    lane: _ObservedLane, policy: LocalReviewPolicy, host: _Host, *, incoming: object = None
+) -> None:
+    receipt = lane.execute(policy, host, incoming=incoming)
+    assert receipt.status == "blocked" and receipt.blocker.code == "invalid_matched_execution"
+    assert host.consumptions == 1
+    lane.assert_no_access()
+
+
+def _review_origin(number: int, completed_at: int) -> bytes:
+    item = {"id": f"message-{number}", "type": "agentMessage", "phase": "final_answer", "text": _REVIEW_REPORT}
+    turn = {"id": f"turn-{number}", "status": "completed", "error": None, "completedAt": completed_at, "items": [item]}
+    return json.dumps({"thread": {"id": f"synthetic-{number}", "kind": "codex"}, "turns": [turn]}).encode()
+
+
+def _review_expectation(
+    capture: PluginPackageValidation, number: int, completed_at: int, raw: bytes
+) -> LocalReviewExpectation:
+    return LocalReviewExpectation(
+        capture.candidate,
+        canonical_json_sha256([item.model_dump(mode="json") for item in capture.files]),
+        capture.mode_manifest_sha256,
+        f"synthetic-{number}",
+        f"turn-{number}",
+        f"message-{number}",
+        hashlib.sha256(raw).hexdigest(),
+        hashlib.sha256((_REVIEW_REPORT + "\n").encode()).hexdigest(),
+        completed_at,
+    )
+
+
+def _defective_policy(policy: LocalReviewPolicy, defect: str) -> LocalReviewPolicy | None:
+    changes = {
+        "plan": {"plan_sha256": "0" * 64},
+        "scope": {"purpose": "execute"},
+        "expired": {"retrieved_at": time.time() - 700, "deadline": time.time() - 101},
+        "nan": {"deadline": float("nan")},
+        "missing_candidate": {"reviews": policy.reviews[:1]},
+        "duplicate_candidate": {"reviews": (policy.reviews[0], policy.reviews[0])},
+        "resources": {"reviews": (replace(policy.reviews[0], files_sha256="0" * 64), policy.reviews[1])},
+        "boolean_completion": {"reviews": (replace(policy.reviews[0], completed_at=True), policy.reviews[1])},
+    }
+    return None if defect == "missing" else replace(policy, **changes[defect])
+
+
+def _tamper_final_candidate_origin(policy: LocalReviewPolicy, host: _Host, defect: str) -> LocalReviewPolicy:
+    # A valid first review must never admit a partial batch.
+    expected = policy.reviews[1]
+    event = json.loads(host.origins[expected.thread_id])
+    raw = _defective_event_bytes(event, defect)
+    host.origins[expected.thread_id] = raw
+    if defect != "transport":
+        expected = replace(expected, event_sha256=hashlib.sha256(raw).hexdigest())
+    if defect == "stale":
+        expected = replace(expected, completed_at=event["turns"][0]["completedAt"])
+    return replace(policy, reviews=(policy.reviews[0], expected))
+
+
+def _defective_event_bytes(event: dict[str, Any], defect: str) -> bytes:
+    if defect == "malformed":
+        return b"{"
+    turn = event["turns"][0]
+    if defect == "stale":
+        turn["completedAt"] = int(time.time()) - 3601
+    if defect in _EVENT_DEFECTS:
+        target, field, value = _EVENT_DEFECTS[defect]
+        sections = {"thread": event["thread"], "turn": turn, "item": turn["items"][0]}
+        sections[target][field] = value
+    raw = json.dumps(event).encode()
+    return raw + b" " if defect == "transport" else raw
+
+
+class _FileDriftHost(_Host):
+    def __init__(self, directory: Path, origins: dict[str, bytes], target: Path) -> None:
+        super().__init__(directory, origins)
+        self.target = target
+
+
+class _ResolutionDriftHost(_FileDriftHost):
+    def resolve_review(self, expected: LocalReviewExpectation) -> bytes:
+        self.target.write_text("Changed during host resolution")
+        return super().resolve_review(expected)
+
+
+class _ConsumptionDriftHost(_FileDriftHost):
+    def consume(self, operation_id: str, policy_sha256: str) -> bool:
+        accepted = super().consume(operation_id, policy_sha256)
+        self.target.write_text("Changed during successful consumption")
+        return accepted
+
+
+class _UncertainHost(_Host):
+    def consume(self, operation_id: str, policy_sha256: str) -> bool:
+        super().consume(operation_id, policy_sha256)
+        raise OSError("uncertain write completion")
+
+
+class _FailingHost(_Host):
+    def __init__(self, directory: Path, origins: dict[str, bytes], failure: type[Exception]) -> None:
+        super().__init__(directory, origins)
+        self.failure = failure
+
+    def resolve_review(self, expected: LocalReviewExpectation) -> bytes:
+        if self.failure is ContractError:
+            raise ContractError("synthetic_host_blocker", "Synthetic host blocker")
+        raise self.failure("Synthetic host failure")
+
+
+def _assert_host_exception(lane: _ObservedLane, policy: LocalReviewPolicy, host: _FailingHost) -> None:
+    expected_error = ArithmeticError if host.failure is ArithmeticError else ContractError
+    with pytest.raises(expected_error) as error:
+        lane.execute(policy, host)
+    if isinstance(error.value, ContractError):
+        expected = "synthetic_host_blocker" if host.failure is ContractError else "local_review_admission_failed"
+        assert error.value.code == expected
+
+
+class _RefusingHost(_Host):
+    def __init__(self, directory: Path, origins: dict[str, bytes], response: object) -> None:
+        super().__init__(directory, origins)
+        self.response = response
+
+    def consume(self, operation_id: str, policy_sha256: str) -> object:
+        return self.response
+
+
+def test_large_captures_preserve_plan_ingress_and_later_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_large_captures(monkeypatch)
     plan, _calibrations, batch, events = _matched(tmp_path / "packages")
     assert len(plan.plugin_scope.baseline.files) >= 400
     assert len(plan.plugin_scope.candidate.files) >= 400
@@ -73,57 +249,23 @@ def test_large_captures_preserve_plan_ingress_and_later_gates(tmp_path: Path, mo
         assert MatchedComparisonPlan.model_validate(incoming).digest == plan.digest
         directory = tmp_path / f"host-{index}"
         directory.mkdir()
+        lane = _ObservedLane(plan, (), batch, events)
         policy, host = _authority(plan, batch, directory)
-        accesses: list[str] = []
-        receipt = asyncio.run(
-            execute_reviewed_matched_lane(
-                incoming, "local", (), _observe(batch, accesses), authority=LocalReviewAuthority(policy, host)
-            )
-        )
-        assert receipt.status == "blocked" and receipt.blocker.code == "invalid_matched_execution"
-        assert host.consumptions == 1
-        assert not accesses and not events
+        _assert_later_calibration_gate(lane, policy, host, incoming=incoming)
 
 
 def _authority(plan: object, batch: tuple, directory: Path) -> tuple[LocalReviewPolicy, _Host]:
     reviews = []
     origins = {}
     now = time.time()
+    completed_at = int(now) - 1
     for number, frame in enumerate((batch[0].baseline, batch[0].candidate)):
-        capture = frame.plugin_context.validation
-        report = "SYNTHETIC source review; not actual release authority"
-        event = {
-            "thread": {"id": f"synthetic-{number}", "kind": "codex"},
-            "turns": [
-                {
-                    "id": f"turn-{number}",
-                    "status": "completed",
-                    "error": None,
-                    "completedAt": int(now) - 1,
-                    "items": [
-                        {"id": f"message-{number}", "type": "agentMessage", "phase": "final_answer", "text": report}
-                    ],
-                }
-            ],
-        }
-        raw = json.dumps(event).encode()
-        origins[f"synthetic-{number}"] = raw
-        reviews.append(
-            LocalReviewExpectation(
-                capture.candidate,
-                canonical_json_sha256([item.model_dump(mode="json") for item in capture.files]),
-                capture.mode_manifest_sha256,
-                f"synthetic-{number}",
-                f"turn-{number}",
-                f"message-{number}",
-                hashlib.sha256(raw).hexdigest(),
-                hashlib.sha256((report + "\n").encode()).hexdigest(),
-                int(now) - 1,
-            )
-        )
-    return LocalReviewPolicy("synthetic-operation", plan.digest, now, now + 600, tuple(reviews)), _Host(
-        directory, origins
-    )
+        raw = _review_origin(number, completed_at)
+        review = _review_expectation(frame.plugin_context.validation, number, completed_at, raw)
+        origins[review.thread_id] = raw
+        reviews.append(review)
+    policy = LocalReviewPolicy("synthetic-operation", plan.digest, now, now + 600, tuple(reviews))
+    return policy, _Host(directory, origins)
 
 
 @pytest.fixture(scope="module")
@@ -168,28 +310,12 @@ def _observe(batch: tuple, accesses: list[str]) -> tuple:
 def test_policy_rejections_do_not_access_execution_capabilities(
     batch_fixture: tuple, tmp_path: Path, defect: str, code: str
 ) -> None:
-    plan, calibration, batch, events = batch_fixture
-    policy, host = _authority(plan, batch, tmp_path)
-    changes = {
-        "plan": {"plan_sha256": "0" * 64},
-        "scope": {"purpose": "execute"},
-        "expired": {"retrieved_at": time.time() - 700, "deadline": time.time() - 101},
-        "nan": {"deadline": float("nan")},
-        "missing_candidate": {"reviews": policy.reviews[:1]},
-        "duplicate_candidate": {"reviews": (policy.reviews[0], policy.reviews[0])},
-        "resources": {"reviews": (replace(policy.reviews[0], files_sha256="0" * 64), policy.reviews[1])},
-        "boolean_completion": {"reviews": (replace(policy.reviews[0], completed_at=True), policy.reviews[1])},
-    }
-    selected = None if defect == "missing" else replace(policy, **changes[defect])
-    accesses: list[str] = []
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan, "local", calibration, _observe(batch, accesses), authority=LocalReviewAuthority(selected, host)
-            )
-        )
-    assert error.value.code == code
-    assert not accesses and not events and host.consumptions == 0
+    lane = _ObservedLane(*batch_fixture)
+    policy, host = _authority(lane.plan, lane.batch, tmp_path)
+    selected = _defective_policy(policy, defect)
+
+    lane.assert_rejected(selected, host, code)
+    assert host.consumptions == 0
 
 
 @pytest.mark.parametrize(
@@ -210,41 +336,12 @@ def test_policy_rejections_do_not_access_execution_capabilities(
 def test_fabricated_and_stale_origins_reject_the_entire_batch(
     batch_fixture: tuple, tmp_path: Path, defect: str, code: str
 ) -> None:
-    plan, calibration, batch, events = batch_fixture
-    policy, host = _authority(plan, batch, tmp_path)
-    # Attack the last candidate, so early valid review cannot admit a partial batch.
-    expected = policy.reviews[1]
-    event = json.loads(host.origins[expected.thread_id])
-    changes = {
-        "issuer": lambda: event["thread"].update(id="forged"),
-        "turn": lambda: event["turns"][0].update(id="forged"),
-        "message": lambda: event["turns"][0]["items"][0].update(id="forged"),
-        "phase": lambda: event["turns"][0]["items"][0].update(phase="commentary"),
-        "report": lambda: event["turns"][0]["items"][0].update(text="forged"),
-        "failed": lambda: event["turns"][0].update(status="failed"),
-        "completion": lambda: event["turns"][0].update(completedAt=0),
-        "stale": lambda: event["turns"][0].update(completedAt=int(time.time()) - 3601),
-    }
-    if defect in changes:
-        changes[defect]()
-    raw = b"{" if defect == "malformed" else json.dumps(event).encode()
-    if defect == "transport":
-        raw += b" "
-    host.origins[expected.thread_id] = raw
-    if defect != "transport":
-        expected = replace(expected, event_sha256=hashlib.sha256(raw).hexdigest())
-    if defect == "stale":
-        expected = replace(expected, completed_at=event["turns"][0]["completedAt"])
-    policy = replace(policy, reviews=(policy.reviews[0], expected))
-    accesses: list[str] = []
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan, "local", calibration, _observe(batch, accesses), authority=LocalReviewAuthority(policy, host)
-            )
-        )
-    assert error.value.code == code
-    assert not accesses and not events and host.consumptions == 0
+    lane = _ObservedLane(*batch_fixture)
+    policy, host = _authority(lane.plan, lane.batch, tmp_path)
+    policy = _tamper_final_candidate_origin(policy, host, defect)
+
+    lane.assert_rejected(policy, host, code)
+    assert host.consumptions == 0
 
 
 def test_real_executor_runs_then_restarted_host_refuses_consumed_operation(tmp_path: Path) -> None:
@@ -257,110 +354,51 @@ def test_real_executor_runs_then_restarted_host_refuses_consumed_operation(tmp_p
     assert result.provider_invocation_count == result.judge_invocation_count == 40
     assert events.count("provider") == events.count("dimensional_judge") == 40
     events.clear()
+
     restarted = _Host(tmp_path, deepcopy(host.origins))
-    accesses: list[str] = []
-    with pytest.raises(ContractError, match="Trusted local") as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan, "local", calibration, _observe(batch, accesses), authority=LocalReviewAuthority(policy, restarted)
-            )
-        )
-    assert error.value.code == "local_review_consumption_rejected"
-    assert not accesses and not events
+    lane = _ObservedLane(plan, calibration, batch, events)
+    lane.assert_rejected(policy, restarted, "local_review_consumption_rejected", match="Trusted local")
 
 
 def test_host_side_effect_source_drift_and_uncertain_consumption_fail_closed(tmp_path: Path) -> None:
-    plan, calibration, batch, events = _matched(tmp_path / "source")
-    policy, host = _authority(plan, batch, tmp_path)
-    target = batch[-1].candidate.plugin_context.root / "shared.md"
+    lane = _ObservedLane(*_matched(tmp_path / "source"))
+    policy, host = _authority(lane.plan, lane.batch, tmp_path)
+    target = lane.batch[-1].candidate.plugin_context.root / "shared.md"
     original = target.read_bytes()
-
-    class DriftHost(_Host):
-        def resolve_review(self, expected: LocalReviewExpectation) -> bytes:
-            target.write_text("Changed during host resolution")
-            return super().resolve_review(expected)
-
-    accesses: list[str] = []
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan,
-                "local",
-                calibration,
-                _observe(batch, accesses),
-                authority=LocalReviewAuthority(policy, DriftHost(tmp_path, host.origins)),
-            )
-        )
-    assert error.value.code == "local_review_source_changed" and not accesses and not events
+    drifting = _ResolutionDriftHost(tmp_path, host.origins, target)
+    lane.assert_rejected(policy, drifting, "local_review_source_changed")
     target.write_bytes(original)
 
-    class UncertainHost(_Host):
-        def consume(self, operation_id: str, policy_sha256: str) -> bool:
-            super().consume(operation_id, policy_sha256)
-            raise OSError("uncertain write completion")
-
-    uncertain = UncertainHost(tmp_path, host.origins)
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan, "local", calibration, _observe(batch, accesses), authority=LocalReviewAuthority(policy, uncertain)
-            )
-        )
-    assert error.value.code == "local_review_admission_failed" and not accesses and not events
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan, "local", calibration, _observe(batch, accesses), authority=LocalReviewAuthority(policy, host)
-            )
-        )
-    assert error.value.code == "local_review_consumption_rejected" and not accesses and not events
+    uncertain = _UncertainHost(tmp_path, host.origins)
+    lane.assert_rejected(policy, uncertain, "local_review_admission_failed")
+    lane.assert_rejected(policy, host, "local_review_consumption_rejected")
 
 
 @pytest.mark.parametrize("age,accepted", [(-1.0, False), (3600.0, True), (3600.001, False)])
 def test_review_age_boundary_preserves_later_calibration_gate(
     batch_fixture: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: float, accepted: bool
 ) -> None:
-    plan, _calibration, batch, events = batch_fixture
+    plan, _, batch, events = batch_fixture
+    lane = _ObservedLane(plan, (), batch, events)
     policy, host = _authority(plan, batch, tmp_path)
     now = float(policy.reviews[0].completed_at) + age
     policy = replace(policy, retrieved_at=now - 1, deadline=now + 599)
     monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: now))
-    accesses: list[str] = []
-    operation = execute_reviewed_matched_lane(
-        plan, "local", (), _observe(batch, accesses), authority=LocalReviewAuthority(policy, host)
-    )
     if accepted:
-        result = asyncio.run(operation)
-        assert result.status == "blocked" and result.blocker.code == "invalid_matched_execution"
-        assert host.consumptions == 1
+        _assert_later_calibration_gate(lane, policy, host)
     else:
-        with pytest.raises(ContractError) as error:
-            asyncio.run(operation)
-        assert error.value.code == "local_review_stale" and host.consumptions == 0
-    assert not accesses and not events
+        lane.assert_rejected(policy, host, "local_review_stale")
+        assert host.consumptions == 0
 
 
 def test_source_drift_after_successful_consumption_blocks_execution(tmp_path: Path) -> None:
-    plan, calibration, batch, events = _matched(tmp_path / "source")
-    policy, host = _authority(plan, batch, tmp_path)
-    target = batch[-1].candidate.plugin_context.root / "shared.md"
+    lane = _ObservedLane(*_matched(tmp_path / "source"))
+    policy, host = _authority(lane.plan, lane.batch, tmp_path)
+    target = lane.batch[-1].candidate.plugin_context.root / "shared.md"
+    drifting = _ConsumptionDriftHost(tmp_path, host.origins, target)
 
-    class DriftHost(_Host):
-        def consume(self, operation_id: str, policy_sha256: str) -> bool:
-            accepted = super().consume(operation_id, policy_sha256)
-            target.write_text("Changed during successful consumption")
-            return accepted
-
-    drifting = DriftHost(tmp_path, host.origins)
-    accesses: list[str] = []
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan, "local", calibration, _observe(batch, accesses), authority=LocalReviewAuthority(policy, drifting)
-            )
-        )
-    assert error.value.code == "local_review_source_changed"
-    assert drifting.consumptions == 1 and not accesses and not events
+    lane.assert_rejected(policy, drifting, "local_review_source_changed")
+    assert drifting.consumptions == 1
 
 
 @pytest.mark.parametrize(
@@ -381,51 +419,17 @@ def test_source_drift_after_successful_consumption_blocks_execution(tmp_path: Pa
 def test_host_exception_contract_preserves_zero_access(
     batch_fixture: tuple, tmp_path: Path, failure: type[Exception]
 ) -> None:
-    plan, calibration, batch, events = batch_fixture
-    policy, host = _authority(plan, batch, tmp_path)
-
-    class FailingHost(_Host):
-        def resolve_review(self, expected: LocalReviewExpectation) -> bytes:
-            if failure is ContractError:
-                raise ContractError("synthetic_host_blocker", "Synthetic host blocker")
-            raise failure("Synthetic host failure")
-
-    accesses: list[str] = []
-    expected_error = ArithmeticError if failure is ArithmeticError else ContractError
-    with pytest.raises(expected_error) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan,
-                "local",
-                calibration,
-                _observe(batch, accesses),
-                authority=LocalReviewAuthority(policy, FailingHost(tmp_path, host.origins)),
-            )
-        )
-    if isinstance(error.value, ContractError):
-        expected_code = "synthetic_host_blocker" if failure is ContractError else "local_review_admission_failed"
-        assert error.value.code == expected_code
-    assert not accesses and not events
+    lane = _ObservedLane(*batch_fixture)
+    policy, host = _authority(lane.plan, lane.batch, tmp_path)
+    failing = _FailingHost(tmp_path, host.origins, failure)
+    _assert_host_exception(lane, policy, failing)
+    lane.assert_no_access()
 
 
 @pytest.mark.parametrize("response", [False, None, 1])
 def test_consumption_requires_exact_true(batch_fixture: tuple, tmp_path: Path, response: object) -> None:
-    plan, calibration, batch, events = batch_fixture
-    policy, host = _authority(plan, batch, tmp_path)
+    lane = _ObservedLane(*batch_fixture)
+    policy, host = _authority(lane.plan, lane.batch, tmp_path)
+    refusing = _RefusingHost(tmp_path, host.origins, response)
 
-    class RefusingHost(_Host):
-        def consume(self, operation_id: str, policy_sha256: str) -> object:
-            return response
-
-    accesses: list[str] = []
-    with pytest.raises(ContractError) as error:
-        asyncio.run(
-            execute_reviewed_matched_lane(
-                plan,
-                "local",
-                calibration,
-                _observe(batch, accesses),
-                authority=LocalReviewAuthority(policy, RefusingHost(tmp_path, host.origins)),
-            )
-        )
-    assert error.value.code == "local_review_consumption_rejected" and not accesses and not events
+    lane.assert_rejected(policy, refusing, "local_review_consumption_rejected")

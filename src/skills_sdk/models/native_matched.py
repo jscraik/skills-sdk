@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal, Self
+from typing import ClassVar, Literal, Self, cast
 
 from pydantic import Field, model_validator
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt, _dimension_digest
-from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedLaneSpec, MatchedPairAssessment
+from skills_sdk.models.matched_comparison import (
+    MatchedComparisonPlan,
+    MatchedComparisonRubric,
+    MatchedLaneSpec,
+    MatchedPairAssessment,
+    MatchedVariantJudgment,
+)
 from skills_sdk.models.matched_plugin_calibration import (
     MatchedCalibrationTarget,
     MatchedVariantCalibrationBundle,
     _bind_plugin_calibration_bundle,
+    _variant_targets,
 )
 from skills_sdk.models.native_judge import CodexNativeJudgeParameters
 from skills_sdk.models.observed_calibration import NativeCalibrationReceipt
@@ -87,22 +94,22 @@ class NativeMatchedComparisonPlan(MatchedComparisonPlan):
     def native_lane_identity_is_bound(self) -> Self:
         rubric_digest = canonical_json_sha256(self.rubric.model_dump(mode="json"))
         for lane in self.lanes:
-            judge, parameters = lane.judge, lane.judge_parameters
-            expected = canonical_json_sha256(
-                {
-                    "settings": parameters.model_dump(mode="json", exclude={"schema_version"}),
-                    "rubric_sha256": rubric_digest,
-                }
-            )
-            if (
-                judge.provider_id != "codex"
-                or judge.provider_kind != "agent"
-                or judge.adapter_id != "codex-cli-judge"
-                or judge.version_or_digest != parameters.cli_version
-                or judge.adapter_version_or_digest != expected
-            ):
-                raise ValueError("native matched lane requires its complete rubric and settings identity")
+            _require_native_judge_identity(lane, rubric_digest)
         return self
+
+
+def _require_native_judge_identity(lane: NativeMatchedLaneSpec, rubric_digest: str) -> None:
+    judge, parameters = lane.judge, lane.judge_parameters
+    expected = canonical_json_sha256(
+        {
+            "settings": parameters.model_dump(mode="json", exclude={"schema_version"}),
+            "rubric_sha256": rubric_digest,
+        }
+    )
+    identity = judge.provider_id, judge.provider_kind, judge.adapter_id
+    versions = judge.version_or_digest, judge.adapter_version_or_digest
+    if identity != ("codex", "agent", "codex-cli-judge") or versions != (parameters.cli_version, expected):
+        raise ValueError("native matched lane requires its complete rubric and settings identity")
 
 
 def _require_native_variant_calibration(
@@ -112,17 +119,10 @@ def _require_native_variant_calibration(
     if variant not in {"baseline", "candidate"}:
         raise ValueError("native matched calibration variant is undeclared")
     bundle = NativeMatchedVariantCalibrationBundle.model_validate(raw)
-    targets = tuple(
-        (scope.driver_skill_path, binding.assertion_contract_sha256, getattr(scope, variant + "_scorer"))
-        for scope, binding in zip(plan.plugin_scope.cases, plan.case_bindings, strict=True)
-    )
-    _bind_plugin_calibration_bundle(
-        bundle,
-        getattr(plan.plugin_scope, variant),
-        plan.rubric,
-        (lane, getattr(lane, variant + "_calibration_sha256")),
-        targets,
-    )
+    targets = _variant_targets(plan, variant)
+    plugin = getattr(plan.plugin_scope, variant)
+    commitment = lane, getattr(lane, variant + "_calibration_sha256")
+    _bind_plugin_calibration_bundle(bundle, plugin, plan.rubric, commitment, targets)
     return bundle
 
 
@@ -138,20 +138,41 @@ class NativeMatchedPairAssessment(MatchedPairAssessment):
 
     @model_validator(mode="after")
     def retained_native_joins_are_exact(self) -> Self:
-        if self.status == "blocked":
-            if self.calibrations:
-                raise ValueError("blocked native assessment cannot retain completed calibration joins")
-            return self
+        if self.status != "blocked":
+            self._require_native_calibrations()
+        elif self.calibrations:
+            raise ValueError("blocked native assessment cannot retain completed calibration joins")
+        return self
+
+    def _require_native_calibrations(self) -> None:
         if self.plan is None or len(self.calibrations) != 2:
             raise ValueError("native assessment requires both complete calibration bundles")
-        lane = next(item for item in self.plan.lanes if item.lane == self.lane)
+        lane = self._selected_native_lane(self.plan)
         for variant, bundle in zip(("baseline", "candidate"), self.calibrations, strict=True):
             _require_native_variant_calibration(self.plan, lane, variant, bundle)
-        for judgment in (self.baseline, self.candidate):
-            digest = _dimension_digest(self.plan.rubric, judgment)
-            references = tuple(ref for ref in judgment.evidence.evidence_refs if ref.startswith("judge-results/"))
-            if judgment.evidence.judge_result_sha256 != digest or references != (f"judge-results/{digest}",):
-                raise ValueError("native assessment requires complete bound dimensional result evidence")
-            if any(ref.startswith("judge-results/") for row in judgment.dimensions for ref in row.evidence_refs):
-                raise ValueError("native assessment dimensions require underlying evidence")
-        return self
+        self._require_dimensional_results(self.plan.rubric)
+
+    def _selected_native_lane(self, plan: NativeMatchedComparisonPlan) -> NativeMatchedLaneSpec:
+        return next(item for item in plan.lanes if item.lane == self.lane)
+
+    def _require_dimensional_results(self, rubric: MatchedComparisonRubric) -> None:
+        # The parent assessment validator has checked that both judgments are present.
+        judgments = cast(tuple[MatchedVariantJudgment, MatchedVariantJudgment], (self.baseline, self.candidate))
+        for judgment in judgments:
+            _require_dimensional_result(rubric, judgment)
+
+
+def _require_dimensional_result(rubric: MatchedComparisonRubric, judgment: MatchedVariantJudgment) -> None:
+    digest = _dimension_digest(rubric, judgment)
+    if judgment.evidence.judge_result_sha256 != digest or _result_references(judgment) != (f"judge-results/{digest}",):
+        raise ValueError("native assessment requires complete bound dimensional result evidence")
+    if _has_result_reference(judgment):
+        raise ValueError("native assessment dimensions require underlying evidence")
+
+
+def _result_references(judgment: MatchedVariantJudgment) -> tuple[str, ...]:
+    return tuple(ref for ref in judgment.evidence.evidence_refs if ref.startswith("judge-results/"))
+
+
+def _has_result_reference(judgment: MatchedVariantJudgment) -> bool:
+    return any(ref.startswith("judge-results/") for row in judgment.dimensions for ref in row.evidence_refs)

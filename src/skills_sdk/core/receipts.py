@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
+from skills_sdk.core.contract_values import _freeze_payload, _json_payload
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.core.schema_registry import SchemaRegistry
+
+_Payload = Mapping[str, Any]
 
 _RECEIPT_SCHEMAS = {
     "receipt-base/v1": "receipt-base.v1",
@@ -41,6 +43,33 @@ _RUNTIME_EVIDENCE_RECEIPT_VERSIONS = frozenset(
         "runtime-outcome/v1",
     }
 )
+
+
+_ARTIFACT_RECEIPT_VERSIONS = (
+    _PACKAGE_RECEIPT_VERSIONS
+    | _REGISTRY_RECEIPT_VERSIONS
+    | _SAFETY_RECEIPT_VERSIONS
+    | _RUNTIME_EVIDENCE_RECEIPT_VERSIONS
+)
+_CANDIDATE_RECEIPT_VERSIONS = _ARTIFACT_RECEIPT_VERSIONS | _EVALUATION_RECEIPT_VERSIONS
+_ARTIFACT_STATUSES = {
+    "built": "pass",
+    "prepared": "pass",
+    "reviewed_no_issue": "pass",
+    "not_reviewed": "blocked",
+    "issue_found": "blocked",
+    "metadata_insufficient": "blocked",
+    "blocked": "blocked",
+    "completed": "pass",
+    "rolled_back": "blocked",
+    "discovered": "pass",
+    "active": "pass",
+    "failed": "blocked",
+    "rollback_failed": "blocked",
+    "not_discovered": "blocked",
+    "inactive": "blocked",
+    "indeterminate": "blocked",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,28 +110,6 @@ class Receipt:
             raise ContractError("candidate_mismatch", "receipt is bound to a different candidate")
 
 
-def _freeze_payload(value: Any) -> Any:
-    """Copy JSON-shaped receipt data into recursively immutable containers."""
-
-    if isinstance(value, Mapping):
-        return MappingProxyType({key: _freeze_payload(item) for key, item in value.items()})
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview)):
-        return tuple(_freeze_payload(item) for item in value)
-    if isinstance(value, set):
-        return frozenset(_freeze_payload(item) for item in value)
-    return value
-
-
-def _json_payload(value: Any) -> Any:
-    """Restore validated immutable JSON containers before canonical hashing."""
-
-    if isinstance(value, Mapping):
-        return {key: _json_payload(item) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview)):
-        return [_json_payload(item) for item in value]
-    return value
-
-
 def _parse_blocker(payload: Mapping[str, Any] | None) -> Blocker | None:
     if payload is None:
         return None
@@ -114,105 +121,89 @@ def _parse_blocker(payload: Mapping[str, Any] | None) -> Blocker | None:
 
 def parse_receipt(payload: Mapping[str, Any], registry: SchemaRegistry | None = None) -> Receipt:
     """Validate untrusted receipt data and return immutable public records."""
-
     active_registry = registry or SchemaRegistry()
-    schema_version = payload.get("schema_version")
-    if not isinstance(schema_version, str):
-        raise ContractError(
-            "invalid_receipt_schema_version",
-            "receipt schema_version must be a registered string",
-        )
-    receipt_schema = _RECEIPT_SCHEMAS.get(schema_version)
-    if receipt_schema is None:
-        raise ContractError(
-            "unsupported_receipt_family",
-            "receipt schema_version is not registered",
-        )
-    package_receipt = schema_version in _PACKAGE_RECEIPT_VERSIONS
-    evaluation_receipt = schema_version in _EVALUATION_RECEIPT_VERSIONS
-    registry_receipt = schema_version in _REGISTRY_RECEIPT_VERSIONS
-    safety_receipt = schema_version in _SAFETY_RECEIPT_VERSIONS
-    runtime_evidence_receipt = schema_version in _RUNTIME_EVIDENCE_RECEIPT_VERSIONS
-    # Concrete receipt families validate their richer invariants before the
-    # stable generic Receipt API is exposed to callers.
-    active_registry.validate(receipt_schema, payload)
-    if schema_version in {"plugin-build/v1", "plugin-hardening/v1"}:
+    version, schema = _receipt_schema(payload.get("schema_version"))
+    active_registry.validate(schema, payload)
+    if version in {"plugin-build/v1", "plugin-hardening/v1"}:
         return _parse_plugin_local_receipt(payload)
-    candidate_payload = payload.get("candidate")
-    known_candidate_receipt = any(
-        (package_receipt, evaluation_receipt, registry_receipt, safety_receipt, runtime_evidence_receipt)
+    if version not in _CANDIDATE_RECEIPT_VERSIONS:
+        active_registry.validate("package-identity.v1", payload.get("candidate"))
+    evidence = _receipt_evidence(version, payload)
+    blocker = _receipt_blocker(version, payload, active_registry)
+    return _project_receipt(version, payload, evidence, blocker)
+
+
+def _receipt_schema(version: object) -> tuple[str, str]:
+    if not isinstance(version, str):
+        raise ContractError("invalid_receipt_schema_version", "receipt schema_version must be a registered string")
+    schema = _RECEIPT_SCHEMAS.get(version)
+    if schema is None:
+        raise ContractError("unsupported_receipt_family", "receipt schema_version is not registered")
+    return version, schema
+
+
+def _evaluation_evidence(payload: Mapping[str, Any]) -> tuple[Any, ...]:
+    return tuple(
+        ref
+        for result in payload.get("case_results", ())
+        if isinstance(result, Mapping)
+        for ref in result.get("evidence_refs", ())
     )
-    if not known_candidate_receipt:
-        active_registry.validate("package-identity.v1", candidate_payload)
-    raw_evidence = payload.get("evidence", ())
-    if evaluation_receipt:
-        raw_evidence = tuple(
-            ref
-            for result in payload.get("case_results", ())
-            if isinstance(result, Mapping)
-            for ref in result.get("evidence_refs", ())
-        )
-    elif safety_receipt:
-        raw_evidence = tuple(str(item.get("ref")) for item in payload.get("evidence", ()) if isinstance(item, Mapping))
-    evidence = tuple(str(ref) for ref in raw_evidence)
+
+
+def _evidence_refs(version: str, payload: Mapping[str, Any]) -> Any:
+    if version in _EVALUATION_RECEIPT_VERSIONS:
+        return _evaluation_evidence(payload)
+    evidence = payload.get("evidence", ())
+    if version in _SAFETY_RECEIPT_VERSIONS:
+        return tuple(str(item.get("ref")) for item in evidence if isinstance(item, Mapping))
+    return evidence
+
+
+def _receipt_evidence(version: str, payload: Mapping[str, Any]) -> tuple[str, ...]:
+    evidence = tuple(str(ref) for ref in _evidence_refs(version, payload))
     for ref in evidence:
         require_portable_relative_path(ref)
-    blocker_payload = payload.get("blocker")
-    if safety_receipt and payload.get("status") == "not_reviewed":
-        blocker_payload = {
-            "code": "not_reviewed",
-            "message": "package safety review was not performed",
-            "evidence_refs": (),
-        }
-    if (
-        blocker_payload is not None
-        and not package_receipt
-        and not evaluation_receipt
-        and not registry_receipt
-        and not safety_receipt
-        and not runtime_evidence_receipt
-    ):
-        active_registry.validate("blocker.v1", blocker_payload)
-    candidate = (
-        CandidateIdentity(
-            package_id=str(candidate_payload["package_id"]),
-            source_revision=str(candidate_payload["source_revision"]),
-            content_sha256=str(candidate_payload["content_sha256"]),
-        )
-        if isinstance(candidate_payload, Mapping)
-        else None
+    return evidence
+
+
+def _receipt_blocker(version: str, payload: Mapping[str, Any], registry: SchemaRegistry) -> Mapping[str, Any] | None:
+    blocker = payload.get("blocker")
+    if version in _SAFETY_RECEIPT_VERSIONS and payload.get("status") == "not_reviewed":
+        return {"code": "not_reviewed", "message": "package safety review was not performed", "evidence_refs": ()}
+    if blocker is not None and version not in _CANDIDATE_RECEIPT_VERSIONS:
+        registry.validate("blocker.v1", blocker)
+    return blocker
+
+
+def _receipt_candidate(payload: object) -> CandidateIdentity | None:
+    if not isinstance(payload, Mapping):
+        return None
+    return CandidateIdentity(
+        package_id=str(payload["package_id"]),
+        source_revision=str(payload["source_revision"]),
+        content_sha256=str(payload["content_sha256"]),
     )
-    if package_receipt or registry_receipt or safety_receipt or runtime_evidence_receipt:
-        artifact_status = str(payload["status"])
-        generic_status = {
-            "built": "pass",
-            "prepared": "pass",
-            "reviewed_no_issue": "pass",
-            "not_reviewed": "blocked",
-            "issue_found": "blocked",
-            "metadata_insufficient": "blocked",
-            "blocked": "blocked",
-            "completed": "pass",
-            "rolled_back": "blocked",
-            "discovered": "pass",
-            "active": "pass",
-            "failed": "blocked",
-            "rollback_failed": "blocked",
-            "not_discovered": "blocked",
-            "inactive": "blocked",
-            "indeterminate": "blocked",
-        }.get(artifact_status, str(payload["status"]))
-    else:
-        artifact_status = None
-        generic_status = str(payload["status"])
+
+
+def _receipt_status(version: str, payload: Mapping[str, Any]) -> tuple[str, str | None]:
+    status = str(payload["status"])
+    if version in _ARTIFACT_RECEIPT_VERSIONS:
+        return _ARTIFACT_STATUSES.get(status, status), status
+    return status, None
+
+
+def _project_receipt(version: str, payload: _Payload, evidence: tuple[str, ...], blocker: _Payload | None) -> Receipt:
+    candidate = _receipt_candidate(payload.get("candidate"))
+    status, artifact_status = _receipt_status(version, payload)
     return Receipt(
         receipt_id=str(payload["receipt_id"]),
         candidate=candidate,
         lane=str(payload["lane"]),
-        status=generic_status,
+        status=status,
         artifact_status=artifact_status,
         evidence=evidence,
-        blocker=_parse_blocker(blocker_payload),
+        blocker=_parse_blocker(blocker),
         payload=_freeze_payload(payload),
     )
 
@@ -222,33 +213,46 @@ def _parse_plugin_local_receipt(payload: Mapping[str, Any]) -> Receipt:
     hardening = payload["schema_version"] == "plugin-hardening/v1"
     build = payload["build"] if hardening else payload
     capture = build["validation"]
-    identity = capture.get("candidate")
     status = str(payload["status"])
-    code = None
-    if status == "blocked":
-        code = (
-            payload["blockers"][0]
-            if hardening
-            else next(
-                (item["code"] for item in capture.get("findings", ()) if item["severity"] == "blocker"),
-                "plugin_build_blocked",
-            )
-        )
+    code = _plugin_blocker_code(payload, capture, hardening) if status == "blocked" else None
+    return _project_plugin_receipt(payload, capture, status, hardening, code)
+
+
+def _plugin_blocker_code(payload: Mapping[str, Any], capture: Mapping[str, Any], hardening: bool) -> str:
+    if hardening:
+        return payload["blockers"][0]
+    return next(
+        (item["code"] for item in capture.get("findings", ()) if item["severity"] == "blocker"),
+        "plugin_build_blocked",
+    )
+
+
+def _project_plugin_receipt(
+    payload: Mapping[str, Any], capture: Mapping[str, Any], status: str, hardening: bool, code: str | None
+) -> Receipt:
+    receipt_id = "plugin-local-" + canonical_json_sha256(_json_payload(payload))
+    identity = capture.get("candidate")
     return Receipt(
-        receipt_id="plugin-local-" + canonical_json_sha256(_json_payload(payload)),
-        candidate=(
-            CandidateIdentity(
-                package_id=identity["package_id"],
-                source_revision=identity["source_revision"],
-                content_sha256=identity["content_sha256"],
-            )
-            if identity is not None
-            else None
-        ),
+        receipt_id=receipt_id,
+        candidate=_plugin_candidate(identity),
         lane="hardening" if hardening else "validation",
         status="blocked" if status == "blocked" else "pass",
         artifact_status=status,
         evidence=tuple(item["path"] for item in capture.get("files", ())),
-        blocker=Blocker(code=code, message="Local whole-plugin operation blocked.", evidence_refs=()) if code else None,
+        blocker=_plugin_blocker(code),
         payload=_freeze_payload(payload),
     )
+
+
+def _plugin_candidate(identity: Mapping[str, Any] | None) -> CandidateIdentity | None:
+    if identity is None:
+        return None
+    return CandidateIdentity(
+        package_id=identity["package_id"],
+        source_revision=identity["source_revision"],
+        content_sha256=identity["content_sha256"],
+    )
+
+
+def _plugin_blocker(code: str | None) -> Blocker | None:
+    return Blocker(code=code, message="Local whole-plugin operation blocked.", evidence_refs=()) if code else None

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import ClassVar, Literal, Self, get_args, get_origin
+from importlib import import_module
+from types import ModuleType
+from typing import ClassVar, Literal, Self, cast, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, ModelWrapValidatorHandler, model_validator
 from pydantic_core import TzInfo
@@ -12,211 +16,234 @@ from skills_sdk.models.inventory import _ContractModel
 from skills_sdk.models.packaging import PackageFileRole
 from skills_sdk.models.validation import ValidationSeverity
 
+# Resolve this closed model graph after its public models have loaded.
+_MATCHED_MODEL_NAMES = (
+    ("evaluation", "ScorerProfile"),
+    ("coverage", "ClaimCoverage"),
+    ("coverage", "CoverageClaim"),
+    ("coverage", "CoverageGap"),
+    ("coverage", "ScenarioCoveragePlan"),
+    ("evaluation_v2", "EvaluationReceiptV2"),
+    ("evaluation_v2", "ScenarioCaseResultV2"),
+    ("evaluation_v2", "ScenarioCaseV2"),
+    ("evaluation_v2", "ScenarioSetV2"),
+    ("matched_calibration", "MatchedCalibrationReceipt"),
+    ("matched_comparison", "MatchedCaseBinding"),
+    ("matched_comparison", "MatchedComparisonPlan"),
+    ("matched_comparison", "MatchedComparisonRubric"),
+    ("matched_comparison", "MatchedDimensionJudgment"),
+    ("matched_comparison", "MatchedLaneSpec"),
+    ("matched_comparison", "MatchedPairAssessment"),
+    ("matched_comparison", "MatchedRubricDimension"),
+    ("matched_comparison", "MatchedVariantJudgment"),
+    ("matched_execution", "MatchedExecutedPair"),
+    ("matched_execution", "MatchedExecutionReceipt"),
+    ("matched_feedback", "MatchedCloudRegressionReceipt"),
+    ("matched_feedback", "MatchedRegressionAssignment"),
+    ("matched_feedback", "MatchedRegressionReceipt"),
+    ("matched_handoff", "MatchedCloudExecutionReceipt"),
+    ("matched_handoff", "MatchedCloudHandoff"),
+    ("matched_plugin_calibration", "MatchedCalibrationTarget"),
+    ("matched_plugin_calibration", "MatchedVariantCalibrationBundle"),
+    ("matched_plugin_scope", "MatchedPluginCaseScope"),
+    ("matched_plugin_scope", "MatchedPluginScope"),
+    ("matched_policy", "MatchedCaseSummary"),
+    ("matched_policy", "MatchedLaneSummary"),
+    ("matched_policy", "MatchedRunBudget"),
+    ("matched_policy", "MatchedSelectionPolicy"),
+    ("observed_calibration", "CalibrationJudgeVerdict"),
+    ("observed_calibration", "HeldOutCalibrationProbe"),
+    ("observed_calibration", "ObservedCalibrationPlan"),
+    ("observed_calibration", "ObservedCalibrationProbeResult"),
+    ("observed_calibration", "ObservedCalibrationReceipt"),
+    ("package", "PackageCandidateIdentity"),
+    ("plugin", "PluginCapturedFile"),
+    ("plugin", "PluginPackageValidation"),
+    ("plugin", "PluginSkillBinding"),
+    ("plugin", "PluginValidationPolicy"),
+    ("plugin", "PortablePluginManifest"),
+    ("package", "SkillIdentity"),
+    ("packaging", "PackageManifestFile"),
+    ("packaging", "PackageReceiptBlocker"),
+    ("provider", "ProviderIdentityV2"),
+    ("provider_call", "TextProviderAdapterDescriptor"),
+    ("provider_execution", "ProviderExecutionBlocker"),
+    ("provider_execution", "ProviderExecutionRequest"),
+    ("safety", "PackageSafetyBlocker"),
+    ("scorer_quality", "ScorerCalibrationAppliedPolicy"),
+    ("scorer_quality", "ScorerJudgeParameters"),
+    ("selected_case", "SelectedCaseJudgeEvidence"),
+    ("validation", "SkillPackageFinding"),
+    ("validation", "SkillPackageValidation"),
+)
+_NATIVE_MODEL_NAMES = (
+    ("native_judge", "CodexNativeJudgeParameters"),
+    ("native_matched", "NativeMatchedCalibrationReceipt"),
+    ("native_matched", "NativeMatchedCalibrationTarget"),
+    ("native_matched", "NativeMatchedComparisonPlan"),
+    ("native_matched", "NativeMatchedLaneSpec"),
+    ("native_matched", "NativeMatchedPairAssessment"),
+    ("native_matched", "NativeMatchedVariantCalibrationBundle"),
+    ("observed_calibration", "NativeCalibrationPlan"),
+    ("observed_calibration", "NativeCalibrationReceipt"),
+)
+
+
+def _resolve_model_names(names: tuple[tuple[str, str], ...]) -> tuple[type[BaseModel], ...]:
+    modules: dict[str, ModuleType] = {}
+    models: list[type[BaseModel]] = []
+    for module, name in names:
+        if module not in modules:
+            modules[module] = import_module(f"skills_sdk.models.{module}")
+        models.append(getattr(modules[module], name))
+    return tuple(models)
+
 
 def _canonical_models() -> tuple[type[BaseModel], ...]:
-    """Resolve the fixed graph after model imports, without caller registration."""
-    from skills_sdk.models.coverage import ClaimCoverage, CoverageClaim, CoverageGap, ScenarioCoveragePlan
-    from skills_sdk.models.evaluation import ScorerProfile
-    from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2, ScenarioCaseResultV2, ScenarioCaseV2, ScenarioSetV2
-    from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
-    from skills_sdk.models.matched_comparison import (
-        MatchedCaseBinding,
-        MatchedComparisonPlan,
-        MatchedComparisonRubric,
-        MatchedDimensionJudgment,
-        MatchedLaneSpec,
-        MatchedPairAssessment,
-        MatchedRubricDimension,
-        MatchedVariantJudgment,
-    )
-    from skills_sdk.models.matched_execution import MatchedExecutedPair, MatchedExecutionReceipt
-    from skills_sdk.models.matched_feedback import (
-        MatchedCloudRegressionReceipt,
-        MatchedRegressionAssignment,
-        MatchedRegressionReceipt,
-    )
-    from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt, MatchedCloudHandoff
-    from skills_sdk.models.matched_plugin_calibration import (
-        MatchedCalibrationTarget,
-        MatchedVariantCalibrationBundle,
-    )
-    from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope, MatchedPluginScope
-    from skills_sdk.models.matched_policy import (
-        MatchedCaseSummary,
-        MatchedLaneSummary,
-        MatchedRunBudget,
-        MatchedSelectionPolicy,
-    )
-    from skills_sdk.models.observed_calibration import (
-        CalibrationJudgeVerdict,
-        HeldOutCalibrationProbe,
-        ObservedCalibrationPlan,
-        ObservedCalibrationProbeResult,
-        ObservedCalibrationReceipt,
-    )
-    from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity
-    from skills_sdk.models.packaging import PackageManifestFile, PackageReceiptBlocker
-    from skills_sdk.models.plugin import (
-        PluginCapturedFile,
-        PluginPackageValidation,
-        PluginSkillBinding,
-        PluginValidationPolicy,
-        PortablePluginManifest,
-    )
-    from skills_sdk.models.provider import ProviderIdentityV2
-    from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
-    from skills_sdk.models.provider_execution import ProviderExecutionBlocker, ProviderExecutionRequest
-    from skills_sdk.models.safety import PackageSafetyBlocker
-    from skills_sdk.models.scorer_quality import ScorerCalibrationAppliedPolicy, ScorerJudgeParameters
-    from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
-    from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation
-
-    return (
-        ScorerProfile,
-        ClaimCoverage,
-        CoverageClaim,
-        CoverageGap,
-        ScenarioCoveragePlan,
-        EvaluationReceiptV2,
-        ScenarioCaseResultV2,
-        ScenarioCaseV2,
-        ScenarioSetV2,
-        MatchedCalibrationReceipt,
-        MatchedCaseBinding,
-        MatchedComparisonPlan,
-        MatchedComparisonRubric,
-        MatchedDimensionJudgment,
-        MatchedLaneSpec,
-        MatchedPairAssessment,
-        MatchedRubricDimension,
-        MatchedVariantJudgment,
-        MatchedExecutedPair,
-        MatchedExecutionReceipt,
-        MatchedCloudRegressionReceipt,
-        MatchedRegressionAssignment,
-        MatchedRegressionReceipt,
-        MatchedCloudExecutionReceipt,
-        MatchedCloudHandoff,
-        MatchedCalibrationTarget,
-        MatchedVariantCalibrationBundle,
-        MatchedPluginCaseScope,
-        MatchedPluginScope,
-        MatchedCaseSummary,
-        MatchedLaneSummary,
-        MatchedRunBudget,
-        MatchedSelectionPolicy,
-        CalibrationJudgeVerdict,
-        HeldOutCalibrationProbe,
-        ObservedCalibrationPlan,
-        ObservedCalibrationProbeResult,
-        ObservedCalibrationReceipt,
-        PackageCandidateIdentity,
-        PluginCapturedFile,
-        PluginPackageValidation,
-        PluginSkillBinding,
-        PluginValidationPolicy,
-        PortablePluginManifest,
-        SkillIdentity,
-        PackageManifestFile,
-        PackageReceiptBlocker,
-        ProviderIdentityV2,
-        TextProviderAdapterDescriptor,
-        ProviderExecutionBlocker,
-        ProviderExecutionRequest,
-        PackageSafetyBlocker,
-        ScorerCalibrationAppliedPolicy,
-        ScorerJudgeParameters,
-        SelectedCaseJudgeEvidence,
-        SkillPackageFinding,
-        SkillPackageValidation,
-    )
+    return _resolve_model_names(_MATCHED_MODEL_NAMES)
 
 
 def _native_models() -> tuple[type[BaseModel], ...]:
-    """Extend only the native family; frozen numeric ingress stays unchanged."""
-    from skills_sdk.models.native_judge import CodexNativeJudgeParameters
-    from skills_sdk.models.native_matched import (
-        NativeMatchedCalibrationReceipt,
-        NativeMatchedCalibrationTarget,
-        NativeMatchedComparisonPlan,
-        NativeMatchedLaneSpec,
-        NativeMatchedPairAssessment,
-        NativeMatchedVariantCalibrationBundle,
-    )
-    from skills_sdk.models.observed_calibration import NativeCalibrationPlan, NativeCalibrationReceipt
-
-    return (
-        CodexNativeJudgeParameters,
-        NativeMatchedCalibrationReceipt,
-        NativeMatchedCalibrationTarget,
-        NativeMatchedComparisonPlan,
-        NativeMatchedLaneSpec,
-        NativeMatchedPairAssessment,
-        NativeMatchedVariantCalibrationBundle,
-        NativeCalibrationPlan,
-        NativeCalibrationReceipt,
-    )
+    return _resolve_model_names(_NATIVE_MODEL_NAMES)
 
 
 def _canonical_matched_input(value: object, *, work_limit: int = 4096, native: bool = False) -> object:
-    """Copy only bounded canonical members; never invoke a caller serializer."""
+    """Copy only bounded canonical members without invoking a caller serializer."""
     allowed = _canonical_models() + (_native_models() if native else ())
-    boolean_fields = {
-        name
-        for model in allowed
-        for name, field in model.model_fields.items()
-        if field.annotation is bool
-        or (get_origin(field.annotation) is Literal and all(type(item) is bool for item in get_args(field.annotation)))
-    }
-    active: set[int] = set()
-    remaining = work_limit
+    return _MatchedInputCopy(allowed, _matched_boolean_fields(allowed), work_limit).visit(value, 0)
 
-    def visit(item: object, depth: int) -> object:
-        nonlocal remaining
+
+def _matched_boolean_fields(models: tuple[type[BaseModel], ...]) -> set[str]:
+    return {
+        name
+        for model in models
+        for name, field_info in model.model_fields.items()
+        if _boolean_annotation(field_info.annotation)
+    }
+
+
+def _boolean_annotation(annotation: object) -> bool:
+    if annotation is bool:
+        return True
+    return get_origin(annotation) is Literal and all(type(item) is bool for item in get_args(annotation))
+
+
+@dataclass(slots=True)
+class _MatchedInputCopy:
+    allowed: tuple[type[BaseModel], ...]
+    boolean_fields: set[str]
+    remaining: int
+    active: set[int] = field(default_factory=set)
+
+    def visit(self, item: object, depth: int) -> object:
+        self.charge(depth)
         kind = type(item)
-        remaining -= 1
-        if remaining < 0 or depth > 32:
-            raise ValueError("matched input exceeds its nesting or work boundary")
-        if item is None or any(kind is scalar for scalar in (str, bool, int, float)):
+        if item is None or _primitive_kind(kind):
             return item
-        if type(item) is datetime:
-            if type(item.tzinfo) not in (type(None), timezone, TzInfo):
-                raise ValueError("matched timestamp requires a canonical fixed timezone")
-            return datetime.isoformat(item)
-        if kind is PackageFileRole or kind is ValidationSeverity:
-            return item.value
-        if not any(kind is canonical for canonical in (*allowed, dict, list, tuple)):
+        if kind is datetime:
+            return _timestamp_text(cast(datetime, item))
+        if _portable_enum_kind(kind):
+            return cast(PackageFileRole | ValidationSeverity, item).value
+        return self.visit_container(item, kind, depth)
+
+    def charge(self, depth: int) -> None:
+        self.remaining -= 1
+        if self.remaining < 0 or depth > 32:
+            raise ValueError("matched input exceeds its nesting or work boundary")
+
+    def visit_container(self, item: object, kind: type[object], depth: int) -> object:
+        sdk_model = _known_model_kind(kind, self.allowed)
+        if not sdk_model and not _canonical_container(kind):
             raise ValueError("matched input requires canonical dictionary mappings, SDK models, containers and scalars")
         identity = id(item)
-        if identity in active:
+        if identity in self.active:
             raise ValueError("matched input contains a cycle")
-        active.add(identity)
+        self.active.add(identity)
         try:
-            if any(kind is model for model in allowed):
-                fields, extras = item.__dict__, item.__pydantic_extra__
-                if type(fields) is not dict or (extras is not None and type(extras) is not dict):
-                    raise ValueError("matched model storage requires canonical dictionaries")
-                if len(fields) > remaining or any(type(key) is not str for key in fields):
-                    raise ValueError("matched model storage requires bounded string dictionary keys")
-                if any(key not in type(item).model_fields for key in fields) or extras:
-                    raise ValueError("copied matched models contain unknown fields")
-                return visit(fields, depth + 1)
-            if len(item) > remaining:
-                raise ValueError("matched input exceeds its work boundary")
-            if kind is dict:
-                if any(type(key) is not str for key in item):
-                    raise ValueError("matched input requires string dictionary keys")
-                if any(key in boolean_fields and type(member) is not bool for key, member in item.items()):
-                    raise ValueError("matched Boolean fields require exact Boolean values")
-                for key in ("package_id", "source_revision", "content_sha256", "code"):
-                    if key in item and (type(item[key]) is not str or item[key] != item[key].strip()):
-                        raise ValueError("matched identity and finding codes require canonical unpadded strings")
-                return {key: visit(member, depth + 1) for key, member in item.items()}
-            return [visit(member, depth + 1) for member in item]
+            return self.copy_members(item, kind, depth + 1, sdk_model)
         finally:
-            active.remove(identity)
+            self.active.remove(identity)
 
-    return visit(value, 0)
+    def copy_members(self, item: object, kind: type[object], depth: int, sdk_model: bool) -> object:
+        if sdk_model:
+            return self.visit(_raw_model_fields(cast(BaseModel, item), self.remaining), depth)
+        container = cast(dict[object, object] | list[object] | tuple[object, ...], item)
+        if len(container) > self.remaining:
+            raise ValueError("matched input exceeds its work boundary")
+        if kind is dict:
+            return self.copy_mapping(cast(dict[object, object], container), depth)
+        return [self.visit(member, depth) for member in container]
+
+    def copy_mapping(self, item: dict[object, object], depth: int) -> dict[object, object]:
+        _require_mapping_keys(item)
+        _require_exact_booleans(item, self.boolean_fields)
+        _require_unpadded_identity(item)
+        return {key: self.visit(member, depth) for key, member in item.items()}
+
+
+def _primitive_kind(kind: type[object]) -> bool:
+    return any(kind is scalar for scalar in (str, bool, int, float))
+
+
+def _timestamp_text(item: datetime) -> str:
+    if type(item.tzinfo) not in (type(None), timezone, TzInfo):
+        raise ValueError("matched timestamp requires a canonical fixed timezone")
+    return datetime.isoformat(item)
+
+
+def _portable_enum_kind(kind: type[object]) -> bool:
+    return kind is PackageFileRole or kind is ValidationSeverity
+
+
+def _canonical_container(kind: type[object]) -> bool:
+    return kind is dict or kind is list or kind is tuple
+
+
+def _known_model_kind(kind: type[object], allowed: tuple[type[BaseModel], ...]) -> bool:
+    return any(kind is model for model in allowed)
+
+
+def _raw_model_fields(item: BaseModel, remaining: int) -> dict[str, object]:
+    fields, extras = item.__dict__, item.__pydantic_extra__
+    if not _valid_storage_types(fields, extras):
+        raise ValueError("matched model storage requires canonical dictionaries")
+    if len(fields) > remaining or not _has_string_keys(fields):
+        raise ValueError("matched model storage requires bounded string dictionary keys")
+    if not _known_model_fields(item, fields, extras):
+        raise ValueError("copied matched models contain unknown fields")
+    return fields
+
+
+def _valid_storage_types(fields: object, extras: object) -> bool:
+    return type(fields) is dict and (extras is None or type(extras) is dict)
+
+
+def _has_string_keys(fields: Iterable[object]) -> bool:
+    return all(type(key) is str for key in fields)
+
+
+def _known_model_fields(item: BaseModel, fields: dict[str, object], extras: object) -> bool:
+    return all(key in type(item).model_fields for key in fields) and not extras
+
+
+def _require_mapping_keys(item: dict[object, object]) -> None:
+    if not _has_string_keys(item):
+        raise ValueError("matched input requires string dictionary keys")
+
+
+def _require_exact_booleans(item: dict[object, object], boolean_fields: set[str]) -> None:
+    if any(key in boolean_fields and type(member) is not bool for key, member in item.items()):
+        raise ValueError("matched Boolean fields require exact Boolean values")
+
+
+def _require_unpadded_identity(item: dict[object, object]) -> None:
+    for key in ("package_id", "source_revision", "content_sha256", "code"):
+        if key in item and not _exact_unpadded_string(item[key]):
+            raise ValueError("matched identity and finding codes require canonical unpadded strings")
+
+
+def _exact_unpadded_string(value: object) -> bool:
+    return type(value) is str and value == value.strip()
 
 
 class _MatchedContractModel(_ContractModel):

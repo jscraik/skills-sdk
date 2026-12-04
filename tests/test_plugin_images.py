@@ -105,12 +105,16 @@ def test_caller_warning_as_error_is_typed_and_recovers(monkeypatch: pytest.Monke
         return original(*args, **kwargs)
 
     monkeypatch.setattr(Image, "open", warned)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
-        with pytest.raises(ValueError, match="complete static image decoding"):
-            inspect_plugin_image("icon.png", payload)
+    _assert_decode_warning_blocks(payload, Image.DecompressionBombWarning)
     monkeypatch.undo()
     assert inspect_plugin_image("icon.png", payload) == ("png", 48.0, 48.0)
+
+
+def _assert_decode_warning_blocks(payload: bytes, warning: type[Warning]) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", warning)
+        with pytest.raises(ValueError, match="complete static image decoding"):
+            inspect_plugin_image("icon.png", payload)
 
 
 @pytest.mark.parametrize(
