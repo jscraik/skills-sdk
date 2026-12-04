@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -23,9 +24,67 @@ from skills_sdk.models.quality_workflow import (
 )
 from skills_sdk.models.scorer_quality import ScorerCalibrationMetrics, ScorerCalibrationReceipt, ScorerQualityReceipt
 
+_PROOF_FLAGS = (
+    "mutation_performed",
+    "network_used",
+    "execution_performed",
+    "release_ready",
+    "execution_authorized",
+    "evaluation_executed",
+    "promotion_authorized",
+    "external_authenticity_verified",
+)
+_OBSERVATION_FIELDS = ("calibration_plan", "calibration", "observation")
 
-def _native_quality_input(value: object) -> object:
-    """Reject native subclasses before shared quality normalization loses their class."""
+
+@dataclass(slots=True)
+class _NativeInputAudit:
+    pending: list[object]
+    seen: set[int] = field(default_factory=set)
+    audited: set[int] = field(default_factory=set)
+
+    def inspect(self) -> None:
+        while self.pending:
+            if len(self.seen) > 131072:
+                raise ValueError("native quality input exceeds its work boundary")
+            item = self.pending.pop()
+            if id(item) in self.seen:
+                continue
+            self.seen.add(id(item))
+            self.inspect_member(item)
+
+    def inspect_member(self, item: object) -> None:
+        _require_native_type(item)
+        if isinstance(item, (NativeCalibrationPlan, NativeCalibrationReceipt)):
+            self.audit_once(item)
+        if isinstance(item, BaseModel):
+            self.pending.append(item.__dict__)
+        elif isinstance(item, Mapping):
+            self.inspect_mapping(item)
+        elif isinstance(item, (list, tuple)):
+            self.pending.extend(item)
+
+    def inspect_mapping(self, item: Mapping[object, object]) -> None:
+        _require_false_proof_flags(item)
+        for name in _OBSERVATION_FIELDS:
+            if name in item:
+                self.audit_once(item[name])
+        self.pending.extend(item.values())
+
+    def audit_once(self, value: object) -> None:
+        identity = id(value)
+        if identity not in self.audited:
+            _audit_copied_members(value)
+            self.audited.add(identity)
+
+
+def _require_false_proof_flags(item: Mapping[object, object]) -> None:
+    for name in _PROOF_FLAGS:
+        if name in item and item[name] is not False:
+            raise ValueError("native quality proof flags require literal false")
+
+
+def _require_native_type(item: object) -> None:
     canonical = (
         CodexNativeJudgeParameters,
         NativeCalibrationPlan,
@@ -36,46 +95,13 @@ def _native_quality_input(value: object) -> object:
         NativeLocalQualityStage,
         NativeLocalCheckResult,
     )
-    pending, seen = [value], set()
-    audited: set[int] = set()
+    if isinstance(item, canonical) and type(item) not in canonical:
+        raise ValueError("native quality requires canonical SDK native models")
 
-    def audit_once(item: object) -> None:
-        if id(item) not in audited:
-            _audit_copied_members(item)
-            audited.add(id(item))
 
-    while pending:
-        if len(seen) > 131072:
-            raise ValueError("native quality input exceeds its work boundary")
-        item = pending.pop()
-        if id(item) in seen:
-            continue
-        seen.add(id(item))
-        if isinstance(item, canonical) and type(item) not in canonical:
-            raise ValueError("native quality requires canonical SDK native models")
-        if isinstance(item, (NativeCalibrationPlan, NativeCalibrationReceipt)):
-            audit_once(item)
-        if isinstance(item, BaseModel):
-            pending.append(item.__dict__)
-        elif isinstance(item, Mapping):
-            for name in (
-                "mutation_performed",
-                "network_used",
-                "execution_performed",
-                "release_ready",
-                "execution_authorized",
-                "evaluation_executed",
-                "promotion_authorized",
-                "external_authenticity_verified",
-            ):
-                if name in item and item[name] is not False:
-                    raise ValueError("native quality proof flags require literal false")
-            for name in ("calibration_plan", "calibration", "observation"):
-                if name in item:
-                    audit_once(item[name])
-            pending.extend(item.values())
-        elif isinstance(item, (list, tuple)):
-            pending.extend(item)
+def _native_quality_input(value: object) -> object:
+    """Reject native subclasses before shared quality normalization loses their class."""
+    _NativeInputAudit([value]).inspect()
     return LocalCheckRequestV2.inputs_are_revalidated(value)
 
 
@@ -105,34 +131,56 @@ class NativeScorerQualityReceipt(ScorerQualityReceipt):
 
     @model_validator(mode="after")
     def native_declaration_is_complete(self) -> Self:
-        if self.status == "pass" and (
-            self.parameters is None
-            or self.scorer_type is None
-            or len(self.calibration_probe_ids) != self.calibration_probe_count
-            or len(set(self.calibration_probe_ids)) != self.calibration_probe_count
-            or len(self.calibration_expected_labels) != self.calibration_probe_count
-        ):
+        if self.status == "pass" and not self._complete_native_settings():
             raise ValueError("native scorer declaration requires exact unique probe IDs and native settings")
         return self
+
+    def _complete_native_settings(self) -> bool:
+        return self.parameters is not None and self.scorer_type is not None and self._probes_complete()
+
+    def _probes_complete(self) -> bool:
+        return (
+            len(self.calibration_probe_ids) == self.calibration_probe_count
+            and len(set(self.calibration_probe_ids)) == self.calibration_probe_count
+            and len(self.calibration_expected_labels) == self.calibration_probe_count
+        )
 
 
 def require_native_declaration(plan: NativeCalibrationPlan, declaration: ScorerQualityReceipt) -> None:
     """Require the candidate's declared scorer, settings and ordered held-out IDs."""
-    if (
-        not isinstance(declaration, NativeScorerQualityReceipt)
-        or declaration.status != "pass"
-        or declaration.candidate != plan.candidate
-        or declaration.parameters != plan.parameters
-        or declaration.scorer_id != plan.scorer.scorer_id
-        or declaration.scorer_version_or_digest != plan.scorer.version_or_digest
-        or declaration.pass_threshold != plan.policy.threshold
-        or declaration.calibration_probe_ids != plan.scorer.calibration_probe_ids
-        or tuple(probe.expected_label for probe in plan.probes) != declaration.calibration_expected_labels
-        or declaration.scorer_type != plan.scorer.scorer_type
-        or not plan.scorer.deterministic_checks_first
-        or len(plan.probes) < 6
-    ):
+    if not _matches_declaration(plan, declaration):
         raise ValueError("native observation differs from declared scorer or coverage")
+
+
+def _matches_declaration(plan: NativeCalibrationPlan, declaration: ScorerQualityReceipt) -> bool:
+    if not isinstance(declaration, NativeScorerQualityReceipt) or declaration.status != "pass":
+        return False
+    return _matches_scorer_identity(plan, declaration) and _matches_probe_declaration(plan, declaration)
+
+
+def _matches_scorer_identity(plan: NativeCalibrationPlan, declaration: NativeScorerQualityReceipt) -> bool:
+    if declaration.candidate != plan.candidate or declaration.parameters != plan.parameters:
+        return False
+    return (
+        declaration.scorer_id == plan.scorer.scorer_id
+        and declaration.scorer_version_or_digest == plan.scorer.version_or_digest
+        and declaration.pass_threshold == plan.policy.threshold
+    )
+
+
+def _matches_probe_declaration(plan: NativeCalibrationPlan, declaration: NativeScorerQualityReceipt) -> bool:
+    if declaration.calibration_probe_ids != plan.scorer.calibration_probe_ids:
+        return False
+    labels = tuple(probe.expected_label for probe in plan.probes)
+    return labels == declaration.calibration_expected_labels and _matches_score_policy(plan, declaration)
+
+
+def _matches_score_policy(plan: NativeCalibrationPlan, declaration: NativeScorerQualityReceipt) -> bool:
+    return (
+        declaration.scorer_type == plan.scorer.scorer_type
+        and plan.scorer.deterministic_checks_first
+        and len(plan.probes) >= 6
+    )
 
 
 class NativeScorerCalibrationReceipt(ScorerCalibrationReceipt):
@@ -150,24 +198,46 @@ class NativeScorerCalibrationReceipt(ScorerCalibrationReceipt):
 
     @model_validator(mode="after")
     def summary_binds_observation(self) -> Self:
-        if self.status != "pass":
-            return self
-        observed = self.observation
-        if observed is None or observed.status != "pass" or observed.plan is None or len(observed.plan.probes) < 6:
-            raise ValueError("native quality requires a complete native observation")
-        plan = observed.plan
-        if (
-            self.candidate != plan.candidate
-            or self.parameters != plan.parameters
-            or self.scorer_id != plan.scorer.scorer_id
-            or self.scorer_version_or_digest != plan.scorer.version_or_digest
-            or self.prompt_version != plan.assertion_contract_sha256
-            or self.effective_policy != plan.policy
-            or self.example_count != len(observed.results)
-            or self.confusion_matrix != native_calibration_matrix(observed)
-        ):
-            raise ValueError("native summary must retain exact observation bindings")
+        if self.status == "pass":
+            observed = _passing_native_observation(self.observation)
+            if not _native_summary_matches(self, observed):
+                raise ValueError("native summary must retain exact observation bindings")
         return self
+
+
+def _passing_native_observation(observation: NativeCalibrationReceipt | None) -> NativeCalibrationReceipt:
+    if observation is None or not _complete_native_observation(observation):
+        raise ValueError("native quality requires a complete native observation")
+    return observation
+
+
+def _complete_native_observation(observation: NativeCalibrationReceipt) -> bool:
+    return observation.status == "pass" and observation.plan is not None and len(observation.plan.probes) >= 6
+
+
+def _native_summary_matches(summary: NativeScorerCalibrationReceipt, observed: NativeCalibrationReceipt) -> bool:
+    plan = observed.plan
+    assert plan is not None
+    return (
+        _matches_native_plan(summary, plan)
+        and summary.example_count == len(observed.results)
+        and summary.confusion_matrix == native_calibration_matrix(observed)
+    )
+
+
+def _matches_native_plan(summary: NativeScorerCalibrationReceipt, plan: NativeCalibrationPlan) -> bool:
+    if summary.candidate != plan.candidate or summary.parameters != plan.parameters:
+        return False
+    return _matches_native_plan_receipt(summary, plan)
+
+
+def _matches_native_plan_receipt(summary: NativeScorerCalibrationReceipt, plan: NativeCalibrationPlan) -> bool:
+    return (
+        summary.scorer_id == plan.scorer.scorer_id
+        and summary.scorer_version_or_digest == plan.scorer.version_or_digest
+        and summary.prompt_version == plan.assertion_contract_sha256
+        and summary.effective_policy == plan.policy
+    )
 
 
 class NativeLocalCheckRequest(LocalCheckRequestV2):
@@ -226,12 +296,20 @@ class NativeLocalCheckResult(LocalCheckResultV2):
         if self.request is not None:
             for stage in self.stages:
                 if isinstance(stage.receipt, NativeScorerCalibrationReceipt):
-                    observed = stage.receipt.observation
-                    if observed != self.request.calibration:
-                        raise ValueError("native quality requires its exact selected calibration observation")
-                    if stage.passed():
-                        if observed is None or observed.plan != self.request.calibration_plan:
-                            raise ValueError("native quality requires its exact frozen calibration plan")
-                        declared = next(item.receipt for item in self.stages if item.name == "scorer-quality")
-                        require_native_declaration(self.request.calibration_plan, declared)
+                    self._require_selected_calibration(self.request, stage)
         return self
+
+    def _require_selected_calibration(self, request: NativeLocalCheckRequest, stage: NativeLocalQualityStage) -> None:
+        receipt = stage.receipt
+        assert isinstance(receipt, NativeScorerCalibrationReceipt)
+        observed = receipt.observation
+        if observed != request.calibration:
+            raise ValueError("native quality requires its exact selected calibration observation")
+        if stage.passed():
+            self._require_frozen_plan(request, observed)
+
+    def _require_frozen_plan(self, request: NativeLocalCheckRequest, observed: NativeCalibrationReceipt | None) -> None:
+        if observed is None or observed.plan != request.calibration_plan:
+            raise ValueError("native quality requires its exact frozen calibration plan")
+        declared = next(item.receipt for item in self.stages if item.name == "scorer-quality")
+        require_native_declaration(request.calibration_plan, declared)

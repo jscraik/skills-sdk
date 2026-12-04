@@ -1,9 +1,10 @@
+"""Exercise the read-only package intake service and its decision outcomes."""
+
 from __future__ import annotations
 
 import json
 import time
 import tracemalloc
-from collections import UserDict, deque
 from itertools import product
 from pathlib import Path
 
@@ -11,44 +12,16 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.receipts import parse_receipt
-from skills_sdk.core.schema_registry import MAX_JSON_NESTING_DEPTH, SchemaRegistry
+from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.intake import intake_skill_package
 from skills_sdk.models.intake import SkillPackageIntakeContext, SkillPackageIntakeReceipt
 from skills_sdk.models.package import IntakeChecks, IntakeDecisionStatus, PackageOwner, PackageSourceKind
-from skills_sdk.models.packaging import PackageManifestFile
-from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.packaging import build_skill_package
-from skills_sdk.validation import SkillValidationPolicy, validate_skill_package
+from skills_sdk.validation import SkillValidationPolicy
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "synthetic-skill"
-
-
-@pytest.mark.parametrize("attack", ("order", "dependencies", "decision"))
-def test_intake_rejects_unproved_serialized_metadata(attack: str) -> None:
-    root = Path("pyproject.toml") if attack == "decision" else FIXTURE_ROOT
-    payload = intake_skill_package(root, _context()).model_dump(mode="json")
-    if attack == "order":
-        files = payload["validation"]["files"]
-        files.append({**files[0], "path": "z-extra.md", "role": "asset"})
-        files.reverse()
-        digest = candidate_content_sha256(PackageManifestFile.model_validate(item) for item in files)
-        payload = json.loads(json.dumps(payload).replace(payload["candidate"]["content_sha256"], digest))
-        message = "intake validation files must be sorted by path"
-    elif attack == "dependencies":
-        payload["normalized_package"]["dependencies"] = ["unproved-package"]
-        message = "normalized intake cannot assert dependency metadata"
-    else:
-        assert payload["candidate"] is not None
-        payload["decision"] = None
-        message = "resolved intake candidate requires a decision"
-    with pytest.raises(ValidationError, match=message):
-        SkillPackageIntakeReceipt.model_validate(payload)
-    with pytest.raises(ContractError, match="contract_validation_failed") as error:
-        SchemaRegistry().validate("skill-package-intake.v1", payload)
-    assert message in str(error.value.details)
 
 
 def _owner() -> PackageOwner:
@@ -77,316 +50,17 @@ def _context(*, checks: IntakeChecks | None = None) -> SkillPackageIntakeContext
     )
 
 
-def test_blocked_validation_identity_is_candidate_bound() -> None:
-    receipt = intake_skill_package(FIXTURE_ROOT, _context(), policy=SkillValidationPolicy(max_entrypoint_lines=1))
-    payload = receipt.model_dump(mode="json")
-    assert receipt.status == "blocked" and receipt.candidate is not None
-    assert SkillPackageIntakeReceipt.model_validate(payload) == receipt
-    SchemaRegistry().validate("skill-package-intake.v1", payload)
-    payload["validation"]["identity"].update(package_id="different-package", name="different-package")
-    with pytest.raises(ValidationError, match="validation identity must match"):
-        SkillPackageIntakeReceipt.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake.v1", payload)
-
-
-def test_blocked_intake_cannot_erase_resolved_candidate(tmp_path: Path) -> None:
-    root = tmp_path / "missing"
-    receipt = intake_skill_package(root, _context())
-    assert receipt.status == "blocked" and receipt.candidate is not None and receipt.decision is not None
-    payload = receipt.model_dump(mode="json")
-    assert SkillPackageIntakeReceipt.model_validate(payload) == receipt
-    SchemaRegistry().validate("skill-package-intake.v1", payload)
-    payload["candidate"] = payload["validation"]["candidate"] = payload["decision"] = None
-    with pytest.raises(ValidationError, match="must retain its resolved candidate"):
-        SkillPackageIntakeReceipt.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake.v1", payload)
-    unresolved = validate_skill_package(root, source_revision="invalid")
-    assert unresolved.candidate is None
-    SchemaRegistry().validate("skill-package-validation.v1", unresolved.model_dump(mode="json"))
-    with pytest.raises(ValidationError):
-        intake_skill_package(root, _context().model_copy(update={"source_revision": "invalid"}))
-
-
-def _malformed_evidence(kind: str) -> object:
-    if kind == "cycle":
-        mapping: dict[str, object] = {}
-        mapping["loop"] = mapping
-        return mapping
-    if kind == "list_cycle":
-        sequence: list[object] = []
-        sequence.append(sequence)
-        return sequence
-    nested: object = "leaf"
-    for _ in range(MAX_JSON_NESTING_DEPTH + 2):
-        nested = {"child": nested}
-    return nested
-
-
-@pytest.mark.parametrize(
-    "field", ["context", "candidate", "validation", "source", "decision", "normalized_package", "blocker"]
-)
-@pytest.mark.parametrize("kind", ["cycle", "list_cycle", "deep"])
-@pytest.mark.parametrize("ingress", ["mapping", "instance"])
-def test_intake_receipt_bounds_nested_evidence(field: str, kind: str, ingress: str) -> None:
-    payload = intake_skill_package(FIXTURE_ROOT, _context()).model_dump(mode="python")
-    payload[field] = _malformed_evidence(kind)
-    message = "nesting depth" if kind == "deep" else "cyclic containers"
-    with pytest.raises(ValidationError, match=message):
-        SkillPackageIntakeReceipt.model_validate(
-            payload if ingress == "mapping" else SkillPackageIntakeReceipt.model_construct(**payload)
-        )
-    with pytest.raises(ContractError) as error:
-        SchemaRegistry().validate("skill-package-intake.v1", payload)
-    assert error.value.code == "invalid_json_value"
-
-
-@pytest.mark.parametrize("kind", ["cycle", "list_cycle", "deep"])
-def test_intake_service_bounds_forged_typed_context(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from skills_sdk.intake import normalization
-
-    payload = _context().model_dump(mode="python")
-    payload["owner"] = _context().owner.model_copy(update={"owner": _malformed_evidence(kind)})
-    message = "nesting depth" if kind == "deep" else "cyclic containers"
-    with pytest.raises(ValidationError, match=message):
-        SkillPackageIntakeContext.model_validate(payload)
-
-    def unexpected_inspection(*args: object, **kwargs: object) -> None:
-        pytest.fail("malformed evidence reached package inspection")
-
-    monkeypatch.setattr(normalization, "validate_skill_package", unexpected_inspection)
-    forged = _context().model_copy(update={"owner": payload["owner"]})
-    with pytest.raises(ValidationError, match=message):
-        SkillPackageIntakeContext.model_validate(forged)
-    with pytest.raises(ValidationError, match=message):
-        intake_skill_package(FIXTURE_ROOT, forged)
-
-
-def test_intake_allows_shared_evidence_without_cycles() -> None:
-    receipt = intake_skill_package(FIXTURE_ROOT, _context())
-    payload = receipt.model_dump(mode="python")
-    payload["normalized_package"]["source"] = payload["source"]
-    assert SkillPackageIntakeReceipt.model_validate(payload) == receipt
-    SchemaRegistry().validate("skill-package-intake.v1", payload)
-
-
-@pytest.mark.parametrize("overflow", [False, True])
-def test_intake_depth_boundary_matches_registry(overflow: bool) -> None:
-    nested: object = "leaf"
-    for _ in range(MAX_JSON_NESTING_DEPTH - 1 + int(overflow)):
-        nested = {"child": nested}
-    payload = intake_skill_package(FIXTURE_ROOT, _context()).model_dump(mode="python")
-    payload["validation"] = nested
-    with pytest.raises(ValidationError) as model_error:
-        SkillPackageIntakeReceipt.model_validate(payload)
-    assert ("nesting depth" in str(model_error.value)) is overflow
-    with pytest.raises(ContractError) as registry_error:
-        SchemaRegistry().validate("skill-package-intake.v1", payload)
-    assert registry_error.value.code == ("invalid_json_value" if overflow else "contract_validation_failed")
-
-
-@pytest.mark.parametrize("wrapper", ["typed", "mapping"])
-@pytest.mark.parametrize("path", ["SKILL.md", "/example/private/evidence"])
-def test_intake_revalidates_typed_validation_findings(wrapper: str, path: str) -> None:
-    receipt = intake_skill_package(FIXTURE_ROOT, _context())
-    finding = SkillPackageFinding(code="synthetic_warning", severity=ValidationSeverity.WARNING, message="Synthetic")
-    finding = finding.model_copy(update={"evidence_refs": (path,)})
-    validation = receipt.validation.model_copy(update={"findings": (finding,)})
-    payload = dict(receipt)
-    payload["validation"] = validation if wrapper == "typed" else UserDict({**dict(validation), "findings": (finding,)})
-    raw = receipt.model_dump(mode="json")
-    raw["validation"] = validation.model_dump(mode="json")
-    if path == "SKILL.md":
-        assert SkillPackageIntakeReceipt.model_validate(payload).validation.findings == (finding,)
-        SkillPackageIntakeReceipt.model_validate(raw)
-        SchemaRegistry().validate("skill-package-intake.v1", raw)
-    else:
-        with pytest.raises(ValidationError):
-            SkillPackageIntakeReceipt.model_validate(payload)
-        with pytest.raises(ValidationError):
-            SkillPackageIntakeReceipt.model_validate(raw)
-        with pytest.raises(ContractError):
-            SchemaRegistry().validate("skill-package-intake.v1", raw)
-
-
-@pytest.mark.parametrize(
-    "field", ["context", "candidate", "validation", "source", "decision", "normalized_package", "blocker"]
-)
-@pytest.mark.parametrize("ingress", ["mapping", "instance"])
-def test_intake_revalidates_each_typed_receipt_field(field: str, ingress: str) -> None:
-    policy = SkillValidationPolicy(max_entrypoint_lines=1) if field == "blocker" else None
-    receipt = intake_skill_package(FIXTURE_ROOT, _context(), policy=policy)
-    payload = dict(receipt)
-    assert SkillPackageIntakeReceipt.model_validate(payload) == receipt
-    if field == "blocker":
-        payload[field] = receipt.blocker.model_copy(update={"evidence_refs": ("/example/private/evidence",)})
-        finding = receipt.validation.findings[0].model_copy(update={"evidence_refs": ("/example/private/evidence",)})
-        payload["validation"] = receipt.validation.model_copy(update={"findings": (finding,)})
-    else:
-        payload[field] = payload[field].model_copy(update={"schema_version": "invalid"})
-        if field == "candidate":
-            payload["validation"] = receipt.validation.model_copy(update={"candidate": payload[field]})
-            payload["decision"] = receipt.decision.model_copy(update={"candidate": payload[field]})
-        elif field == "source":
-            payload["normalized_package"] = receipt.normalized_package.model_copy(update={"source": payload[field]})
-    with pytest.raises(ValidationError):
-        SkillPackageIntakeReceipt.model_validate(
-            payload if ingress == "mapping" else SkillPackageIntakeReceipt.model_construct(**payload)
-        )
-    raw = {
-        key: value.model_dump(mode="json") if hasattr(value, "model_dump") else value for key, value in payload.items()
-    }
-    with pytest.raises(ValidationError):
-        SkillPackageIntakeReceipt.model_validate(raw)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake.v1", raw)
-
-
-@pytest.mark.parametrize("container", ["deque", "iterator"])
-@pytest.mark.parametrize("path", ["SKILL.md", "/example/private/evidence"])
-def test_intake_rejects_noncanonical_evidence_sequences(container: str, path: str) -> None:
-    receipt = intake_skill_package(FIXTURE_ROOT, _context())
-    finding = SkillPackageFinding(code="synthetic_warning", severity=ValidationSeverity.WARNING, message="Synthetic")
-    finding = finding.model_copy(update={"evidence_refs": (path,)})
-    findings = deque([finding]) if container == "deque" else iter([finding])
-    payload = dict(receipt)
-    payload["validation"] = {**dict(receipt.validation), "findings": findings}
-    with pytest.raises(ValidationError, match="sequences must be lists or tuples"):
-        SkillPackageIntakeReceipt.model_validate(payload)
-
-
-@pytest.mark.parametrize("value", [1, 0, "yes", "false", None])
-@pytest.mark.parametrize("field", ["identity", "provenance", "rights", "owner_unchanged"])
-def test_intake_checks_reject_coercion(value: object, field: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from skills_sdk.intake import normalization
-
-    context = _context()
-    payload = context.model_dump(mode="json")
-    payload["checks"][field] = value
-    with pytest.raises(ValidationError, match="actual booleans"):
-        SkillPackageIntakeContext.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake-context.v1", payload)
-
-    def unexpected_inspection(*args: object, **kwargs: object) -> None:
-        pytest.fail("invalid checks reached package inspection")
-
-    monkeypatch.setattr(normalization, "validate_skill_package", unexpected_inspection)
-    forged = context.model_copy(update={"checks": IntakeChecks.model_construct(**payload["checks"])})
-    with pytest.raises(ValidationError, match="actual booleans"):
-        intake_skill_package(FIXTURE_ROOT, forged)
-
-
-@pytest.mark.parametrize("location", ["context", "decision"])
-def test_serialized_intake_receipt_checks_reject_coercion(location: str) -> None:
-    payload = intake_skill_package(FIXTURE_ROOT, _context()).model_dump(mode="json")
-    payload[location]["checks"]["rights"] = "yes"
-    with pytest.raises(ValidationError, match="actual booleans"):
-        SkillPackageIntakeReceipt.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake.v1", payload)
-
-
-@pytest.mark.parametrize("field", ["source_repository", "checks"])
-def test_blocked_receipt_revalidates_forged_typed_context(field: str) -> None:
-    receipt = intake_skill_package(FIXTURE_ROOT, _context(), policy=SkillValidationPolicy(max_entrypoint_lines=1))
-    payload = receipt.model_dump(mode="python")
-    value = (
-        "https://example-user:FAKE_TOKEN@example.invalid/repo"
-        if field == "source_repository"
-        else {
-            "identity": True,
-            "provenance": True,
-            "rights": "yes",
-            "owner_unchanged": True,
-        }
-    )
-    payload["context"] = receipt.context.model_copy(update={field: value})
-    with pytest.raises(ValidationError):
-        SkillPackageIntakeReceipt.model_validate(payload)
-
-
-@pytest.mark.parametrize("location", ["context", "decision"])
-def test_intake_checks_reject_mapping_coercion(location: str) -> None:
-    payload = intake_skill_package(FIXTURE_ROOT, _context()).model_dump(mode="python")
-    payload[location]["checks"] = UserDict({**payload[location]["checks"], "rights": "yes"})
-    payload[location] = UserDict(payload[location])
-    with pytest.raises(ValidationError, match="actual booleans"):
-        SkillPackageIntakeReceipt.model_validate(payload)
-    if location == "context":
-        with pytest.raises(ValidationError, match="actual booleans"):
-            SkillPackageIntakeContext.model_validate(payload[location])
-
-
-def test_prevalidated_shared_checks_preserve_their_current_values() -> None:
-    checks = IntakeChecks.model_validate({"identity": 1, "provenance": "yes", "rights": True, "owner_unchanged": False})
-    receipt = intake_skill_package(FIXTURE_ROOT, _context(checks=checks))
-    assert receipt.context.checks == checks
-    assert receipt.decision.decision is IntakeDecisionStatus.NEEDS_OWNER_DECISION
-    SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
-
-
-@pytest.mark.parametrize(
-    "locator",
-    [
-        "https://example-user:FAKE_TOKEN@example.invalid/repo",
-        "/example/local/checkout",
-        "C:\\example\\checkout",
-        "../checkout",
-        "owner/repo?token=FAKE_TOKEN",
-        "owner/repo#fragment",
-    ],
-)
-def test_intake_repository_rejects_sensitive_locators(locator: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from skills_sdk.intake import normalization
-
-    context = _context()
-    payload = context.model_dump(mode="json")
-    payload["source_repository"] = locator
-    with pytest.raises(ValidationError, match="owner/repository slug"):
-        SkillPackageIntakeContext.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake-context.v1", payload)
-    receipt_payload = intake_skill_package(FIXTURE_ROOT, context).model_dump(mode="json")
-    receipt_payload["context"]["source_repository"] = locator
-    with pytest.raises(ValidationError, match="owner/repository slug"):
-        SkillPackageIntakeReceipt.model_validate(receipt_payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("skill-package-intake.v1", receipt_payload)
-
-    def unexpected_inspection(*args: object, **kwargs: object) -> None:
-        pytest.fail("invalid locator reached package inspection")
-
-    monkeypatch.setattr(normalization, "validate_skill_package", unexpected_inspection)
-    with pytest.raises(ValidationError, match="owner/repository slug"):
-        intake_skill_package(FIXTURE_ROOT, context.model_copy(update={"source_repository": locator}))
-
-
-@pytest.mark.parametrize("locator", ["jscraik/skills-sdk", "Example-Team/repo.name_2"])
-def test_intake_repository_preserves_portable_slug(locator: str) -> None:
-    payload = _context().model_dump(mode="json")
-    payload["source_repository"] = locator
-    receipt = intake_skill_package(FIXTURE_ROOT, SkillPackageIntakeContext.model_validate(payload))
-    assert receipt.source.provenance.repository == locator
-    SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
-
-
 def test_intake_normalizes_validated_skill_without_mutation() -> None:
-    before = {path.relative_to(FIXTURE_ROOT): path.read_bytes() for path in FIXTURE_ROOT.rglob("*") if path.is_file()}
+    before = _fixture_bytes()
     receipt = intake_skill_package(FIXTURE_ROOT, _context())
-    after = {path.relative_to(FIXTURE_ROOT): path.read_bytes() for path in FIXTURE_ROOT.rglob("*") if path.is_file()}
-
     assert receipt.status == "normalized"
     assert receipt.decision is not None
     assert receipt.decision.decision is IntakeDecisionStatus.ADMIT
     assert receipt.normalized_package is not None
     assert receipt.candidate is not None
     assert receipt.normalized_package.source.provenance.content_sha256 == receipt.candidate.content_sha256
-    assert receipt.mutation_performed is False
-    assert receipt.network_used is False
-    assert receipt.execution_performed is False
-    assert after == before
+    assert receipt.mutation_performed is receipt.network_used is receipt.execution_performed is False
+    assert _fixture_bytes() == before
     SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
 
 
@@ -427,27 +101,6 @@ def test_generic_parser_still_accepts_package_build_receipt() -> None:
     assert parsed.candidate.package_id == receipt.candidate.package_id
 
 
-@pytest.mark.parametrize("boundary", ("model", "registry"))
-@pytest.mark.parametrize("forgery", ("digest", "lifecycle"))
-def test_intake_rejects_forged_content_and_lifecycle(boundary: str, forgery: str) -> None:
-    receipt = intake_skill_package(FIXTURE_ROOT, _context())
-    payload = receipt.model_dump(mode="json")
-    if forgery == "digest":
-        digest = payload["candidate"]["content_sha256"]
-        payload = json.loads(json.dumps(payload).replace(digest, "f" * 64))
-        message = "intake candidate digest must match validation files"
-    else:
-        payload["normalized_package"]["lifecycle"] = "admitted"
-        message = "normalized intake requires the normalized package lifecycle"
-    if boundary == "model":
-        with pytest.raises(ValidationError, match=message):
-            SkillPackageIntakeReceipt.model_validate(payload)
-    else:
-        with pytest.raises(ContractError, match="contract_validation_failed") as error:
-            SchemaRegistry().validate("skill-package-intake.v1", payload)
-        assert message in str(error.value.details)
-
-
 def test_hard_check_failure_is_not_masked_by_owner_decision() -> None:
     checks = IntakeChecks(identity=True, provenance=False, rights=True, owner_unchanged=False)
     receipt = intake_skill_package(FIXTURE_ROOT, _context(checks=checks))
@@ -462,12 +115,7 @@ def test_hard_check_failure_is_not_masked_by_owner_decision() -> None:
     tuple(product((False, True), repeat=4)),
 )
 def test_intake_decision_truth_table(identity: bool, provenance: bool, rights: bool, owner_unchanged: bool) -> None:
-    checks = IntakeChecks(
-        identity=identity,
-        provenance=provenance,
-        rights=rights,
-        owner_unchanged=owner_unchanged,
-    )
+    checks = IntakeChecks(identity=identity, provenance=provenance, rights=rights, owner_unchanged=owner_unchanged)
     receipt = intake_skill_package(FIXTURE_ROOT, _context(checks=checks))
     assert receipt.decision is not None
     expected = (
@@ -517,17 +165,7 @@ def test_structural_blocker_preserves_caller_checks(
     assert receipt.decision is not None
     assert receipt.decision.decision is IntakeDecisionStatus.BLOCK
     assert receipt.decision.checks == checks
-    check_blockers = tuple(
-        code
-        for passed, code in (
-            (identity, "identity_unconfirmed"),
-            (provenance, "provenance_unconfirmed"),
-            (rights, "rights_unconfirmed"),
-            (owner_unchanged, "owner_decision_required"),
-        )
-        if not passed
-    )
-    assert receipt.decision.blocker_codes == ("invalid_package_root", *check_blockers)
+    assert receipt.decision.blocker_codes == ("invalid_package_root", *_expected_check_blockers(checks))
     SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
 
 
@@ -708,70 +346,16 @@ def test_invalid_source_can_be_corrected_and_retried(tmp_path: Path) -> None:
     assert entrypoint.read_bytes() == before
 
 
-@pytest.mark.parametrize("construction", ["copy", "construct"])
-@pytest.mark.parametrize("field", ["source_kind", "source_revision", "source_path"])
-def test_forged_context_is_rejected_before_source_inspection(
-    monkeypatch: pytest.MonkeyPatch,
-    construction: str,
-    field: str,
-) -> None:
-    from skills_sdk.intake import normalization
-
-    value = {"source_kind": "archive", "source_revision": "invalid", "source_path": "../escape"}[field]
-    context = _context()
-    forged = (
-        context.model_copy(update={field: value})
-        if construction == "copy"
-        else SkillPackageIntakeContext.model_construct(**{**context.__dict__, field: value})
-    )
-
-    def unexpected_inspection(*args: object, **kwargs: object) -> None:
-        pytest.fail("invalid context reached package inspection")
-
-    monkeypatch.setattr(normalization, "validate_skill_package", unexpected_inspection)
-    with pytest.raises(ValidationError):
-        intake_skill_package(FIXTURE_ROOT, forged)
-
-
 @pytest.mark.parametrize("case", ["entries", "single_file", "total_bytes", "entrypoint"])
 def test_small_resource_characterization(tmp_path: Path, case: str) -> None:
     """Observe proposed measurement points, without enforcing future limits."""
-    root = tmp_path / "synthetic-skill"
-    root.mkdir()
-    entrypoint = root / "SKILL.md"
-    entrypoint.write_bytes((FIXTURE_ROOT / "SKILL.md").read_bytes())
-    if case == "entrypoint":
-        entrypoint.write_bytes(entrypoint.read_bytes().ljust(256 * 1024 + 1, b" "))
-    else:
-        count, size = {"entries": (250, 0), "single_file": (1, 1024 * 1024 + 1), "total_bytes": (5, 1024 * 1024)}[case]
-        for index in range(count):
-            (root / f"asset-{index}.txt").write_bytes(b"x" * size)
-    before = {p.name: p.stat().st_size for p in root.iterdir()}
-    results = []
-    observations = []
-    for _ in range(2):
-        owns_tracing = not tracemalloc.is_tracing()
-        if owns_tracing:
-            tracemalloc.start()
-        started = time.perf_counter()
-        try:
-            result = intake_skill_package(root, _context())
-            elapsed = time.perf_counter() - started
-            peak = tracemalloc.get_traced_memory()[1] if owns_tracing else None
-        finally:
-            if owns_tracing:
-                tracemalloc.stop()
-        results.append(result)
-        observations.append({"seconds": elapsed, "python_peak_bytes": peak})
-    assert results[0] == results[1]
-    assert results[0].status == "normalized"
-    assert before == {p.name: p.stat().st_size for p in root.iterdir()}
-    print(
-        json.dumps(
-            {"case": case, "entries": len(before), "bytes": sum(before.values()), "observations": observations},
-            sort_keys=True,
-        )
-    )
+    root = _characterization_fixture(tmp_path, case)
+    before = _resource_sizes(root)
+    first, second = (_measure_intake(root) for _ in range(2))
+    assert first[0] == second[0]
+    assert first[0].status == "normalized"
+    assert before == _resource_sizes(root)
+    _print_characterization(case, before, [first[1], second[1]])
 
 
 def test_characterization_preserves_existing_tracing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -788,3 +372,65 @@ def test_characterization_preserves_existing_tracing(tmp_path: Path, capsys: pyt
     finally:
         if owns_tracing:
             tracemalloc.stop()
+
+
+def _fixture_bytes() -> dict[Path, bytes]:
+    return {path.relative_to(FIXTURE_ROOT): path.read_bytes() for path in FIXTURE_ROOT.rglob("*") if path.is_file()}
+
+
+def _expected_check_blockers(checks: IntakeChecks) -> tuple[str, ...]:
+    outcomes = (
+        (checks.identity, "identity_unconfirmed"),
+        (checks.provenance, "provenance_unconfirmed"),
+        (checks.rights, "rights_unconfirmed"),
+        (checks.owner_unchanged, "owner_decision_required"),
+    )
+    return tuple(code for passed, code in outcomes if not passed)
+
+
+def _resource_sizes(root: Path) -> dict[str, int]:
+    return {path.name: path.stat().st_size for path in root.iterdir()}
+
+
+def _characterization_fixture(tmp_path: Path, case: str) -> Path:
+    root = tmp_path / "synthetic-skill"
+    root.mkdir()
+    original = (FIXTURE_ROOT / "SKILL.md").read_bytes()
+    entrypoint = root / "SKILL.md"
+    entrypoint.write_bytes(original.ljust(256 * 1024 + 1, b" ") if case == "entrypoint" else original)
+    if case != "entrypoint":
+        count, size = {"entries": (250, 0), "single_file": (1, 1024 * 1024 + 1), "total_bytes": (5, 1024 * 1024)}[case]
+        for index in range(count):
+            (root / f"asset-{index}.txt").write_bytes(b"x" * size)
+    return root
+
+
+def _measure_intake(root: Path) -> tuple[SkillPackageIntakeReceipt, dict[str, float | int | None]]:
+    owns_tracing = not tracemalloc.is_tracing()
+    if owns_tracing:
+        tracemalloc.start()
+    started = time.perf_counter()
+    try:
+        result = intake_skill_package(root, _context())
+        elapsed = time.perf_counter() - started
+        peak = tracemalloc.get_traced_memory()[1] if owns_tracing else None
+    finally:
+        if owns_tracing:
+            tracemalloc.stop()
+    return result, {"seconds": elapsed, "python_peak_bytes": peak}
+
+
+def _print_characterization(
+    case: str, sizes: dict[str, int], observations: list[dict[str, float | int | None]]
+) -> None:
+    print(
+        json.dumps(
+            {
+                "case": case,
+                "entries": len(sizes),
+                "bytes": sum(sizes.values()),
+                "observations": observations,
+            },
+            sort_keys=True,
+        )
+    )

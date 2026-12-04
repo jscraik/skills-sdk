@@ -1,14 +1,16 @@
-"""Portable risk-sensor and security-screening contracts."""
+"""Portable preflight contracts for source validation, risk, and screening."""
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.inventory import NonEmptyText, PortablePath, _ContractModel
-from skills_sdk.models.package import PackageCandidateIdentity
+from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity
+from skills_sdk.models.packaging import BlockerCode, PackageManifestFile
 
 
 class RiskSensor(_ContractModel):
@@ -65,22 +67,31 @@ class RiskClassification(_ContractModel):
             raise ValueError("sensor_ids must be unique")
         if set(self.sensor_ids) != set(ids):
             raise ValueError("sensor_ids must match the declared sensors")
-        if any(
-            sensor.required
-            and (
-                sensor.status in {"available_not_run", "skipped_optional"}
-                or sensor.blocking_behavior == "skip_optional"
-            )
-            for sensor in self.sensors
-        ):
-            raise ValueError("required sensors cannot be skipped or left unrun")
-        if not self.receipt_required and any(
-            sensor.status == "selected" and sensor.receipt_required for sensor in self.sensors
-        ):
-            raise ValueError("selected sensors requiring receipts need a classification receipt")
-        if self.risk_tier in {"high", "privileged", "published"} and not self.receipt_required:
-            raise ValueError("elevated risk tiers require a receipt")
+        self._validate_sensor_requirements()
         return self
+
+    def _validate_sensor_requirements(self) -> None:
+        if _has_skipped_required_sensor(self.sensors):
+            raise ValueError("required sensors cannot be skipped or left unrun")
+        if not self.receipt_required and _has_receipt_bound_sensor(self.sensors):
+            raise ValueError("selected sensors requiring receipts need a classification receipt")
+        if self._elevated_without_receipt():
+            raise ValueError("elevated risk tiers require a receipt")
+
+    def _elevated_without_receipt(self) -> bool:
+        return self.risk_tier in {"high", "privileged", "published"} and not self.receipt_required
+
+
+def _has_skipped_required_sensor(sensors: tuple[RiskSensor, ...]) -> bool:
+    return any(
+        sensor.required
+        and (sensor.status in {"available_not_run", "skipped_optional"} or sensor.blocking_behavior == "skip_optional")
+        for sensor in sensors
+    )
+
+
+def _has_receipt_bound_sensor(sensors: tuple[RiskSensor, ...]) -> bool:
+    return any(sensor.status == "selected" and sensor.receipt_required for sensor in sensors)
 
 
 class SecurityFinding(_ContractModel):
@@ -131,20 +142,108 @@ class SecurityScreeningResult(_ContractModel):
     def status_matches_findings(self) -> SecurityScreeningResult:
         if len(self.sensor_ids) != len(set(self.sensor_ids)):
             raise ValueError("screening sensor ids must be unique")
-        severities = {finding.severity for finding in self.findings}
-        if self.status == "pass" and severities - {"info"}:
-            raise ValueError("pass screening cannot contain warning or blocker findings")
-        if self.status == "needs_review":
-            if "blocker" in severities:
-                raise ValueError("needs_review screening cannot contain a blocker finding")
-            if "warning" not in severities:
-                raise ValueError("needs_review screening requires a warning finding")
-        if self.status == "blocked" and "blocker" not in severities:
-            raise ValueError("blocked screening requires a blocker finding")
+        self._validate_screening_status()
         codes = [finding.code for finding in self.findings]
         if len(codes) != len(set(codes)):
             raise ValueError("security finding codes must be unique")
         return self
 
+    def _validate_screening_status(self) -> None:
+        severities = {finding.severity for finding in self.findings}
+        match self.status:
+            case "pass":
+                _require_passing_screen(severities)
+            case "needs_review":
+                _require_reviewable_screen(severities)
+            case "blocked":
+                _require_blocking_screen(severities)
 
-__all__ = ["RiskClassification", "RiskSensor", "SecurityFinding", "SecurityScreeningResult"]
+
+def _require_passing_screen(severities: set[str]) -> None:
+    if severities - {"info"}:
+        raise ValueError("pass screening cannot contain warning or blocker findings")
+
+
+def _require_reviewable_screen(severities: set[str]) -> None:
+    if "blocker" in severities:
+        raise ValueError("needs_review screening cannot contain a blocker finding")
+    if "warning" not in severities:
+        raise ValueError("needs_review screening requires a warning finding")
+
+
+def _require_blocking_screen(severities: set[str]) -> None:
+    if "blocker" not in severities:
+        raise ValueError("blocked screening requires a blocker finding")
+
+
+class ValidationSeverity(StrEnum):
+    """Whether a finding blocks immutable candidate construction."""
+
+    WARNING = "warning"
+    BLOCKER = "blocker"
+
+
+class SkillPackageFinding(_ContractModel):
+    """One stable, evidence-bound standalone-skill finding."""
+
+    code: BlockerCode
+    severity: ValidationSeverity
+    message: NonEmptyText
+    evidence_refs: tuple[PortablePath, ...] = ()
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_refs_must_be_portable(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        for value in values:
+            require_portable_relative_path(value)
+        return values
+
+
+class SkillPackageValidation(_ContractModel):
+    """Read-only structural result for one standalone skill candidate."""
+
+    schema_version: Literal["skill-package-validation/v1"] = "skill-package-validation/v1"
+    candidate: PackageCandidateIdentity | None = None
+    status: Literal["pass", "blocked"]
+    identity: SkillIdentity | None = None
+    files: tuple[PackageManifestFile, ...] = ()
+    findings: tuple[SkillPackageFinding, ...] = ()
+    mutation_performed: Literal[False] = False
+
+    @model_validator(mode="after")
+    def status_matches_findings(self) -> SkillPackageValidation:
+        has_blocker = _has_validation_blocker(self.findings)
+        if self.status == "pass":
+            self._require_passing_validation(has_blocker)
+        elif not has_blocker:
+            raise ValueError("blocked skill validation requires at least one blocker")
+        paths = tuple(item.path for item in self.files)
+        if len(paths) != len(set(paths)):
+            raise ValueError("skill validation file paths must be unique")
+        return self
+
+    def _require_passing_validation(self, has_blocker: bool) -> None:
+        if has_blocker:
+            raise ValueError("passing skill validation cannot contain blockers")
+        self._require_candidate_binding()
+
+    def _require_candidate_binding(self) -> None:
+        if self.candidate is None or self.identity is None or not self.files:
+            raise ValueError("passing skill validation requires candidate, identity, and files")
+        if self.identity.package_id != self.candidate.package_id:
+            raise ValueError("skill validation identity must bind the same candidate package")
+
+
+def _has_validation_blocker(findings: tuple[SkillPackageFinding, ...]) -> bool:
+    return any(item.severity is ValidationSeverity.BLOCKER for item in findings)
+
+
+__all__ = [
+    "RiskClassification",
+    "RiskSensor",
+    "SecurityFinding",
+    "SecurityScreeningResult",
+    "SkillPackageFinding",
+    "SkillPackageValidation",
+    "ValidationSeverity",
+]

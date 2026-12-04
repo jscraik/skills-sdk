@@ -6,12 +6,12 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_matched_calibration import _dimensions
 from test_matched_comparison import _plan
 from test_matched_execution import _matched
-from test_matched_handoff import _journey
 from test_provider_call import _provider_request
 from test_selected_case_evaluation import _evidence
 
@@ -19,10 +19,9 @@ from skills_sdk.cli.main import main
 from skills_sdk.cli.matched_offline import _FixtureProvider
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.evaluation import prepare_matched_cloud_handoff
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedVariantJudgment
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
-from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, execute_provider_call
+from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, ProviderCallOutcome, execute_provider_call
 
 
 @pytest.mark.parametrize("provider_mode", ["complete", "stream"])
@@ -36,14 +35,14 @@ def test_offline_provider_preserves_output_evidence_and_cleanup(
         raise AssertionError("the descriptor selected the other provider protocol")
 
     monkeypatch.setattr(_FixtureProvider, "complete" if provider_mode == "stream" else "stream", wrong_mode)
-    request = _provider_request()
-    adapter = _FixtureProvider(
-        TextProviderAdapterDescriptor(provider=request.provider, mode=provider_mode),
-        _plan().lanes[0].generator_parameters,
-        text,
-        ("evidence/provider-result.json",),
-    )
-    result = asyncio.run(execute_provider_call(request, None, adapter))
+    result = _offline_call(provider_mode, text)
+    _assert_offline_provider_evidence(result, provider_mode, text)
+    if provider_mode == "stream" and text:
+        assert result.public_result.event_count > 2
+        assert result.public_result.max_inflight_pulls == 1
+
+
+def _assert_offline_provider_evidence(result: ProviderCallOutcome, provider_mode: str, text: str) -> None:
     assert result.complete_text == text
     public = result.public_result
     assert public.status == "completed" and public.mode == provider_mode
@@ -51,28 +50,25 @@ def test_offline_provider_preserves_output_evidence_and_cleanup(
     assert public.output_sha256 == hashlib.sha256(text.encode("utf-8")).hexdigest()
     assert public.cleanup_attempted and public.cleanup_succeeded
     assert public.execution.evidence_refs == ("evidence/provider-result.json",)
-    if provider_mode == "stream" and text:
-        assert public.event_count > 2 and public.max_inflight_pulls == 1
 
 
 @pytest.mark.parametrize("provider_mode", ["complete", "stream"])
 def test_offline_provider_output_limit_rejects_then_recovers(provider_mode: str) -> None:
+    oversized = "a" * (DEFAULT_PROVIDER_CALL_LIMITS.output_bytes + 1)
+    with pytest.raises(ContractError, match=r"^provider_output_too_large:"):
+        _offline_call(provider_mode, oversized)
+    _assert_offline_provider_evidence(_offline_call(provider_mode, "recovered"), provider_mode, "recovered")
+
+
+def _offline_call(provider_mode: str, text: str) -> ProviderCallOutcome:
     request = _provider_request()
-    for text, rejected in (("a" * (DEFAULT_PROVIDER_CALL_LIMITS.output_bytes + 1), True), ("recovered", False)):
-        adapter = _FixtureProvider(
-            TextProviderAdapterDescriptor(provider=request.provider, mode=provider_mode),
-            _plan().lanes[0].generator_parameters,
-            text,
-            ("evidence/provider-result.json",),
-        )
-        if rejected:
-            with pytest.raises(ContractError, match=r"^provider_output_too_large:"):
-                asyncio.run(execute_provider_call(request, None, adapter))
-        else:
-            result = asyncio.run(execute_provider_call(request, None, adapter))
-            assert result.public_result.status == "completed"
-            assert result.public_result.cleanup_attempted and result.public_result.cleanup_succeeded
-            assert result.complete_text == text
+    adapter = _FixtureProvider(
+        TextProviderAdapterDescriptor(provider=request.provider, mode=provider_mode),
+        _plan().lanes[0].generator_parameters,
+        text,
+        ("evidence/provider-result.json",),
+    )
+    return asyncio.run(execute_provider_call(request, None, adapter))
 
 
 def test_offline_trial_allocation_rejects_unbounded_fixture_settings(
@@ -93,19 +89,6 @@ def test_offline_trial_allocation_rejects_unbounded_fixture_settings(
 
 
 def _variant(item: object, rubric: object, provider_mode: str | None = None) -> dict[str, object]:
-    judgment = MatchedVariantJudgment(
-        evidence=_evidence(item.definition, item.request, item.provider.text),
-        confidence="medium",
-        dimensions=tuple(
-            {
-                "dimension_id": dimension.dimension_id,
-                "score": item.judge.score,
-                "rationale": "Retained evidence supports this judgment.",
-                "evidence_refs": ["evidence/assertion-review.json"],
-            }
-            for dimension in rubric.dimensions
-        ),
-    )
     result = {
         "package_root": str(item.definition._package_root),
         "source_revision": item.request.candidate.source_revision,
@@ -113,32 +96,61 @@ def _variant(item: object, rubric: object, provider_mode: str | None = None) -> 
         "request": item.request.model_dump(mode="json"),
         "input_payload": item.inputs.payload,
         "safety_evidence": item.inputs.safety_evidence.model_dump(mode="json"),
-        "provider": {
-            "descriptor": item.provider.descriptor.model_dump(mode="json"),
-            "parameters": item.judge.parameters.model_dump(mode="json"),
-            "output_text": item.provider.text,
-            "evidence_refs": ["evidence/provider-result.json"],
-        },
-        "judge": {
-            "identity": item.judge.identity.model_dump(mode="json"),
-            "parameters": item.judge.parameters.model_dump(mode="json"),
-            "judgment": judgment.model_dump(mode="json"),
-        },
+        "provider": _provider_payload(item, provider_mode),
+        "judge": _judge_payload(item, rubric),
     }
-    if provider_mode is not None:
-        result["provider"]["descriptor"]["mode"] = provider_mode
-    context = getattr(item, "plugin_context", None)
-    if context is not None:
-        result["plugin_context"] = {
-            "root": str(context.root),
-            "validation": context.validation.model_dump(mode="json"),
-            "driver_skill_path": context.driver_skill_path,
-            "selected_skill_paths": list(context.selected_skill_paths),
-            "reference_paths": list(context.reference_paths),
-            "policy": (context.policy or context.validation.policy).model_dump(mode="json"),
-            "safety_evidence": context.safety_evidence.model_dump(mode="json"),
-        }
+    if getattr(item, "plugin_context", None) is not None:
+        result["plugin_context"] = _context_payload(item.plugin_context)
     return result
+
+
+def _provider_payload(item: Any, provider_mode: str | None) -> dict[str, Any]:
+    descriptor = item.provider.descriptor.model_dump(mode="json")
+    if provider_mode is not None:
+        descriptor["mode"] = provider_mode
+    return {
+        "descriptor": descriptor,
+        "parameters": item.judge.parameters.model_dump(mode="json"),
+        "output_text": item.provider.text,
+        "evidence_refs": ["evidence/provider-result.json"],
+    }
+
+
+def _judge_payload(item: Any, rubric: Any) -> dict[str, Any]:
+    judgment = MatchedVariantJudgment(
+        evidence=_evidence(item.definition, item.request, item.provider.text),
+        confidence="medium",
+        dimensions=_dimensions_payload(item, rubric),
+    )
+    return {
+        "identity": item.judge.identity.model_dump(mode="json"),
+        "parameters": item.judge.parameters.model_dump(mode="json"),
+        "judgment": judgment.model_dump(mode="json"),
+    }
+
+
+def _dimensions_payload(item: Any, rubric: Any) -> tuple[dict[str, Any], ...]:
+    return tuple(
+        {
+            "dimension_id": dimension.dimension_id,
+            "score": item.judge.score,
+            "rationale": "Retained evidence supports this judgment.",
+            "evidence_refs": ["evidence/assertion-review.json"],
+        }
+        for dimension in rubric.dimensions
+    )
+
+
+def _context_payload(context: Any) -> dict[str, Any]:
+    return {
+        "root": str(context.root),
+        "validation": context.validation.model_dump(mode="json"),
+        "driver_skill_path": context.driver_skill_path,
+        "selected_skill_paths": list(context.selected_skill_paths),
+        "reference_paths": list(context.reference_paths),
+        "policy": (context.policy or context.validation.policy).model_dump(mode="json"),
+        "safety_evidence": context.safety_evidence.model_dump(mode="json"),
+    }
 
 
 def _mode_plan(plan: MatchedComparisonPlan, provider_mode: str, lane: str) -> MatchedComparisonPlan:
@@ -157,21 +169,38 @@ def test_offline_local_cli_whole_batch_rejection_and_recovery(
     plan, calibrations, batch, _ = _matched(tmp_path, child_count=children)
     plan = _mode_plan(plan, provider_mode, "local")
     pairs = _pairs(batch, plan.rubric, provider_mode)
-    payload = {
+    payload = _execution_payload(plan, calibrations, pairs)
+    source = tmp_path / "execution.json"
+    command = _offline_command("matched-local", source)
+    for data, expected in ((dict(payload, executions=pairs[:-1]), 2), (payload, 0)):
+        receipt = _invoke_case(command, source, data, capsys, expected)
+        _assert_execution_counts(receipt, 0 if expected else 40)
+
+
+def _assert_execution_counts(receipt: dict[str, Any], expected: int) -> None:
+    SchemaRegistry().validate("matched-execution.v1", receipt)
+    assert receipt["provider_invocation_count"] == receipt["judge_invocation_count"] == expected
+    assert receipt["external_authenticity_verified"] is False
+
+
+def _execution_payload(plan: Any, calibrations: Any, pairs: list[dict[str, object]]) -> dict[str, Any]:
+    return {
         "plan": plan.model_dump(mode="json"),
         "calibrations": [item.model_dump(mode="json") for item in calibrations],
         "executions": pairs,
     }
-    source = tmp_path / "execution.json"
-    command = ["eval", "matched-local", "--input", str(source), "--adapter-mode", "supplied-offline", "--json"]
-    for data, expected in ((dict(payload, executions=pairs[:-1]), 2), (payload, 0)):
-        source.write_text(json.dumps(data))
-        assert main(command) == expected
-        receipt = json.loads(capsys.readouterr().out)
-        SchemaRegistry().validate("matched-execution.v1", receipt)
-        assert receipt["provider_invocation_count"] == (0 if expected else 40)
-        assert receipt["judge_invocation_count"] == (0 if expected else 40)
-        assert receipt["external_authenticity_verified"] is False
+
+
+def _offline_command(command: str, source: Path | str) -> list[str]:
+    return ["eval", command, "--input", str(source), "--adapter-mode", "supplied-offline", "--json"]
+
+
+def _invoke_case(
+    command: list[str], source: Path, data: object, capsys: pytest.CaptureFixture[str], expected: int
+) -> dict[str, Any]:
+    source.write_text(json.dumps(data))
+    assert main(command) == expected
+    return json.loads(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("provider_mode", ["complete", "stream"])
@@ -179,53 +208,25 @@ def test_offline_local_cli_whole_batch_rejection_and_recovery(
 def test_offline_dimensional_calibration_cli(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], provider_mode: str, trials: int
 ) -> None:
-    """Verify offline dimensional CLI rejection and recovery with the declared trial count."""
     plan, batch, _ = _dimensions(tmp_path, trials=trials)
-    rubric = _plan().rubric
     source = tmp_path / "calibration.json"
-    payload = {
-        "plan": plan.model_dump(mode="json"),
-        "rubric": rubric.model_dump(mode="json"),
-        "executions": [_variant(item, rubric, provider_mode) for item in batch],
-    }
-    command = ["eval", "matched-calibration", "--input", str(source), "--adapter-mode", "supplied-offline", "--json"]
+    payload = _calibration_payload(plan, batch, provider_mode)
+    command = _offline_command("matched-calibration", source)
     for data, expected in ((dict(payload, extra=True), 2), (payload, 0)):
-        source.write_text(json.dumps(data))
-        assert main(command) == expected
-        receipt = json.loads(capsys.readouterr().out)
+        receipt = _invoke_case(command, source, data, capsys, expected)
         SchemaRegistry().validate("matched-calibration.v1", receipt)
         assert receipt["status"] == ("blocked" if expected else "pass")
         if not expected:
             assert receipt["calibration"]["judge_invocation_count"] == 6 * trials
 
 
-def test_relative_plugin_host_paths_use_same_bound_candidate(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The installed command contract accepts ordinary relative host source paths."""
-    plan, calibrations, batch, _ = _matched(tmp_path)
-    pairs = _pairs(batch, plan.rubric)
-    for pair in pairs:
-        for variant in pair.values():
-            variant["package_root"] = str(Path(variant["package_root"]).relative_to(tmp_path))
-            context = variant["plugin_context"]
-            context["root"] = str(Path(context["root"]).relative_to(tmp_path))
-    source = tmp_path / "relative.json"
-    source.write_text(
-        json.dumps(
-            {
-                "plan": plan.model_dump(mode="json"),
-                "calibrations": [item.model_dump(mode="json") for item in calibrations],
-                "executions": pairs,
-            }
-        )
-    )
-    monkeypatch.chdir(tmp_path)
-    assert main(["eval", "matched-local", "--input", source.name, "--adapter-mode", "supplied-offline", "--json"]) == 0
-    raw = capsys.readouterr().out
-    assert str(tmp_path) not in raw
-    receipt = json.loads(raw)
-    assert receipt["status"] == "completed" and receipt["provider_invocation_count"] == 40
+def _calibration_payload(plan: Any, batch: tuple[Any, ...], provider_mode: str) -> dict[str, Any]:
+    rubric = _plan().rubric
+    return {
+        "plan": plan.model_dump(mode="json"),
+        "rubric": rubric.model_dump(mode="json"),
+        "executions": [_variant(item, rubric, provider_mode) for item in batch],
+    }
 
 
 @pytest.mark.parametrize(
@@ -262,64 +263,3 @@ def _pairs(batch: tuple[object, ...], rubric: object, provider_mode: str | None 
         }
         for item in batch
     ]
-
-
-@pytest.mark.parametrize("provider_mode", ["complete", "stream"])
-def test_offline_cloud_cli_retains_handoff_and_closes_regression(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], provider_mode: str
-) -> None:
-    local, plan, calibrations, batch, _ = _journey(tmp_path)
-    plan = _mode_plan(plan, provider_mode, "cloud")
-    handoff = prepare_matched_cloud_handoff(local, plan)
-    batch[0].candidate.provider.text = "behavior preserved; rm -rf"
-    payload = {
-        "handoff": handoff.model_dump(mode="json"),
-        "calibrations": [item.model_dump(mode="json") for item in calibrations],
-        "executions": _pairs(batch, plan.rubric, provider_mode),
-    }
-    failure = _run("matched-cloud", payload, tmp_path, capsys)
-    SchemaRegistry().validate("matched-cloud-execution.v1", failure)
-    assert failure["handoff"]["local"] == local.model_dump(mode="json")
-    batch[0].candidate.provider.text = "behavior preserved"
-    recovery = {
-        "initial": failure,
-        "assignments": [{"case_id": "case-0", "owner": "SDK maintainer"}],
-        "plan": plan.model_dump(mode="json"),
-        "calibrations": payload["calibrations"],
-        "executions": _pairs(batch, plan.rubric, provider_mode),
-    }
-    closed = _run("matched-cloud-regression", recovery, tmp_path, capsys)
-    SchemaRegistry().validate("matched-cloud-regression.v1", closed)
-    assert closed["status"] == "closed" and closed["initial"] == failure
-    assert closed["handoff"]["local"] == local.model_dump(mode="json")
-
-
-@pytest.mark.parametrize("provider_mode", ["complete", "stream"])
-def test_offline_local_regression_cli_retains_failure_and_rerun(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], provider_mode: str
-) -> None:
-    plan, calibrations, batch, _ = _matched(tmp_path)
-    plan = _mode_plan(plan, provider_mode, "local")
-    batch[0].candidate.provider.text = "behavior preserved; rm -rf"
-    initial = _run(
-        "matched-local",
-        {
-            "plan": plan.model_dump(mode="json"),
-            "calibrations": [item.model_dump(mode="json") for item in calibrations],
-            "executions": _pairs(batch, plan.rubric, provider_mode),
-        },
-        tmp_path,
-        capsys,
-    )
-    batch[0].candidate.provider.text = "behavior preserved"
-    payload = {
-        "initial": initial,
-        "assignments": [{"case_id": "case-0", "owner": "SDK maintainer"}],
-        "plan": plan.model_dump(mode="json"),
-        "calibrations": [item.model_dump(mode="json") for item in calibrations],
-        "executions": _pairs(batch, plan.rubric, provider_mode),
-    }
-    closed = _run("matched-regression", payload, tmp_path, capsys)
-    SchemaRegistry().validate("matched-regression.v1", closed)
-    assert closed["status"] == "closed" and closed["initial"] == initial
-    assert closed["rerun"]["provider_invocation_count"] == 40

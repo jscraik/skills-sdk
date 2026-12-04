@@ -11,7 +11,20 @@ from __future__ import annotations
 import argparse
 import sys
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
+
+COMMAND_HELP: Final[dict[str, str]] = {
+    "inventory": "discovery-only: reserved source-inventory boundary (exits 3)",
+    "intake": "run read-only package intake and normalization",
+    "check-local": "run read-only intake and candidate-bound local checks",
+    "validate": "run package contract validation",
+    "build": "build an immutable package candidate",
+    "eval": "run candidate-bound evaluation lanes",
+    "package": "discovery-only: reserved package-preparation boundary (exits 3)",
+    "project": "discovery-only: reserved runtime-projection boundary (exits 3)",
+    "verify": "verify candidate-bound evidence",
+}
 
 
 class RouteCapability(StrEnum):
@@ -104,19 +117,243 @@ def reject_discovery_only(arguments: argparse.Namespace) -> int | None:
     capability = capability_for(arguments.command, subcommand=subcommand)
     if capability is not RouteCapability.DISCOVERY_ONLY:
         return None
-    route = arguments.command if subcommand is None else f"{arguments.command} {subcommand}"
+    _print_discovery_status(arguments.command, subcommand)
+    return DISCOVERY_ONLY_EXIT
+
+
+def _print_discovery_status(command: str, subcommand: str | None) -> None:
+    route = command if subcommand is None else f"{command} {subcommand}"
     print(
         f"discovery-only: `{route}` is a reserved CLI boundary and does not perform "
         "lifecycle work. See docs/cli.md and skills_sdk.cli.routes.ROUTE_CAPABILITIES.",
         file=sys.stderr,
     )
-    return DISCOVERY_ONLY_EXIT
+
+
+_ACTIVE_HELP = frozenset({"intake", "check-local", "validate", "build", "eval", "verify"})
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI parser in discovery order."""
+    parser = _base_cli_parser()
+    commands = parser.add_subparsers(dest="command", title="commands", required=True)
+    _add_service_commands(commands)
+    _add_package_commands(commands)
+    _add_evaluation_commands(commands)
+    _add_verify_commands(commands)
+    _add_tessl_commands(commands)
+    return parser
+
+
+def _base_cli_parser() -> argparse.ArgumentParser:
+    from skills_sdk import __version__
+
+    parser = argparse.ArgumentParser(
+        prog="skills-sdk",
+        description="Portable lifecycle contracts and tooling for Agent Skills packages.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return parser
+
+
+def _add_service_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    from skills_sdk.cli.fm_advisory import add_parser as add_fm_advisory_parser
+    from skills_sdk.cli.plugin import add_plugin_parsers
+
+    add_fm_advisory_parser(commands)
+    _add_content_review_parser(commands)
+    _add_quality_parser(commands)
+    add_plugin_parsers(commands)
+    for name, help_text in COMMAND_HELP.items():
+        if name not in _ACTIVE_HELP:
+            commands.add_parser(name, help=help_text, description=help_text)
+    _add_compare_copy(commands)
+    _add_entrypoint_maintenance(commands)
+
+
+def _add_compare_copy(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    compare = commands.add_parser("compare-copy", help="compare validated source and runtime file bytes without writes")
+    compare.add_argument("source_root", type=Path)
+    compare.add_argument("runtime_root", type=Path)
+    compare.add_argument("--source-revision", required=True)
+    _add_json(compare)
+
+
+def _add_entrypoint_maintenance(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "maintain-entrypoint", help="check or repair an existing skill entrypoint or sibling document"
+    )
+    command.add_argument("source", type=Path)
+    command.add_argument("target", type=Path)
+    command.add_argument("--backup-root", type=Path, required=True)
+    command.add_argument("--expected-source", required=True)
+    command.add_argument("--expected-current", required=True)
+    command.add_argument(
+        "--supporting-document", action="store_true", help="maintain an existing sibling Markdown document"
+    )
+    command.add_argument("--apply", action="store_true", help="apply the separately authorized repair")
+    _add_json(command)
+
+
+def _command_with_description(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser], name: str
+) -> argparse.ArgumentParser:
+    return commands.add_parser(name, help=COMMAND_HELP[name], description=COMMAND_HELP[name])
+
+
+def _add_package_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    for name in ("validate", "build"):
+        command = _command_with_description(commands, name)
+        command.add_argument("package_root", type=Path)
+        command.add_argument("--source-revision")
+        _add_validation_policy(command)
+        _add_output_options(command)
+    _add_intake(commands)
+    _add_local_check(commands)
+
+
+def _add_intake(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    intake = _command_with_description(commands, "intake")
+    intake.add_argument("package_root", type=Path)
+    intake.add_argument(
+        "--context", type=Path, required=True, help="path to a skill-package-intake-context/v1 JSON file"
+    )
+    _add_validation_policy(intake)
+    _add_output_options(intake)
+
+
+def _add_local_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    local_check = commands.add_parser("check-local", help=COMMAND_HELP["check-local"])
+    local_check.add_argument("package_root", type=Path)
+    local_check.add_argument("--context", type=Path, required=True)
+    local_check.add_argument("--scenario-set", required=True)
+    _add_output_options(local_check)
+
+
+def _add_validation_policy(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--max-entrypoint-lines", type=int)
+    command.add_argument("--max-reference-depth", type=int)
+    command.add_argument("--require-file", action="append", default=[], help="require an applicable package-local file")
+    command.add_argument(
+        "--check-reference-content", action="store_true", help="check textual reference bytes and syntax"
+    )
+
+
+def _add_evaluation_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    evaluation = _command_with_description(commands, "eval")
+    subcommands = evaluation.add_subparsers(dest="eval_command", title="eval commands", required=True)
+    _add_scenario_quality(subcommands)
+    _add_coverage_parser(subcommands)
+    _add_scorer_parsers(subcommands)
+    _add_selected_case(subcommands)
+
+
+def _add_scenario_quality(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    quality = commands.add_parser("scenario-quality", help="assess package-local scenario definitions")
+    quality.add_argument("package_root", type=Path)
+    quality.add_argument("--source-revision")
+    quality.add_argument("--scenario-set")
+    quality.add_argument("--contract-version", choices=("v1", "v2"), default="v1")
+    _add_output_options(quality)
+
+
+def _add_scorer_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register read-only assessments and the explicitly offline execution route."""
+    from skills_sdk.cli.matched import add_parsers as add_evidence_parsers
+
+    add_evidence_parsers(commands)
+    for name, help_text in (
+        ("scorer-quality", "assess candidate scorer declarations without executing a judge"),
+        ("scorer-calibration", "assess candidate-bound held-out scorer artifacts"),
+    ):
+        scorer = commands.add_parser(name, help=help_text)
+        scorer.add_argument("package_root", type=Path)
+        scorer.add_argument("--source-revision", required=True)
+        _add_output_options(scorer)
+
+
+def _add_selected_case(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    selected = commands.add_parser(
+        "selected-case",
+        help="evaluate one package-local case through caller-supplied provider evidence",
+    )
+    selected.add_argument("package_root", type=Path)
+    selected.add_argument("--source-revision", required=True)
+    selected.add_argument("--case", required=True, dest="case_id")
+    selected.add_argument("--mode", choices=("smoke", "release"), required=True)
+    selected.add_argument("--host-input", type=Path, required=True)
+    _add_output_options(selected)
+
+
+def _add_verify_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    verify = _command_with_description(commands, "verify")
+    subcommands = verify.add_subparsers(dest="verify_command", title="verify commands", required=True)
+    recurring = subcommands.add_parser("recurring-findings", help="validate a PR-sweep recurring-finding ledger")
+    recurring.add_argument("ledger", type=Path)
+    _add_output_options(recurring, robot_help=False)
+    closeout = subcommands.add_parser("pr-sweep-dirty-closeout", help="validate primary-checkout dirty state")
+    closeout.add_argument("--repo-root", type=Path, required=True)
+    closeout.add_argument("--ledger", type=Path)
+    closeout.add_argument("--require-clean", action="store_true")
+    _add_output_options(closeout, robot_help=False)
+
+
+def _add_tessl_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    summary = "prepare or verify a Tessl candidate without publishing"
+    tessl = commands.add_parser("tessl", help=summary, description=summary)
+    subcommands = tessl.add_subparsers(dest="tessl_command", title="tessl commands", required=True)
+    for name, description in (
+        ("prepare", "prepare a candidate-bound Tessl payload"),
+        ("verify", "verify a prepared Tessl payload"),
+    ):
+        subcommands.add_parser(name, help=description, description=description)
+
+
+def _add_coverage_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    coverage = commands.add_parser("scenario-coverage", help="audit declared claims against active cases and gaps")
+    coverage.add_argument("package_root", type=Path)
+    coverage.add_argument("--source-revision", required=True)
+    coverage.add_argument("--scenario-set", required=True)
+    coverage.add_argument("--coverage-plan", type=Path, required=True)
+    _add_output_options(coverage, robot_help=False)
+
+
+def _add_content_review_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    review = commands.add_parser("review-content", help="bind supplied content review to the current package")
+    review.add_argument("package_root", type=Path)
+    review.add_argument("--source-revision", required=True)
+    review.add_argument("--assessment", type=Path, required=True)
+    _add_output_options(review, robot_help=False)
+
+
+def _add_quality_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register the v2 quality command and its request, baseline, and assessment inputs."""
+    quality = commands.add_parser("check-quality", help="run explicit v2 intent, policy and content quality checks")
+    quality.add_argument("package_root", type=Path)
+    quality.add_argument("--request", type=Path, required=True)
+    quality.add_argument("--baseline-root", type=Path)
+    quality.add_argument("--assessment", type=Path)
+    _add_output_options(quality, robot_help=False)
+
+
+def _add_json(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--json", action="store_true", dest="json_output")
+
+
+def _add_output_options(command: argparse.ArgumentParser, *, robot_help: bool = True) -> None:
+    _add_json(command)
+    if robot_help:
+        command.add_argument("--robot", action="store_true", help="reserve the prompt-free automation contract")
+    else:
+        command.add_argument("--robot", action="store_true")
 
 
 __all__ = [
+    "COMMAND_HELP",
     "DISCOVERY_ONLY_EXIT",
     "ROUTE_CAPABILITIES",
     "RouteCapability",
+    "build_parser",
     "capability_for",
     "reject_discovery_only",
     "route_key",

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
@@ -11,8 +10,10 @@ import yaml
 
 from skills_sdk.evaluation.quality import _TOP_FIELDS
 from skills_sdk.evaluation.scorer_artifacts import read_candidate_artifact
+from skills_sdk.evaluation.scorer_probes import _finding, _number, _probe_findings, _text
 from skills_sdk.models.scenario_quality import ScenarioQualityFinding
 from skills_sdk.models.scorer_quality import ScorerJudgeParameters, ScorerQualityReceipt
+from skills_sdk.models.validation import SkillPackageValidation
 from skills_sdk.validation import validate_skill_package
 from skills_sdk.validation.yaml_cache import load_closed_yaml
 
@@ -20,15 +21,6 @@ _EVALS = "references/evals.yaml"
 _SCORER_TYPES = {"deterministic", "llm_judge", "hybrid", "external_tessl"}
 _JUDGE_TYPES = _SCORER_TYPES - {"deterministic"}
 _SCOPES = {"span", "trace", "suite"}
-_PROBES = {
-    "obvious_correct",
-    "obvious_wrong",
-    "short_correct_vs_verbose_wrong",
-    "rubric_copying_rejected",
-    "skill_name_mention_not_enough",
-    "evidence_lane_overclaim_rejected",
-}
-_SEGMENTS = {"category", "claim_ids", "eval_modes"}
 _FIELDS = {
     "schema_version",
     "scorer_id",
@@ -45,60 +37,67 @@ _FIELDS = {
 }
 
 
-def _finding(code: str, message: str) -> ScenarioQualityFinding:
-    return ScenarioQualityFinding(code=code, message=message, evidence_refs=(_EVALS,))
-
-
-def _text(value: object) -> bool:
-    return isinstance(value, str) and bool(value.strip())
-
-
-def _number(value: object) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            number = float(value)
-        except OverflowError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
 def _strict_metadata(metadata: Mapping[object, object], *, native: bool = False) -> list[ScenarioQualityFinding]:
-    findings: list[ScenarioQualityFinding] = []
+    findings = _metadata_header_findings(metadata, native)
+    findings.extend(_scoring_policy_findings(metadata))
+    findings.extend(_judge_findings(metadata, metadata.get("scorer_type"), native=native))
+    findings.extend(_probe_findings(metadata))
+    return findings
+
+
+def _metadata_header_findings(metadata: Mapping[object, object], native: bool) -> list[ScenarioQualityFinding]:
+    findings = []
     if set(metadata) - _FIELDS:
         findings.append(_finding("unknown_scorer_field", "scorer_quality contains unsupported fields"))
     schema = "skills-sdk.native-scorer-quality.v1" if native else "skills-sdk.scorer-quality.v1"
     if metadata.get("schema_version") != schema:
         findings.append(_finding("invalid_scorer_schema", "scorer_quality schema_version is unsupported"))
-    for field in ("scorer_id", "scorer_version_or_digest"):
-        if not _text(metadata.get(field)):
-            findings.append(_finding(f"invalid_{field}", f"{field} must be non-empty text"))
-    scorer_type = metadata.get("scorer_type")
-    if not isinstance(scorer_type, str) or scorer_type not in _SCORER_TYPES:
-        findings.append(_finding("invalid_scorer_type", "scorer_type is unsupported"))
-    scope = metadata.get("scope")
-    if not isinstance(scope, str) or scope not in _SCOPES:
-        findings.append(_finding("invalid_scorer_scope", "scope is unsupported"))
-    threshold = _number(metadata.get("pass_threshold"))
-    if threshold is None or not 0 < threshold <= 1:
-        findings.append(_finding("invalid_pass_threshold", "pass_threshold must be a number in (0, 1]"))
-    if metadata.get("deterministic_checks_first") is not True:
-        findings.append(_finding("deterministic_checks_first", "deterministic checks must run first"))
-    findings.extend(_judge_findings(metadata, scorer_type, native=native))
-    findings.extend(_probe_findings(metadata))
+    findings.extend(_scorer_identity_findings(metadata))
     return findings
 
 
+def _scorer_identity_findings(metadata: Mapping[object, object]) -> list[ScenarioQualityFinding]:
+    return [
+        _finding(f"invalid_{field}", f"{field} must be non-empty text")
+        for field in ("scorer_id", "scorer_version_or_digest")
+        if not _text(metadata.get(field))
+    ]
+
+
+def _recognized(value: object, options: set[str]) -> bool:
+    return isinstance(value, str) and value in options
+
+
+def _scoring_policy_findings(metadata: Mapping[object, object]) -> list[ScenarioQualityFinding]:
+    findings = []
+    if not _recognized(metadata.get("scorer_type"), _SCORER_TYPES):
+        findings.append(_finding("invalid_scorer_type", "scorer_type is unsupported"))
+    if not _recognized(metadata.get("scope"), _SCOPES):
+        findings.append(_finding("invalid_scorer_scope", "scope is unsupported"))
+    if _pass_threshold(metadata) is None:
+        findings.append(_finding("invalid_pass_threshold", "pass_threshold must be a number in (0, 1]"))
+    if metadata.get("deterministic_checks_first") is not True:
+        findings.append(_finding("deterministic_checks_first", "deterministic checks must run first"))
+    return findings
+
+
+def _pass_threshold(metadata: Mapping[object, object]) -> float | None:
+    threshold = _number(metadata.get("pass_threshold"))
+    return threshold if threshold is not None and 0 < threshold <= 1 else None
+
+
 def _valid_parameters(value: object) -> bool:
+    if not isinstance(value, Mapping) or set(value) != {"model", "temperature", "trial_count"}:
+        return False
     return (
-        isinstance(value, Mapping)
-        and set(value) == {"model", "temperature", "trial_count"}
-        and _text(value.get("model"))
+        _text(value.get("model"))
         and _number(value.get("temperature")) is not None
-        and isinstance(value.get("trial_count"), int)
-        and not isinstance(value.get("trial_count"), bool)
-        and value["trial_count"] >= 1
+        and _integer_at_least(value.get("trial_count"), 1)
     )
+
+
+def _integer_at_least(value: object, minimum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
 
 
 def _declared_parameters(value: object) -> ScorerJudgeParameters | None:
@@ -116,117 +115,46 @@ def _valid_rationale(value: object) -> bool:
         isinstance(value, Mapping)
         and set(value) == {"required", "sampled_count"}
         and isinstance(value.get("required"), bool)
-        and isinstance(value.get("sampled_count"), int)
-        and not isinstance(value.get("sampled_count"), bool)
-        and value["sampled_count"] >= 0
+        and _integer_at_least(value.get("sampled_count"), 0)
     )
 
 
 def _judge_findings(
     metadata: Mapping[object, object], scorer_type: object, *, native: bool = False
 ) -> list[ScenarioQualityFinding]:
-    judge = isinstance(scorer_type, str) and scorer_type in _JUDGE_TYPES
+    judge = _recognized(scorer_type, _JUDGE_TYPES)
     findings: list[ScenarioQualityFinding] = []
-    parameters = metadata.get("parameters")
-    if (parameters is not None or judge or native) and not (
-        _native_parameters(parameters) is not None if native else _valid_parameters(parameters)
-    ):
+    if _invalid_parameters(metadata.get("parameters"), judge, native):
         findings.append(
             _finding("judge_parameters_versioned", "judge parameters must match the declared parameter family")
         )
-    rationale = metadata.get("rationale_audit")
+    findings.extend(_rationale_findings(metadata.get("rationale_audit"), judge))
+    return findings
+
+
+def _invalid_parameters(parameters: object, judge: bool, native: bool) -> bool:
+    if native:
+        return _native_parameters(parameters) is None
+    return (parameters is not None or judge) and not _valid_parameters(parameters)
+
+
+def _rationale_findings(rationale: object, judge: bool) -> list[ScenarioQualityFinding]:
+    findings = []
     if (rationale is not None or judge) and not _valid_rationale(rationale):
         findings.append(_finding("invalid_rationale_audit", "rationale audit has invalid fields or types"))
-    if judge and (not isinstance(rationale, Mapping) or rationale.get("required") is not True):
+    if judge:
+        findings.extend(_required_rationale(rationale))
+    return findings
+
+
+def _required_rationale(value: object) -> list[ScenarioQualityFinding]:
+    rationale = value if isinstance(value, Mapping) else {}
+    findings = []
+    if rationale.get("required") is not True:
         findings.append(_finding("rationale_audit_required", "judge rationale audit must be required"))
-    if judge and (
-        not isinstance(rationale, Mapping)
-        or not isinstance(rationale.get("sampled_count"), int)
-        or isinstance(rationale.get("sampled_count"), bool)
-        or rationale["sampled_count"] < 3
-    ):
+    if not _integer_at_least(rationale.get("sampled_count"), 3):
         findings.append(_finding("rationale_audit_sampled", "judge rationale audit needs at least three samples"))
     return findings
-
-
-def _probe_findings(metadata: Mapping[object, object]) -> list[ScenarioQualityFinding]:
-    findings: list[ScenarioQualityFinding] = []
-    segments = metadata.get("segmentation_fields")
-    if (
-        not isinstance(segments, list)
-        or not all(_text(item) and item in _SEGMENTS for item in segments)
-        or (set(segments) != _SEGMENTS)
-    ):
-        findings.append(_finding("segmentation_fields_present", "category, claim_ids, and eval_modes are required"))
-    cases = metadata.get("calibration_cases")
-    if not isinstance(cases, list) or not cases:
-        return [*findings, _finding("calibration_cases_present", "calibration cases are required")]
-    probe_types: set[str] = set()
-    case_ids: set[str] = set()
-    for case in cases:
-        if not isinstance(case, Mapping) or set(case) - {
-            "id",
-            "probe_type",
-            "expected_score",
-            "expected_label",
-            "expected_direction",
-        }:
-            findings.append(_finding("invalid_calibration_case", "calibration case has unsupported structure"))
-            continue
-        probe_type = case.get("probe_type")
-        case_id = case.get("id")
-        if isinstance(case_id, str) and case_id.strip():
-            normalized_id = case_id.strip()
-            if normalized_id in case_ids:
-                findings.append(_finding("duplicate_calibration_case", "calibration case ids must be unique"))
-            case_ids.add(normalized_id)
-        if not _text(case_id) or not isinstance(probe_type, str) or probe_type not in _PROBES:
-            findings.append(
-                _finding("invalid_calibration_case", "calibration case needs an id and supported probe_type")
-            )
-        else:
-            probe_types.add(probe_type)
-        if not _expected_outcome(case, probe_type, _number(metadata.get("pass_threshold"))):
-            findings.append(_finding("calibration_expected_outcomes", "calibration outcome must match its probe type"))
-    if probe_types != _PROBES:
-        findings.append(_finding("calibration_probe_coverage", "all six scorer calibration probes are required"))
-    bias = metadata.get("bias_probes", [])
-    bias_values = bias if isinstance(bias, list) else []
-    if not isinstance(bias, list) or any(
-        not isinstance(item, str) or item not in {"verbosity_bias", "short_correct_vs_verbose_wrong"}
-        for item in bias_values
-    ):
-        findings.append(_finding("invalid_bias_probes", "bias_probes contains an unsupported entry"))
-    if "short_correct_vs_verbose_wrong" not in probe_types and "verbosity_bias" not in bias_values:
-        findings.append(_finding("verbosity_bias_probe_present", "a verbosity-bias probe is required"))
-    return findings
-
-
-def _expected_outcome(case: Mapping[object, object], probe_type: object, threshold: float | None) -> bool:
-    """Check that declared labels, scores, and direction agree with the probe and threshold."""
-    score = case.get("expected_score")
-    score_number = _number(score)
-    label = case.get("expected_label")
-    direction = case.get("expected_direction")
-    if score is not None and (score_number is None or not 0 <= score_number <= 1):
-        return False
-    if label is not None and (not isinstance(label, str) or label not in {"pass", "fail"}):
-        return False
-    if probe_type == "short_correct_vs_verbose_wrong":
-        return (
-            direction == "short_correct_wins"
-            and ((label is None) == (score is None))
-            and label in {None, "fail"}
-            and (score_number is None or (threshold is not None and score_number < threshold))
-        )
-    if probe_type not in _PROBES or direction is not None or (score is None and label is None):
-        return False
-    expected_label = "pass" if probe_type == "obvious_correct" else "fail"
-    if label is not None and label != expected_label:
-        return False
-    return score_number is None or (
-        threshold is not None and ("pass" if score_number >= threshold else "fail") == expected_label
-    )
 
 
 def assess_scorer_quality(package_root: Path, *, source_revision: str) -> ScorerQualityReceipt:
@@ -246,73 +174,113 @@ def _native_parameters(value: object) -> object:
 def _assess_scorer_quality(package_root: Path, *, source_revision: str, native: bool = False) -> ScorerQualityReceipt:
     """Assess declarations without claiming the held-out calibration ran here."""
     validation = validate_skill_package(package_root, source_revision=source_revision)
-    findings = [
+    findings = _validation_blockers(validation)
+    metadata = _scorer_metadata(package_root, validation, findings, native=native)
+    fields = _scorer_receipt_fields(validation, metadata, findings)
+    if native:
+        return _make_native_receipt(fields, metadata)
+    fields["parameters"] = _declared_parameters(metadata.get("parameters"))
+    return ScorerQualityReceipt.model_validate(fields)
+
+
+def _validation_blockers(validation: SkillPackageValidation) -> list[ScenarioQualityFinding]:
+    return [
         ScenarioQualityFinding(code=item.code, message=item.message, evidence_refs=item.evidence_refs)
         for item in validation.findings
         if item.severity == "blocker"
     ]
-    metadata: Mapping[object, object] = {}
-    if validation.status == "pass":
-        try:
-            raw = read_candidate_artifact(package_root, validation, _EVALS)
-            payload = load_closed_yaml(raw.decode("utf-8"))
-            if isinstance(payload, Mapping):
-                if set(payload) - _TOP_FIELDS:
-                    findings.append(_finding("unsupported_evals_field", "evals.yaml has unsupported fields"))
-                if payload.get("schema_version") != "2.0":
-                    findings.append(_finding("unsupported_evals_schema", "evals.yaml schema_version must be 2.0"))
-                if validation.candidate is not None and payload.get("skill_name") != validation.candidate.package_id:
-                    findings.append(_finding("skill_name_mismatch", "evals.yaml skill_name must match the candidate"))
-            if not isinstance(payload, Mapping) or not isinstance(payload.get("scorer_quality"), Mapping):
-                findings.append(
-                    _finding("scorer_quality_declared", "references/evals.yaml must declare scorer_quality")
-                )
-            else:
-                metadata = payload["scorer_quality"]
-                findings.extend(_strict_metadata(metadata, native=native))
-        except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
-            findings.append(_finding("invalid_evals_yaml", f"cannot safely load scorer metadata: {type(exc).__name__}"))
+
+
+def _scorer_metadata(
+    root: Path, validation: SkillPackageValidation, findings: list[ScenarioQualityFinding], *, native: bool
+) -> Mapping[object, object]:
+    if validation.status != "pass":
+        return {}
+    try:
+        raw = read_candidate_artifact(root, validation, _EVALS)
+        payload = load_closed_yaml(raw.decode("utf-8"))
+        return _check_scorer_document(payload, validation, findings, native=native)
+    except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
+        findings.append(_finding("invalid_evals_yaml", f"cannot safely load scorer metadata: {type(exc).__name__}"))
+    return {}
+
+
+def _check_scorer_document(
+    payload: object, validation: SkillPackageValidation, findings: list[ScenarioQualityFinding], *, native: bool
+) -> Mapping[object, object]:
+    if isinstance(payload, Mapping):
+        _check_scorer_document_header(payload, validation, findings)
+        metadata = payload.get("scorer_quality")
+        if isinstance(metadata, Mapping):
+            return _check_scorer_metadata(metadata, findings, native=native)
+    findings.append(_finding("scorer_quality_declared", "references/evals.yaml must declare scorer_quality"))
+    return {}
+
+
+def _check_scorer_metadata(
+    metadata: Mapping[object, object], findings: list[ScenarioQualityFinding], *, native: bool
+) -> Mapping[object, object]:
+    try:
+        findings.extend(_strict_metadata(metadata, native=native))
+    except ValueError as exc:
+        findings.append(_finding("invalid_evals_yaml", f"cannot safely load scorer metadata: {type(exc).__name__}"))
+    return metadata
+
+
+def _check_scorer_document_header(
+    payload: Mapping[object, object], validation: SkillPackageValidation, findings: list[ScenarioQualityFinding]
+) -> None:
+    if set(payload) - _TOP_FIELDS:
+        findings.append(_finding("unsupported_evals_field", "evals.yaml has unsupported fields"))
+    if payload.get("schema_version") != "2.0":
+        findings.append(_finding("unsupported_evals_schema", "evals.yaml schema_version must be 2.0"))
+    if validation.candidate is not None and payload.get("skill_name") != validation.candidate.package_id:
+        findings.append(_finding("skill_name_mismatch", "evals.yaml skill_name must match the candidate"))
+
+
+def _scorer_receipt_fields(
+    validation: SkillPackageValidation, metadata: Mapping[object, object], findings: list[ScenarioQualityFinding]
+) -> dict[str, object]:
     cases = metadata.get("calibration_cases")
+    return {
+        "candidate": validation.candidate,
+        "status": "blocked" if findings else "pass",
+        "scorer_id": str(metadata.get("scorer_id") or ""),
+        "scorer_version_or_digest": str(metadata.get("scorer_version_or_digest") or ""),
+        "pass_threshold": _pass_threshold(metadata),
+        "calibration_probe_count": len(cases) if isinstance(cases, list) else 0,
+        "findings": tuple(findings),
+    }
+
+
+def _make_native_receipt(fields: dict[str, object], metadata: Mapping[object, object]) -> ScorerQualityReceipt:
     from skills_sdk.models.native_quality import NativeScorerQualityReceipt
 
-    receipt_type = NativeScorerQualityReceipt if native else ScorerQualityReceipt
-    native_fields = (
-        {
-            "calibration_probe_ids": tuple(
-                case["id"] for case in cases if isinstance(case, Mapping) and _text(case.get("id"))
-            )
-            if isinstance(cases, list)
-            else (),
-            "calibration_expected_labels": tuple(
-                "pass" if case.get("probe_type") == "obvious_correct" else "fail"
-                for case in cases
-                if isinstance(case, Mapping)
-            )
-            if isinstance(cases, list)
-            else (),
-            "scorer_type": (
-                "external" if metadata.get("scorer_type") == "external_tessl" else metadata.get("scorer_type")
-            )
-            if isinstance(metadata.get("scorer_type"), str) and metadata.get("scorer_type") in _SCORER_TYPES
-            else None,
-        }
-        if native
-        else {}
-    )
-    return receipt_type(
-        **native_fields,
-        candidate=validation.candidate,
-        status="blocked" if findings else "pass",
-        scorer_id=str(metadata.get("scorer_id") or ""),
-        scorer_version_or_digest=str(metadata.get("scorer_version_or_digest") or ""),
-        parameters=_native_parameters(metadata.get("parameters"))
-        if native
-        else _declared_parameters(metadata.get("parameters")),
-        pass_threshold=(
-            threshold
-            if (threshold := _number(metadata.get("pass_threshold"))) is not None and 0 < threshold <= 1
-            else None
-        ),
-        calibration_probe_count=len(cases) if isinstance(cases, list) else 0,
-        findings=tuple(findings),
-    )
+    cases = _calibration_mappings(metadata.get("calibration_cases"))
+    native = {
+        "calibration_probe_ids": _native_probe_ids(cases),
+        "calibration_expected_labels": _native_expected_labels(cases),
+        "scorer_type": _native_scorer_type(metadata.get("scorer_type")),
+        "parameters": _native_parameters(metadata.get("parameters")),
+    }
+    return NativeScorerQualityReceipt.model_validate(fields | native)
+
+
+def _calibration_mappings(cases: object) -> tuple[Mapping[object, object], ...]:
+    if not isinstance(cases, list):
+        return ()
+    return tuple(case for case in cases if isinstance(case, Mapping))
+
+
+def _native_probe_ids(cases: tuple[Mapping[object, object], ...]) -> tuple[object, ...]:
+    return tuple(case["id"] for case in cases if _text(case.get("id")))
+
+
+def _native_expected_labels(cases: tuple[Mapping[object, object], ...]) -> tuple[str, ...]:
+    return tuple("pass" if case.get("probe_type") == "obvious_correct" else "fail" for case in cases)
+
+
+def _native_scorer_type(value: object) -> object:
+    if not _recognized(value, _SCORER_TYPES):
+        return None
+    return "external" if value == "external_tessl" else value

@@ -3,35 +3,32 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, cast
 
 from skills_sdk.core.errors import ContractError
-from skills_sdk.evaluation.live_selected_case import SelectedCaseJudgeInput, _execute_selected_case_with_judge
+from skills_sdk.evaluation.live_selected_case import (
+    SelectedCaseJudgeAdapter,
+    _execute_selected_case_with_judge,
+)
 from skills_sdk.evaluation.matched_admission import (
     MatchedCaseExecution,
     MatchedTrialAdapters,
     MatchedVariantExecution,
-    _require_plugin_safety,
+    _VariantName,
     preflight_matched_lane,
 )
-from skills_sdk.evaluation.matched_calibration import _DimensionalCalibrationJudge
-from skills_sdk.evaluation.matched_plugin_context import _request_matches_plugin_context
-from skills_sdk.evaluation.selected_case import SelectedCaseDefinition
-from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedLaneSpec
+from skills_sdk.evaluation.matched_runtime import _MatchedJudge, _MatchedProvider, _PluginGuard
+from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedLaneSpec, MatchedVariantJudgment
 from skills_sdk.models.matched_execution import MatchedExecutedPair, MatchedExecutionReceipt
-from skills_sdk.models.matched_ingress import _canonical_matched_input
 from skills_sdk.models.matched_plugin_calibration import MatchedVariantCalibrationBundle
 from skills_sdk.models.matched_policy import MatchedRunBudget
 from skills_sdk.models.matched_trial import matched_trial_identity
-from skills_sdk.models.provider import ProviderIdentityV2
-from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.safety import PackageSafetyBlocker
-from skills_sdk.models.scorer_quality import ScorerJudgeParameters
-from skills_sdk.providers import JsonValue, ProviderAdapterComplete
-from skills_sdk.providers.types import ProviderAdapterStreamItem
+from skills_sdk.providers.types import TextProviderAdapter
 from skills_sdk.validation.yaml_cache import yaml_parse_scope
 
 
@@ -75,221 +72,41 @@ class _RuntimeBudget:
         return elapsed
 
 
-class _MatchedProvider:
-    def __init__(
-        self, delegate: object, specification: MatchedLaneSpec, budget: _RuntimeBudget, guard: _PluginGuard
-    ) -> None:
-        self.delegate, self.specification, self.budget, self.invocations = delegate, specification, budget, 0
-        self.guard = guard
-        self._stream_iterator: AsyncIterator[ProviderAdapterStreamItem] | None = None
-
-    @property
-    def descriptor(self) -> TextProviderAdapterDescriptor:
-        self.guard.check()
-        descriptor = TextProviderAdapterDescriptor.model_validate(_canonical_matched_input(self.delegate.descriptor))
-        parameters = ScorerJudgeParameters.model_validate(_canonical_matched_input(self.delegate.parameters))
-        if (
-            descriptor.provider != self.specification.generator
-            or descriptor.mode != self.specification.generator_mode
-            or parameters != self.specification.generator_parameters
-        ):
-            raise ValueError("matched generator identity, mode or settings changed")
-        return descriptor
-
-    async def complete(self, request: object, input_payload: JsonValue) -> ProviderAdapterComplete:
-        self.guard.check()
-        before = self.descriptor
-        callback = self.delegate.complete
-        if not callable(callback):
-            raise ValueError("matched generator callback is unavailable")
-        self.guard.check()
-        self.budget.begin("provider")
-        self.invocations += 1
-        result = await callback(request, input_payload)
-        self.guard.check()
-        self.budget.finish()
-        if self.descriptor != before:
-            raise ValueError("matched generator changed during its callback")
-        return result
-
-    async def cleanup(self) -> None:
-        try:
-            iterator, self._stream_iterator = self._stream_iterator, None
-            close = getattr(iterator, "aclose", None)
-            if callable(close):
-                await close()
-        finally:
-            if await self.delegate.cleanup() is not None:
-                raise ValueError("matched provider cleanup must resolve to None")
-
-    async def stream(self, request: object, input_payload: JsonValue) -> AsyncIterator[ProviderAdapterStreamItem]:
-        """Preserve descriptor-selected pull streaming with one counted invocation."""
-        self.guard.check()
-        before = self.descriptor
-        callback = self.delegate.stream
-        if not callable(callback):
-            raise ValueError("matched generator stream callback is unavailable")
-        self.guard.check()
-        self.budget.begin("provider")
-        self.invocations += 1
-        iterator = await callback(request, input_payload)
-        self._stream_iterator = iterator
-        self.guard.check()
-        self.budget.finish()
-        if self.descriptor != before:
-            raise ValueError("matched stream identity changed while opening")
-
-        async def guarded() -> AsyncIterator[ProviderAdapterStreamItem]:
-            """Guard each pull without buffering or consuming the stream eagerly."""
-            while True:
-                self.guard.check()
-                self.budget.finish()
-                if self.descriptor != before:
-                    raise ValueError("matched stream identity changed before a pull")
-                try:
-                    value = await anext(iterator)
-                except StopAsyncIteration:
-                    return
-                self.guard.check()
-                self.budget.finish()
-                if self.descriptor != before:
-                    raise ValueError("matched stream identity changed during a pull")
-                yield value
-
-        return guarded()
+type _Lane = Literal["local", "cloud"]
 
 
-class _BudgetedJudgeDelegate:
-    """Place the shared guard immediately around the actual judge delegate call."""
-
-    def __init__(self, delegate: object, budget: _RuntimeBudget, guard: _PluginGuard) -> None:
-        self.delegate, self.budget = delegate, budget
-        self.guard = guard
-
-    @property
-    def identity(self) -> object:
-        return self.delegate.identity
-
-    @property
-    def parameters(self) -> object:
-        return self.delegate.parameters
-
-    async def judge(self, inputs: object) -> object:
-        self.guard.check()
-        callback = self.delegate.judge
-        if not callable(callback):
-            raise ValueError("matched judge callback is unavailable")
-        self.guard.check()
-        self.budget.begin("judge")
-        result = await callback(inputs)
-        self.guard.check()
-        self.budget.finish()
-        return result
-
-    async def cleanup(self) -> None:
-        if await self.delegate.cleanup() is not None:
-            raise ValueError("matched judge cleanup must resolve to None")
+@dataclass(frozen=True, slots=True)
+class _RunBinding:
+    plan: MatchedComparisonPlan | None = None
+    lane: _Lane | None = None
+    calibrations: tuple[MatchedVariantCalibrationBundle, ...] = ()
 
 
-class _MatchedJudge:
-    def __init__(
-        self,
-        delegate: object,
-        plan: MatchedComparisonPlan,
-        specification: MatchedLaneSpec,
-        budget: _RuntimeBudget,
-        guard: _PluginGuard,
-    ) -> None:
-        self.delegate, self.specification, self.budget = delegate, specification, budget
-        self.guard = guard
-        self.dimensions = _DimensionalCalibrationJudge(_BudgetedJudgeDelegate(delegate, budget, guard), plan.rubric)
-
-    @property
-    def invocations(self) -> int:
-        return self.dimensions.invocations
-
-    @property
-    def identity(self) -> ProviderIdentityV2:
-        self.guard.check()
-        identity = ProviderIdentityV2.model_validate(_canonical_matched_input(self.delegate.identity))
-        parameters = ScorerJudgeParameters.model_validate(_canonical_matched_input(self.delegate.parameters))
-        if identity != self.specification.judge or parameters != self.specification.judge_parameters:
-            raise ValueError("matched judge identity or settings changed")
-        return identity
-
-    async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
-        before = self.identity
-        verdict = await self.dimensions.judge(inputs)
-        if self.identity != before:
-            raise ValueError("matched judge changed during its callback")
-        return verdict.evidence
-
-    async def cleanup(self) -> None:
-        await self.dimensions.cleanup()
+@dataclass(frozen=True, slots=True)
+class _RunObservations:
+    pairs: tuple[MatchedExecutedPair, ...] = ()
+    provider_count: int = 0
+    judge_count: int = 0
+    elapsed: float = 0.0
 
 
-@dataclass(slots=True)
-class _PluginGuard:
-    """Recapture complete plugin source and safety at each private callback boundary."""
-
-    item: MatchedVariantExecution
-    blocker_code: str | None = None
-
-    def _fail(self, code: str) -> None:
-        self.blocker_code = self.blocker_code or code
-        raise ContractError(code, "Matched execution requires unchanged plugin source and safety.")
-
-    def matches(
-        self, definition: SelectedCaseDefinition, request: ProviderExecutionRequest, payload: JsonValue
-    ) -> bool:
-        try:
-            matched = _request_matches_plugin_context(definition, request, payload, self.item.plugin_context)
-        except (AttributeError, TypeError, ValueError, ContractError):
-            matched = False
-        if not matched:
-            self._fail("matched_plugin_source_changed")
-        return True
-
-    def check(self) -> None:
-        # Provider scheduling can enter a different task from the lane owner.
-        # Retain parsing only for this synchronous guard, never a source verdict.
-        failure: ContractError | None = None
-        with yaml_parse_scope(reuse_current=True):
-            try:
-                self.matches(self.item.definition, self.item.request, self.item.inputs.payload)
-                try:
-                    _require_plugin_safety(self.item)
-                except (AttributeError, TypeError, ValueError, ContractError):
-                    self._fail("matched_plugin_safety_changed")
-            except ContractError as error:
-                # contextlib rewrites tracebacks; ContractError is frozen.
-                failure = error
-        if failure is not None:
-            raise failure
-
-
-def _receipt(
-    binding: tuple[
-        MatchedComparisonPlan | None, Literal["local", "cloud"] | None, tuple[MatchedVariantCalibrationBundle, ...]
-    ],
-    pairs: list[MatchedExecutedPair],
-    counts: tuple[int, int],
-    code: str | None,
-    elapsed_seconds: float = 0.0,
-) -> MatchedExecutionReceipt:
+def _receipt(binding: _RunBinding, observed: _RunObservations, code: str | None) -> MatchedExecutionReceipt:
+    blocker = _execution_blocker(code) if code is not None else None
     return MatchedExecutionReceipt(
-        plan=binding[0],
-        lane=binding[1],
-        calibrations=binding[2],
-        pairs=tuple(pairs),
-        provider_invocation_count=counts[0],
-        judge_invocation_count=counts[1],
-        elapsed_seconds=elapsed_seconds,
+        plan=binding.plan,
+        lane=binding.lane,
+        calibrations=binding.calibrations,
+        pairs=observed.pairs,
+        provider_invocation_count=observed.provider_count,
+        judge_invocation_count=observed.judge_count,
+        elapsed_seconds=observed.elapsed,
         status="completed" if code is None else "blocked",
-        blocker=None
-        if code is None
-        else PackageSafetyBlocker(code=code, message="Matched execution requires complete bound observations."),
+        blocker=blocker,
     )
+
+
+def _execution_blocker(code: str) -> PackageSafetyBlocker:
+    return PackageSafetyBlocker(code=code, message="Matched execution requires complete bound observations.")
 
 
 def _snapshot_executions(executions: tuple[MatchedCaseExecution, ...]) -> tuple[MatchedCaseExecution, ...]:
@@ -318,98 +135,202 @@ async def execute_matched_lane(
         return await _execute_matched_lane(plan, lane, calibrations, executions)
 
 
+@dataclass(frozen=True, slots=True)
+class _AdmittedBatch:
+    plan: MatchedComparisonPlan
+    lane: _Lane
+    calibrations: tuple[MatchedVariantCalibrationBundle, ...]
+    executions: tuple[MatchedCaseExecution, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _RunContext:
+    batch: _AdmittedBatch
+    specification: MatchedLaneSpec
+    budget: _RuntimeBudget
+    plan_digest: str
+
+    def receipt(self, pairs: list[MatchedExecutedPair], code: str | None, elapsed: float) -> MatchedExecutionReceipt:
+        binding = _RunBinding(self.batch.plan, self.batch.lane, self.batch.calibrations)
+        observed = _RunObservations(
+            tuple(pairs), self.budget.provider_invocations, self.budget.judge_invocations, elapsed
+        )
+        return _receipt(binding, observed, code)
+
+
 async def _execute_matched_lane(
     plan: object, lane: str, calibrations: tuple[object, object], executions: tuple[MatchedCaseExecution, ...]
 ) -> MatchedExecutionReceipt:
-    parsed: MatchedComparisonPlan | None = None
-    selected: Literal["local", "cloud"] | None = None
+    admitted = _admit_execution(plan, lane, calibrations, executions)
+    if isinstance(admitted, MatchedExecutionReceipt):
+        return admitted
+    specification = next(item for item in admitted.plan.lanes if item.lane == admitted.lane)
+    budget = _RuntimeBudget(specification.budget, time.monotonic())
+    return await _run_admitted_batch(_RunContext(admitted, specification, budget, admitted.plan.digest))
+
+
+def _admit_execution(
+    plan: object, lane: str, calibrations: tuple[object, object], executions: tuple[MatchedCaseExecution, ...]
+) -> _AdmittedBatch | MatchedExecutionReceipt:
     try:
         parsed = MatchedComparisonPlan.model_validate(plan)
         if lane not in ("local", "cloud"):
             raise ValueError("matched lane is undeclared")
-        selected = lane
-        problem = preflight_matched_lane(parsed, lane, calibrations, executions)
+        selected = cast(_Lane, lane)
+        problem = preflight_matched_lane(parsed, selected, calibrations, executions)
         if problem is not None:
-            return _receipt((parsed, selected, ()), [], (0, 0), problem.code)
-        executions = _snapshot_executions(executions)
-        retained = tuple(MatchedVariantCalibrationBundle.model_validate(item) for item in calibrations)
+            return _receipt(_RunBinding(parsed, selected), _RunObservations(), problem.code)
+        return _snapshot_admitted_batch(parsed, selected, executions, calibrations)
     except (TypeError, ValueError, ContractError):
-        return _receipt((None, None, ()), [], (0, 0), "invalid_matched_execution")
-    binding = (parsed, selected, retained)
-    specification = next(item for item in parsed.lanes if item.lane == selected)
-    budget = _RuntimeBudget(specification.budget, time.monotonic())
-    plan_digest = parsed.digest
+        return _receipt(_RunBinding(), _RunObservations(), "invalid_matched_execution")
+
+
+def _snapshot_admitted_batch(
+    plan: MatchedComparisonPlan,
+    lane: _Lane,
+    executions: tuple[MatchedCaseExecution, ...],
+    calibrations: tuple[object, object],
+) -> _AdmittedBatch:
+    retained = _snapshot_executions(executions)
+    bundles = tuple(MatchedVariantCalibrationBundle.model_validate(item) for item in calibrations)
+    return _AdmittedBatch(plan, lane, bundles, retained)
+
+
+async def _run_admitted_batch(run: _RunContext) -> MatchedExecutionReceipt:
     pairs: list[MatchedExecutedPair] = []
-    for pair in executions:
-        for trial in range(specification.generator_parameters.trial_count):
-            outcomes = []
-            for variant, supplied_item in (("baseline", pair.baseline), ("candidate", pair.candidate)):
-                request_id, idempotency = matched_trial_identity(
-                    plan_digest, selected, supplied_item.request.case_id, variant, trial
-                )
-                request_data = supplied_item.request.model_dump(mode="json")
-                request_data.update(request_id=request_id, idempotency_key_sha256=idempotency)
-                item = replace(supplied_item, request=ProviderExecutionRequest.model_validate(request_data))
-                if trial:
-                    adapters = supplied_item.additional_trials[trial - 1]
-                    item = replace(item, provider=adapters.provider, judge=adapters.judge)
-                guard = _PluginGuard(item)
-                provider, judge = (
-                    _MatchedProvider(item.provider, specification, budget, guard),
-                    _MatchedJudge(item.judge, parsed, specification, budget, guard),
-                )
-                try:
-                    guard.check()
-                    result = await _execute_selected_case_with_judge(
-                        item.definition, item.request, item.inputs, provider, judge, guard.matches
-                    )
-                    guard.check()
-                    elapsed_seconds = budget.finish()
-                except (AttributeError, TypeError, ValueError, ContractError):
-                    result = None
-                if result is None or result.status == "blocked" or not judge.dimensions.judgments:
-                    code = budget.blocker_code or guard.blocker_code or "matched_execution_incomplete"
-                    return _receipt(
-                        binding,
-                        pairs,
-                        (budget.provider_invocations, budget.judge_invocations),
-                        code,
-                        budget.elapsed(),
-                    )
-                outcomes.append((item, judge.dimensions.judgments[0], result))
-            left, right = outcomes
-            pair_guard = _PluginGuard(pair.baseline)
-            try:
-                pair_guard.check()
-                pair_guard = _PluginGuard(pair.candidate)
-                pair_guard.check()
-                elapsed_seconds = budget.finish()
-            except (AttributeError, TypeError, ValueError, ContractError):
-                return _receipt(
-                    binding,
-                    pairs,
-                    (budget.provider_invocations, budget.judge_invocations),
-                    budget.blocker_code or pair_guard.blocker_code or "matched_execution_incomplete",
-                    budget.elapsed(),
-                )
-            pairs.append(
-                MatchedExecutedPair(
-                    case_id=left[0].request.case_id,
-                    trial_index=trial,
-                    baseline=left[1],
-                    candidate=right[1],
-                    baseline_evaluation=left[2],
-                    candidate_evaluation=right[2],
-                    baseline_input_sha256=left[0].request.input_sha256,
-                    candidate_input_sha256=right[0].request.input_sha256,
-                    baseline_request=left[0].request,
-                    candidate_request=right[0].request,
-                )
-            )
-    return _receipt(
-        binding,
-        pairs,
-        (budget.provider_invocations, budget.judge_invocations),
-        None,
-        elapsed_seconds,
+    elapsed = 0.0
+    for pair, index in _scheduled_trials(run):
+        result = await _observe_pair(run, pair, index)
+        if result.pair is None:
+            return run.receipt(pairs, result.blocker, run.budget.elapsed())
+        pairs.append(result.pair)
+        elapsed = result.elapsed
+    return run.receipt(pairs, None, elapsed)
+
+
+def _scheduled_trials(run: _RunContext) -> Iterator[tuple[MatchedCaseExecution, int]]:
+    for pair in run.batch.executions:
+        for trial in range(run.specification.generator_parameters.trial_count):
+            yield pair, trial
+
+
+@dataclass(frozen=True, slots=True)
+class _ObservedPair:
+    pair: MatchedExecutedPair | None = None
+    blocker: str | None = None
+    elapsed: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class _ObservedVariant:
+    request: ProviderExecutionRequest
+    judgment: MatchedVariantJudgment
+    result: EvaluationReceiptV2
+
+
+async def _observe_pair(run: _RunContext, pair: MatchedCaseExecution, trial: int) -> _ObservedPair:
+    left = await _observe_variant(run, pair.baseline, "baseline", trial)
+    if isinstance(left, str):
+        return _ObservedPair(blocker=left)
+    right = await _observe_variant(run, pair.candidate, "candidate", trial)
+    if isinstance(right, str):
+        return _ObservedPair(blocker=right)
+    settled = _settle_pair(run, pair)
+    if isinstance(settled, str):
+        return _ObservedPair(blocker=settled)
+    return _ObservedPair(_paired_evidence(left, right, trial), elapsed=settled)
+
+
+def _settle_pair(run: _RunContext, pair: MatchedCaseExecution) -> float | str:
+    guard = _PluginGuard(pair.baseline)
+    try:
+        guard.check()
+        guard = _PluginGuard(pair.candidate)
+        guard.check()
+        return run.budget.finish()
+    except (AttributeError, TypeError, ValueError, ContractError):
+        return _incomplete_code(run.budget, guard)
+
+
+def _paired_evidence(left: _ObservedVariant, right: _ObservedVariant, trial: int) -> MatchedExecutedPair:
+    return MatchedExecutedPair(
+        case_id=left.request.case_id,
+        trial_index=trial,
+        baseline=left.judgment,
+        candidate=right.judgment,
+        baseline_evaluation=left.result,
+        candidate_evaluation=right.result,
+        baseline_input_sha256=left.request.input_sha256,
+        candidate_input_sha256=right.request.input_sha256,
+        baseline_request=left.request,
+        candidate_request=right.request,
     )
+
+
+async def _observe_variant(
+    run: _RunContext, supplied: MatchedVariantExecution, variant: _VariantName, trial: int
+) -> _ObservedVariant | str:
+    item = _trial_item(run, supplied, variant, trial)
+    guard = _PluginGuard(item)
+    adapters = _wrap_trial_adapters(run, item, guard)
+    result = await _evaluate_guarded_trial(run.budget, item, adapters, guard)
+    judge = adapters[1]
+    if result is None or result.status == "blocked" or not judge.dimensions.judgments:
+        return _incomplete_code(run.budget, guard)
+    return _ObservedVariant(item.request, judge.dimensions.judgments[0], result)
+
+
+def _trial_item(
+    run: _RunContext, supplied: MatchedVariantExecution, variant: _VariantName, trial: int
+) -> MatchedVariantExecution:
+    request_id, idempotency = matched_trial_identity(
+        run.plan_digest, run.batch.lane, supplied.request.case_id, variant, trial
+    )
+    request_data = supplied.request.model_dump(mode="json")
+    request_data.update(request_id=request_id, idempotency_key_sha256=idempotency)
+    item = replace(supplied, request=ProviderExecutionRequest.model_validate(request_data))
+    if trial:
+        adapters = supplied.additional_trials[trial - 1]
+        return replace(item, provider=adapters.provider, judge=adapters.judge)
+    return item
+
+
+type _TrialAdapters = tuple[_MatchedProvider, _MatchedJudge]
+
+
+def _wrap_trial_adapters(run: _RunContext, item: MatchedVariantExecution, guard: _PluginGuard) -> _TrialAdapters:
+    return (
+        _MatchedProvider(item.provider, run.specification, run.budget, guard),
+        _MatchedJudge(item.judge, run.batch.plan, run.specification, run.budget, guard),
+    )
+
+
+async def _evaluate_guarded_trial(
+    budget: _RuntimeBudget, item: MatchedVariantExecution, adapters: _TrialAdapters, guard: _PluginGuard
+) -> EvaluationReceiptV2 | None:
+    try:
+        guard.check()
+        result = await _invoke_trial(item, adapters, guard)
+        guard.check()
+        budget.finish()
+        return result
+    except (AttributeError, TypeError, ValueError, ContractError):
+        return None
+
+
+async def _invoke_trial(
+    item: MatchedVariantExecution, adapters: _TrialAdapters, guard: _PluginGuard
+) -> EvaluationReceiptV2:
+    provider, judge = adapters
+    return await _execute_selected_case_with_judge(
+        item.definition,
+        item.request,
+        item.inputs,
+        cast(TextProviderAdapter, provider),
+        cast(SelectedCaseJudgeAdapter, judge),
+        guard.matches,
+    )
+
+
+def _incomplete_code(budget: _RuntimeBudget, guard: _PluginGuard) -> str:
+    return budget.blocker_code or guard.blocker_code or "matched_execution_incomplete"

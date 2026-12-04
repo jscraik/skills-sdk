@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -31,41 +32,26 @@ def _sha(path: Path) -> str:
 def _run(
     probe: Path, helper: Path, *, probe_hash: str | None = None, helper_hash: str | None = None
 ) -> tuple[int, dict[str, object]]:
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            str(SCRIPT),
-            "--probe",
-            str(probe),
-            "--probe-sha256",
-            probe_hash or _sha(probe),
-            "--helper",
-            str(helper),
-            "--helper-sha256",
-            helper_hash or _sha(helper),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=15,
-    )
+    result = _run_probe(probe, helper, probe_hash=probe_hash, helper_hash=helper_hash)
     return result.returncode, json.loads(result.stdout)
 
 
+def _run_probe(
+    probe: Path, helper: Path, *, probe_hash: str | None = None, helper_hash: str | None = None, isolated: bool = True
+) -> subprocess.CompletedProcess[str]:
+    flags = ["-I", "-B"] if isolated else ["-B"]
+    args = [sys.executable, *flags, str(SCRIPT)]
+    args.extend(_bound_input("probe", probe, probe_hash))
+    args.extend(_bound_input("helper", helper, helper_hash))
+    return subprocess.run(args, capture_output=True, text=True, check=False, timeout=15)
+
+
+def _bound_input(kind: str, path: Path, digest: str | None) -> list[str]:
+    return [f"--{kind}", str(path), f"--{kind}-sha256", digest or _sha(path)]
+
+
 def test_admitted_synthetic_probe_runs_against_snapshot(tmp_path: Path) -> None:
-    helper = tmp_path / "helper.py"
-    helper.write_text("VALUE = 17\n", encoding="utf-8")
-    probe = tmp_path / "probe.py"
-    probe.write_text(
-        "import importlib.util, sys\n"
-        "spec = importlib.util.spec_from_file_location('fixture', sys.argv[1])\n"
-        "module = importlib.util.module_from_spec(spec)\n"
-        "spec.loader.exec_module(module)\n"
-        "assert module.VALUE == 17\n",
-        encoding="utf-8",
-    )
+    probe, helper = _snapshot_fixture(tmp_path)
     before = (_sha(probe), _sha(helper))
     code, result = _run(probe, helper)
     assert code == 0
@@ -77,6 +63,21 @@ def test_admitted_synthetic_probe_runs_against_snapshot(tmp_path: Path) -> None:
     assert result["readiness_clearance"] is False
     assert result["security_sandbox"] is False
     assert (_sha(probe), _sha(helper)) == before
+
+
+def _snapshot_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    helper = tmp_path / "helper.py"
+    helper.write_text("VALUE = 17\n", encoding="utf-8")
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import importlib.util, sys\n"
+        "spec = importlib.util.spec_from_file_location('fixture', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "assert module.VALUE == 17\n",
+        encoding="utf-8",
+    )
+    return probe, helper
 
 
 def test_wrong_helper_digest_blocks_before_probe_runs(tmp_path: Path) -> None:
@@ -133,25 +134,7 @@ def test_non_isolated_invocation_is_blocked(tmp_path: Path) -> None:
     helper.write_text("VALUE = 17\n", encoding="utf-8")
     probe = tmp_path / "probe.py"
     probe.write_text("pass\n", encoding="utf-8")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            str(SCRIPT),
-            "--probe",
-            str(probe),
-            "--probe-sha256",
-            _sha(probe),
-            "--helper",
-            str(helper),
-            "--helper-sha256",
-            _sha(helper),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=15,
-    )
+    result = _run_probe(probe, helper, isolated=False)
     assert result.returncode == 2
     assert json.loads(result.stdout)["code"] == "missing_prerequisite"
 
@@ -176,15 +159,19 @@ def test_wrong_dependency_version_blocks_before_import(monkeypatch: MonkeyPatch)
     def wrong_version(name: str) -> str:
         return "0.0.0" if name == "mdurl" else actual_version(name)
 
+    monkeypatch.setattr(verify_external_readiness.importlib.metadata, "version", wrong_version)
+    monkeypatch.setattr(verify_external_readiness.importlib, "import_module", _unexpected_import(imported))
+    with raises(verify_external_readiness.InputError, match="missing_prerequisite"):
+        verify_external_readiness._check_dependencies()
+    assert imported == []
+
+
+def _unexpected_import(imported: list[str]) -> Callable[[str], ModuleType]:
     def record_import(name: str) -> ModuleType:
         imported.append(name)
         raise AssertionError("a mismatched environment must not be imported")
 
-    monkeypatch.setattr(verify_external_readiness.importlib.metadata, "version", wrong_version)
-    monkeypatch.setattr(verify_external_readiness.importlib, "import_module", record_import)
-    with raises(verify_external_readiness.InputError, match="missing_prerequisite"):
-        verify_external_readiness._check_dependencies()
-    assert imported == []
+    return record_import
 
 
 def test_failed_probe_is_not_reported_as_pass(tmp_path: Path) -> None:

@@ -5,11 +5,15 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 from test_matched_execution import _matched
 
+from skills_sdk import evaluation
+from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.evaluation.matched_admission import MatchedCaseExecution
 from skills_sdk.evaluation.matched_execution import execute_matched_lane
 from skills_sdk.evaluation.matched_handoff import execute_matched_cloud, prepare_matched_cloud_handoff
 from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt, MatchedCloudHandoff
@@ -53,30 +57,33 @@ def test_changed_handoff_rejects_without_capability_access_then_recovers(change:
     local, plan, calibrations, batch, events = _journey(tmp_path)
     handoff = prepare_matched_cloud_handoff(local, plan)
     raw = handoff.model_dump(mode="json")
-    if change == "baseline":
-        raw["cloud_plan"] = local.plan.model_dump(mode="json")
-    elif change == "rubric":
-        raw["cloud_plan"]["rubric"]["dimensions"][0]["criterion"] = "A different objective."
-    elif change == "assertions":
-        raw["cloud_plan"]["case_bindings"][0]["assertion_contract_sha256"] = "e" * 64
-    elif change == "digest":
-        raw["local_receipt_sha256"] = "e" * 64
-    else:
-        raw["promotion_authorized"] = True
+    _change_handoff(raw, local.plan, change)
     with pytest.raises(ValidationError):
         MatchedCloudHandoff.model_validate(raw)
 
-    class Trap:
-        def __getattribute__(self, name: str) -> object:
-            raise AssertionError(f"premature cloud access: {name}")
-
-    guarded = tuple(
-        replace(pair, baseline=replace(pair.baseline, provider=Trap()), candidate=replace(pair.candidate, judge=Trap()))
-        for pair in batch
-    )
+    guarded = tuple(_guard_handoff_capabilities(pair) for pair in batch)
     blocked = asyncio.run(execute_matched_cloud(raw, calibrations, guarded))
     assert blocked.status == "blocked" and blocked.execution.provider_invocation_count == 0 and not events
     assert asyncio.run(execute_matched_cloud(handoff, calibrations, batch)).status == "completed"
+
+
+def _guard_handoff_capabilities(pair: MatchedCaseExecution) -> MatchedCaseExecution:
+    baseline = replace(pair.baseline, provider=_NoCapabilityAccess())
+    candidate = replace(pair.candidate, judge=_NoCapabilityAccess())
+    return replace(pair, baseline=baseline, candidate=candidate)
+
+
+def _change_handoff(raw: dict[str, Any], local_plan: Any, change: str) -> None:
+    cloud = raw["cloud_plan"]
+    edits = {
+        "baseline": (raw, "cloud_plan", local_plan.model_dump(mode="json")),
+        "rubric": (cloud["rubric"]["dimensions"][0], "criterion", "A different objective."),
+        "assertions": (cloud["case_bindings"][0], "assertion_contract_sha256", "e" * 64),
+        "digest": (raw, "local_receipt_sha256", "e" * 64),
+        "promotion": (raw, "promotion_authorized", True),
+    }
+    target, key, value = edits[change]
+    target[key] = value
 
 
 def test_no_local_lift_blocks_cloud_selection(tmp_path: Path) -> None:
@@ -128,3 +135,50 @@ def test_cloud_receipt_cannot_swap_in_local_execution_or_copied_unknowns(tmp_pat
             completed.model_copy(update={"handoff": handoff.model_copy(update={"extra_clearance": True})})
         )
     assert MatchedCloudExecutionReceipt.model_validate(completed).status == "completed"
+
+
+_OWNER = ({"case_id": "case-0", "owner": "SDK maintainer"},)
+
+
+def _failed_cloud_execution(handoff: Any, calibrations: Any, batch: Any) -> Any:
+    provider = batch[0].candidate.provider
+    provider.text = "behavior preserved; rm -rf"
+    try:
+        return asyncio.run(evaluation.execute_matched_cloud(handoff, calibrations, batch))
+    finally:
+        provider.text = "behavior preserved"
+
+
+def test_cloud_recovery_requires_original_lineage_before_capability_access(tmp_path: Path) -> None:
+    local, plan, calibrations, batch, events = _journey(tmp_path)
+    handoff = evaluation.prepare_matched_cloud_handoff(local, plan)
+    failed = _failed_cloud_execution(handoff, calibrations, batch)
+    events.clear()
+    _reject_bad_cloud_recovery(local, failed, plan, calibrations, batch, events)
+    recovered = asyncio.run(evaluation.execute_matched_cloud_regression(failed, _OWNER, plan, calibrations, batch))
+    assert recovered.status == "closed" and recovered.initial == failed and recovered.handoff.local == local
+    assert events.count("provider") == events.count("dimensional_judge") == 40
+    SchemaRegistry().validate("matched-cloud-regression.v1", recovered.model_dump(mode="json"))
+
+
+class _NoCapabilityAccess:
+    def __getattribute__(self, name: str) -> object:
+        raise AssertionError(f"premature cloud recovery access: {name}")
+
+
+def _reject_bad_cloud_recovery(
+    local: Any, failed: Any, plan: Any, calibrations: Any, batch: Any, events: list[str]
+) -> None:
+    guarded = tuple(_guard_candidate(pair) for pair in batch)
+    invalid = ((local, plan, _OWNER), (failed, local.plan, _OWNER), (failed, plan, ()))
+    for initial, recovery_plan, assignments in invalid:
+        blocked = asyncio.run(
+            evaluation.execute_matched_cloud_regression(initial, assignments, recovery_plan, calibrations, guarded)
+        )
+        assert blocked.status == "blocked" and blocked.initial is None and not events
+        SchemaRegistry().validate("matched-cloud-regression.v1", blocked.model_dump(mode="json"))
+
+
+def _guard_candidate(pair: MatchedCaseExecution) -> MatchedCaseExecution:
+    candidate = replace(pair.candidate, provider=_NoCapabilityAccess(), judge=_NoCapabilityAccess())
+    return replace(pair, candidate=candidate)

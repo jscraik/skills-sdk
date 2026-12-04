@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from skills_sdk.core.errors import ContractError
-from skills_sdk.core.paths import PORTABLE_PATH_CONTROL_PATTERN, require_portable_relative_path
+from skills_sdk.core.paths import (
+    PORTABLE_PATH_CONTROL_PATTERN,
+    require_distinct_portable_restore_paths,
+    require_portable_relative_path,
+    require_portable_restore_path,
+)
 from skills_sdk.core.schema_registry import SCHEMA_NAMES, SchemaRegistry
 
 FROZEN_PATH_SCHEMAS = frozenset({"scenario-observation.v1", "scenario-case-result.v1", "evaluation-receipt.v1"})
@@ -18,12 +24,21 @@ FROZEN_PATH_SCHEMAS = frozenset({"scenario-observation.v1", "scenario-case-resul
 
 def _path_patterns(node: Any) -> list[str]:
     if isinstance(node, dict):
-        pattern = node.get("pattern")
-        own = [pattern] if isinstance(pattern, str) and "(?![^/]*:)" in pattern else []
-        return own + [pattern for value in node.values() for pattern in _path_patterns(value)]
+        own = _matching_portable_pattern(node.get("pattern"))
+        return own + _child_path_patterns(node.values())
     if isinstance(node, list):
-        return [pattern for value in node for pattern in _path_patterns(value)]
+        return _child_path_patterns(node)
     return []
+
+
+def _matching_portable_pattern(pattern: object) -> list[str]:
+    if isinstance(pattern, str) and "(?![^/]*:)" in pattern:
+        return [pattern]
+    return []
+
+
+def _child_path_patterns(children: Iterable[object]) -> list[str]:
+    return [pattern for child in children for pattern in _path_patterns(child)]
 
 
 def test_schema_control_pattern_matches_pinned_unicode_categories() -> None:
@@ -56,19 +71,32 @@ def _legacy_payloads(path: str) -> dict[str, dict[str, Any]]:
         "runner_version_or_digest": "v1",
         "evidence_refs": [path],
     }
-    observation = {
+    observation = _observation(common)
+    result = _case_result(common)
+    receipt = _evaluation_receipt(candidate, result)
+    return {"scenario-observation.v1": observation, "scenario-case-result.v1": result, "evaluation-receipt.v1": receipt}
+
+
+def _observation(common: dict[str, Any]) -> dict[str, Any]:
+    return {
         **common,
         "schema_version": "scenario-observation/v1",
         "status": "completed",
         "output_sha256": "b" * 64,
     }
-    result = {
+
+
+def _case_result(common: dict[str, Any]) -> dict[str, Any]:
+    return {
         **common,
         "schema_version": "scenario-case-result/v1",
         "status": "pass",
         "observation_sha256": "b" * 64,
     }
-    receipt = {
+
+
+def _evaluation_receipt(candidate: dict[str, str], result: dict[str, Any]) -> dict[str, Any]:
+    return {
         "schema_version": "evaluation-receipt/v1",
         "receipt_id": "synthetic-1",
         "candidate": candidate,
@@ -77,18 +105,21 @@ def _legacy_payloads(path: str) -> dict[str, dict[str, Any]]:
         "status": "pass",
         "score": 1.0,
         "case_results": [result],
-        "scorer": {
-            "schema_version": "scorer-profile/v1",
-            "candidate": candidate,
-            "scorer_id": "synthetic",
-            "scorer_type": "deterministic",
-            "version_or_digest": "v1",
-            "pass_threshold": 1.0,
-            "deterministic_checks_first": True,
-            "calibration_required": False,
-        },
+        "scorer": _scorer(candidate),
     }
-    return {"scenario-observation.v1": observation, "scenario-case-result.v1": result, "evaluation-receipt.v1": receipt}
+
+
+def _scorer(candidate: dict[str, str]) -> dict[str, Any]:
+    return {
+        "schema_version": "scorer-profile/v1",
+        "candidate": candidate,
+        "scorer_id": "synthetic",
+        "scorer_type": "deterministic",
+        "version_or_digest": "v1",
+        "pass_threshold": 1.0,
+        "deterministic_checks_first": True,
+        "calibration_required": False,
+    }
 
 
 @pytest.mark.parametrize("schema_name", sorted(FROZEN_PATH_SCHEMAS))
@@ -103,3 +134,70 @@ def test_frozen_schema_acceptance_does_not_waive_runtime_safety(schema_name: str
     with pytest.raises(ContractError):
         registry.validate(schema_name, payload)
     registry.validate(schema_name, _legacy_payloads("références/指南-🙂.md")[schema_name])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/" + "tmp/receipt.json",
+        "../receipt.json",
+        "C:/receipt.json",
+        "a\\b.json",
+        "receipt.json\n",
+        "receipt.json\r",
+        "receipt\tname.json",
+        "receipt\x07name.json",
+        "receipt\x1b[31mname.json",
+        "receipt\x9b31mname.json",
+        "receipt\u202ename.json",
+        "receipt\u2066name.json",
+        "   ",
+    ],
+)
+def test_non_portable_paths_are_rejected(value: str) -> None:
+    with pytest.raises(ContractError, match="invalid_portable_path"):
+        require_portable_relative_path(value)
+
+
+def test_printable_unicode_paths_remain_portable() -> None:
+    value = "références/指南-🙂.md"
+
+    assert require_portable_relative_path(value).as_posix() == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "NUL",
+        "assets/COM1.log",
+        "references/guide.md.",
+        "references/guide.md ",
+        "assets/a?.txt",
+        "assets/a:b",
+    ],
+)
+def test_restore_paths_reject_host_rewritten_components(value: str) -> None:
+    with pytest.raises(ContractError, match="invalid_portable_restore_path"):
+        require_portable_restore_path(value)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("SKILL.md", "skill.md"),
+        ("café.txt", "cafe\u0301.txt"),
+        ("Straße", "STRASSE"),
+        ("assets/a.txt", "Assets/b.txt"),
+        ("assets", "assets/file.txt"),
+    ],
+)
+def test_restore_paths_reject_file_and_parent_aliases(paths: tuple[str, ...]) -> None:
+    with pytest.raises(ContractError, match="portable_restore_path_collision"):
+        require_distinct_portable_restore_paths(paths, include_parents=True)
+
+
+def test_restore_paths_preserve_distinct_unicode_and_shared_parents() -> None:
+    paths = ("references/résumé.md", "references/指南-🙂.md")
+
+    require_distinct_portable_restore_paths(paths, include_parents=True)
+    assert tuple(require_portable_restore_path(value).as_posix() for value in paths) == paths

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -37,157 +38,158 @@ def _fixture(tmp_path: Path) -> Path:
     ids=FILE_TYPE_IDS,
 )
 def test_known_nonregular_type_is_rejected_before_open(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    file_type: int,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_type: int
 ) -> None:
     """Reject a known nonregular plugin entry before its reader is called."""
     root = _fixture(tmp_path)
-    real_stat = plugin_capture.os.stat
-    real_read_file = plugin_capture._read_file
-    opened: list[str] = []
-
-    def synthetic_stat(path: str, *args: object, **kwargs: object) -> object:
-        """Report the target entry as a synthetic prohibited file type."""
-        if path == "plugin.json":
-            return SimpleNamespace(st_mode=file_type | 0o600, st_size=1)
-        return real_stat(path, *args, **kwargs)
-
-    def opener_spy(parent: int, name: str) -> tuple[bytes, int]:
-        """Record any unsafe attempt to pass the target to the reader."""
-        opened.append(name)
-        raise AssertionError("known nonregular source reached the file opener")
-
-    monkeypatch.setattr(plugin_capture.os, "stat", synthetic_stat)
-    monkeypatch.setattr(plugin_capture, "_read_file", opener_spy)
-    rejected = validate_plugin_package(root, source_revision=REVISION)
-    assert rejected.status == "blocked"
-    assert rejected.findings[0].code == "plugin_input_invalid"
-    assert rejected.findings[0].message == "plugin source requires bounded ordinary files and safe no-follow paths"
-    assert opened == []
-
-    monkeypatch.setattr(plugin_capture.os, "stat", real_stat)
-    monkeypatch.setattr(plugin_capture, "_read_file", real_read_file)
+    with monkeypatch.context() as patch:
+        opened = _patch_plugin_nonregular(patch, file_type)
+        rejected = validate_plugin_package(root, source_revision=REVISION)
+        assert rejected.status == "blocked"
+        assert rejected.findings[0].code == "plugin_input_invalid"
+        assert rejected.findings[0].message == "plugin source requires bounded ordinary files and safe no-follow paths"
+        assert opened == []
     recovered = validate_plugin_package(root, source_revision=REVISION)
     assert recovered.status == "pass"
     assert not recovered.execution_authorized and not recovered.release_ready and not recovered.mutation_performed
 
 
-@pytest.mark.parametrize("file_type", FILE_TYPES, ids=FILE_TYPE_IDS)
-def test_standalone_known_nonregular_type_is_rejected_before_open(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    file_type: int,
-) -> None:
-    """Reject a known nonregular standalone entry before opening it."""
-    root = tmp_path.resolve() / "fixture-skill"
-    root.mkdir()
-    (root / "SKILL.md").write_text(
-        "---\nname: fixture-skill\ndescription: Synthetic fixture.\n---\n# Fixture\n",
-        encoding="utf-8",
-    )
-    real_stat = skill_package.os.stat
-    real_open = skill_package.os.open
-    real_supports_dir_fd = skill_package.os.supports_dir_fd
+def _patch_plugin_nonregular(patch: pytest.MonkeyPatch, file_type: int) -> list[str]:
+    """Expose a nonregular manifest and trap entry reads."""
     opened: list[str] = []
 
+    def opener_spy(parent: int, name: str) -> tuple[bytes, int]:
+        opened.append(name)
+        raise AssertionError("known nonregular source reached the file opener")
+
+    _patch_nonregular_stat(patch, plugin_capture.os, "plugin.json", file_type)
+    patch.setattr(plugin_capture, "_read_file", opener_spy)
+    return opened
+
+
+def _patch_nonregular_stat(patch: pytest.MonkeyPatch, os_module: ModuleType, entry: str, file_type: int) -> None:
+    """Report the selected path as nonregular while delegating other observations."""
+    real_stat = os_module.stat
+
     def synthetic_stat(path: str, *args: object, **kwargs: object) -> object:
-        """Report the standalone entry as a synthetic prohibited type."""
-        if path == "SKILL.md":
+        if path == entry:
             return SimpleNamespace(st_mode=file_type | 0o600, st_size=1)
         return real_stat(path, *args, **kwargs)
 
+    patch.setattr(os_module, "stat", synthetic_stat)
+
+
+@pytest.mark.parametrize("file_type", FILE_TYPES, ids=FILE_TYPE_IDS)
+def test_standalone_known_nonregular_type_is_rejected_before_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_type: int
+) -> None:
+    """Reject a known nonregular standalone entry before opening it."""
+    root = _standalone_fixture(tmp_path)
+    with monkeypatch.context() as patch:
+        _patch_nonregular_stat(patch, skill_package.os, "SKILL.md", file_type)
+        opened = _patch_standalone_open_trap(patch)
+        rejected = validate_skill_package(root, source_revision=REVISION)
+        assert rejected.status == "blocked"
+        assert "unreadable_package_file" in {item.code for item in rejected.findings}
+        assert opened == []
+    recovered = validate_skill_package(root, source_revision=REVISION)
+    assert recovered.status == "pass"
+    assert not recovered.mutation_performed
+
+
+def _standalone_fixture(tmp_path: Path) -> Path:
+    """Create a disposable ordinary standalone skill."""
+    root = tmp_path.resolve() / "fixture-skill"
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        "---\nname: fixture-skill\ndescription: Synthetic fixture.\n---\n# Fixture\n", encoding="utf-8"
+    )
+    return root
+
+
+def _patch_standalone_open_trap(patch: pytest.MonkeyPatch) -> list[str]:
+    """Trap only entrypoint opens and retain safe directory access."""
+    real_open = skill_package.os.open
+    opened: list[str] = []
+
     def open_spy(path: str | bytes | int, flags: int, *args: object, **kwargs: object) -> int:
-        """Trap only the target file while preserving safe directory opens."""
         if path == "SKILL.md":
             opened.append(path)
             raise AssertionError("known nonregular source reached the file opener")
         return real_open(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(skill_package.os, "stat", synthetic_stat)
-    monkeypatch.setattr(skill_package.os, "open", open_spy)
-    monkeypatch.setattr(skill_package.os, "supports_dir_fd", {*real_supports_dir_fd, open_spy})
-    rejected = validate_skill_package(root, source_revision=REVISION)
-    assert rejected.status == "blocked"
-    assert "unreadable_package_file" in {item.code for item in rejected.findings}
-    assert opened == []
-
-    monkeypatch.setattr(skill_package.os, "stat", real_stat)
-    monkeypatch.setattr(skill_package.os, "open", real_open)
-    monkeypatch.setattr(skill_package.os, "supports_dir_fd", real_supports_dir_fd)
-    recovered = validate_skill_package(root, source_revision=REVISION)
-    assert recovered.status == "pass"
-    assert not recovered.mutation_performed
+    patch.setattr(skill_package.os, "open", open_spy)
+    patch.setattr(skill_package.os, "supports_dir_fd", {*skill_package.os.supports_dir_fd, open_spy})
+    return opened
 
 
 @pytest.mark.parametrize("phase", ["first", "later"])
 def test_post_open_type_change_remains_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str) -> None:
     """Retain descriptor checks when a plugin entry changes type after stat."""
     root = _fixture(tmp_path)
-    real_metadata = plugin_capture._metadata
-    real_read = plugin_capture.os.read
-    regular_observations = 0
-    read_calls = 0
-
-    def changing_metadata(descriptor: int) -> tuple[int, ...]:
-        """Expose a prohibited descriptor type at the selected race phase."""
-        nonlocal regular_observations
-        value = real_metadata(descriptor)
-        if stat.S_ISREG(value[2]):
-            regular_observations += 1
-            if phase == "first" or regular_observations > 1:
-                return (*value[:2], stat.S_IFIFO | stat.S_IMODE(value[2]), *value[3:])
-        return value
-
-    def read_spy(descriptor: int, size: int) -> bytes:
-        """Count reads while delegating ordinary file access unchanged."""
-        nonlocal read_calls
-        read_calls += 1
-        return real_read(descriptor, size)
-
-    monkeypatch.setattr(plugin_capture, "_metadata", changing_metadata)
-    monkeypatch.setattr(plugin_capture.os, "read", read_spy)
-    with pytest.raises(ValueError, match=r"ordinary regular-file|source changed during capture"):
-        capture_plugin_source(root)
-    assert regular_observations == (1 if phase == "first" else 2)
-    assert (read_calls == 0) if phase == "first" else (read_calls > 0)
-
-    monkeypatch.setattr(plugin_capture, "_metadata", real_metadata)
-    monkeypatch.setattr(plugin_capture.os, "read", real_read)
+    observations = _PluginDescriptorProbe(phase)
+    with monkeypatch.context() as patch:
+        patch.setattr(plugin_capture, "_metadata", observations.metadata)
+        patch.setattr(plugin_capture.os, "read", observations.read)
+        with pytest.raises(ValueError, match=r"ordinary regular-file|source changed during capture"):
+            capture_plugin_source(root)
+    assert observations.regular_observations == (1 if phase == "first" else 2)
+    assert (observations.read_calls == 0) if phase == "first" else (observations.read_calls > 0)
     recovered = validate_plugin_package(root, source_revision=REVISION)
     assert recovered.status == "pass"
 
 
+class _PluginDescriptorProbe:
+    """Observe reads and report a synthetic prohibited type at the selected phase."""
+
+    def __init__(self, phase: str) -> None:
+        self.phase = phase
+        self.original_metadata = plugin_capture._metadata
+        self.original_read = plugin_capture.os.read
+        self.regular_observations = 0
+        self.read_calls = 0
+
+    def metadata(self, descriptor: int) -> tuple[int, ...]:
+        value = self.original_metadata(descriptor)
+        if stat.S_ISREG(value[2]):
+            self.regular_observations += 1
+            if self.phase == "first" or self.regular_observations > 1:
+                return (*value[:2], stat.S_IFIFO | stat.S_IMODE(value[2]), *value[3:])
+        return value
+
+    def read(self, descriptor: int, size: int) -> bytes:
+        self.read_calls += 1
+        return self.original_read(descriptor, size)
+
+
 def test_standalone_post_open_type_change_remains_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject a standalone entry whose opened descriptor changes type."""
-    root = tmp_path.resolve() / "fixture-skill"
-    root.mkdir()
-    (root / "SKILL.md").write_text(
-        "---\nname: fixture-skill\ndescription: Synthetic fixture.\n---\n# Fixture\n",
-        encoding="utf-8",
-    )
-    real_fstat = skill_package.os.fstat
-    regular_observations = 0
+    root = _standalone_fixture(tmp_path)
+    changed = _StandaloneDescriptorProbe()
+    with monkeypatch.context() as patch:
+        patch.setattr(skill_package.os, "fstat", changed.fstat)
+        rejected = validate_skill_package(root, source_revision=REVISION)
+    assert rejected.status == "blocked"
+    assert "unreadable_package_file" in {item.code for item in rejected.findings}
+    assert changed.regular_observations == 1
+    assert validate_skill_package(root, source_revision=REVISION).status == "pass"
 
-    def changed_descriptor_type(descriptor: int) -> object:
-        """Expose a FIFO mode only after the standalone file is opened."""
-        nonlocal regular_observations
-        value = real_fstat(descriptor)
+
+class _StandaloneDescriptorProbe:
+    """Expose a synthetic FIFO mode only after the standalone file is opened."""
+
+    def __init__(self) -> None:
+        self.original_fstat = skill_package.os.fstat
+        self.regular_observations = 0
+
+    def fstat(self, descriptor: int) -> os.stat_result:
+        value = self.original_fstat(descriptor)
         if stat.S_ISREG(value.st_mode):
-            regular_observations += 1
+            self.regular_observations += 1
             values = list(value)
             values[stat.ST_MODE] = stat.S_IFIFO | stat.S_IMODE(value.st_mode)
             return type(value)(values)
         return value
-
-    monkeypatch.setattr(skill_package.os, "fstat", changed_descriptor_type)
-    rejected = validate_skill_package(root, source_revision=REVISION)
-    assert rejected.status == "blocked"
-    assert "unreadable_package_file" in {item.code for item in rejected.findings}
-    assert regular_observations == 1
-
-    monkeypatch.setattr(skill_package.os, "fstat", real_fstat)
-    assert validate_skill_package(root, source_revision=REVISION).status == "pass"
 
 
 @pytest.mark.parametrize("field", range(6))
@@ -196,27 +198,32 @@ def test_capture_rechecks_file_metadata_after_traversal(
 ) -> None:
     """A later metadata observation must agree with the descriptor's read baseline."""
     root = _fixture(tmp_path)
-    real_metadata = plugin_capture._metadata
-    observations = 0
-
-    def later_drift(descriptor: int) -> tuple[int, ...]:
-        """Model filesystem drift reported only by the final file observation."""
-        nonlocal observations
-        value = real_metadata(descriptor)
-        if stat.S_ISREG(value[2]):
-            observations += 1
-            if observations > 2:
-                changed = list(value)
-                changed[field] += 1
-                return tuple(changed)
-        return value
-
+    drift = _MetadataDrift(field)
     with monkeypatch.context() as patch:
-        patch.setattr(plugin_capture, "_metadata", later_drift)
+        patch.setattr(plugin_capture, "_metadata", drift.observe)
         with pytest.raises(ValueError, match="source changed during capture"):
             capture_plugin_source(root)
-    assert observations == 3
+    assert drift.observations == 3
     assert validate_plugin_package(root, source_revision=REVISION).status == "pass"
+
+
+class _MetadataDrift:
+    """Change one synthetic file attribute during the final metadata observation."""
+
+    def __init__(self, field: int) -> None:
+        self.field = field
+        self.original_metadata = plugin_capture._metadata
+        self.observations = 0
+
+    def observe(self, descriptor: int) -> tuple[int, ...]:
+        value = self.original_metadata(descriptor)
+        if stat.S_ISREG(value[2]):
+            self.observations += 1
+            if self.observations > 2:
+                changed = list(value)
+                changed[self.field] += 1
+                return tuple(changed)
+        return value
 
 
 @pytest.mark.parametrize("file_type", FILE_TYPES, ids=FILE_TYPE_IDS)
@@ -225,32 +232,39 @@ def test_final_recheck_rejects_known_nonregular_type_before_open(
 ) -> None:
     """The final sweep preserves the initial known-special-file no-open boundary."""
     root = _fixture(tmp_path)
-    real_stat, real_open = plugin_capture.os.stat, plugin_capture.os.open
-    real_supports_dir_fd = plugin_capture.os.supports_dir_fd
-    leaf_stats = 0
-    leaf_opens = 0
-
-    def later_type(path: str, *args: object, **kwargs: object) -> object:
-        """Report a prohibited type at the final pathname observation only."""
-        nonlocal leaf_stats
-        if path == "plugin.json":
-            leaf_stats += 1
-            if leaf_stats > 1:
-                return SimpleNamespace(st_mode=file_type | 0o600)
-        return real_stat(path, *args, **kwargs)
-
-    def count_open(path: str, flags: int, *args: object, **kwargs: object) -> int:
-        """Count regular leaf opens without changing filesystem contents."""
-        nonlocal leaf_opens
-        if path == "plugin.json":
-            leaf_opens += 1
-        return real_open(path, flags, *args, **kwargs)
-
+    probe = _FinalManifestProbe(file_type)
     with monkeypatch.context() as patch:
-        patch.setattr(plugin_capture.os, "stat", later_type)
-        patch.setattr(plugin_capture.os, "open", count_open)
-        patch.setattr(plugin_capture.os, "supports_dir_fd", {*real_supports_dir_fd, count_open})
+        probe.install(patch)
         with pytest.raises(ValueError, match="source changed during capture"):
             capture_plugin_source(root)
-    assert leaf_stats == 2 and leaf_opens == 1
+    assert probe.leaf_stats == 2 and probe.leaf_opens == 1
     assert validate_plugin_package(root, source_revision=REVISION).status == "pass"
+
+
+class _FinalManifestProbe:
+    """Record manifest opens and report the changed type only on the final observation."""
+
+    def __init__(self, file_type: int) -> None:
+        self.file_type = file_type
+        self.leaf_stats = 0
+        self.leaf_opens = 0
+        self.original_stat = plugin_capture.os.stat
+        self.original_open = plugin_capture.os.open
+
+    def stat(self, path: str, *args: object, **kwargs: object) -> object:
+        if path == "plugin.json":
+            self.leaf_stats += 1
+            if self.leaf_stats > 1:
+                return SimpleNamespace(st_mode=self.file_type | 0o600)
+        return self.original_stat(path, *args, **kwargs)
+
+    def open(self, path: str, flags: int, *args: object, **kwargs: object) -> int:
+        if path == "plugin.json":
+            self.leaf_opens += 1
+        return self.original_open(path, flags, *args, **kwargs)
+
+    def install(self, patch: pytest.MonkeyPatch) -> None:
+        spy = self.open
+        patch.setattr(plugin_capture.os, "stat", self.stat)
+        patch.setattr(plugin_capture.os, "open", spy)
+        patch.setattr(plugin_capture.os, "supports_dir_fd", {*plugin_capture.os.supports_dir_fd, spy})

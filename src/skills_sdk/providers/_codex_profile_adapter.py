@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import replace
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
@@ -65,35 +65,30 @@ class _CodexProfiledAdapterBase:
     def _check(self) -> _CodexProfileInvocation:
         # Immutable bytes compare by identity in the unchanged case. No catalogue
         # parsing, hashing or configuration serialisation belongs in stream pulls.
-        if (
-            self._source_values() != self._source_snapshot
-            or type(self.plan) is not MatchedComparisonPlan
-            or self.plan.model_dump_json() != self._plan_snapshot
-            or self._lane.model_dump_json() != self._lane_snapshot
-            or self._role != self._role_snapshot
-            or self._invocation != self._invocation_snapshot
-        ):
-            raise ContractError("model_profile_binding_changed", "rebind changed profile inputs before execution")
+        if self._source_values() != self._source_snapshot or not self._plan_matches_snapshot():
+            raise _profile_changed()
+        if not self._invocation_matches_snapshot():
+            raise _profile_changed()
         return self._invocation
 
-    def _source_values(self) -> tuple[object, ...]:
-        if (
-            type(self.source) is not _CodexProfileSource
-            or type(self.source.name) is not str
-            or type(self.source.profile_bytes) is not bytes
-            or any(
-                item is not None and type(item) is not bytes
-                for item in (self.source.provider_bytes, self.source.catalogue_bytes, self.source.defaults_bytes)
-            )
-        ):
-            raise ContractError("model_profile_binding_changed", "rebind changed profile inputs before execution")
+    def _plan_matches_snapshot(self) -> bool:
         return (
-            self.source.name,
-            self.source.profile_bytes,
-            self.source.provider_bytes,
-            self.source.catalogue_bytes,
-            self.source.defaults_bytes,
+            type(self.plan) is MatchedComparisonPlan
+            and self.plan.model_dump_json() == self._plan_snapshot
+            and self._lane.model_dump_json() == self._lane_snapshot
         )
+
+    def _invocation_matches_snapshot(self) -> bool:
+        return self._role == self._role_snapshot and self._invocation == self._invocation_snapshot
+
+    def _source_values(self) -> tuple[object, ...]:
+        source = self.source
+        if type(source) is not _CodexProfileSource or type(source.name) is not str:
+            raise _profile_changed()
+        dependencies = (source.provider_bytes, source.catalogue_bytes, source.defaults_bytes)
+        if type(source.profile_bytes) is not bytes or not all(map(_optional_supplied_bytes, dependencies)):
+            raise _profile_changed()
+        return (source.name, source.profile_bytes, *dependencies)
 
     @property
     def descriptor(self) -> TextProviderAdapterDescriptor:
@@ -120,11 +115,21 @@ class _CodexProfiledAdapterBase:
             if callable(close):
                 await close()
         finally:
-            if await self.driver.cleanup() is not None:
+            if await cast(Awaitable[object], self.driver.cleanup()) is not None:
                 raise ContractError("model_profile_cleanup_invalid", "profile driver cleanup must return None")
 
 
+def _profile_changed() -> ContractError:
+    return ContractError("model_profile_binding_changed", "rebind changed profile inputs before execution")
+
+
+def _optional_supplied_bytes(value: object) -> bool:
+    return value is None or type(value) is bytes
+
+
 class _CodexProfiledCompleteAdapter(_CodexProfiledAdapterBase):
+    driver: _ProfiledCompleteDriver
+
     async def complete(self, request: ProviderExecutionRequest, input_payload: JsonValue) -> ProviderAdapterComplete:
         invocation = self._check()
         current_request = self._request(request)
@@ -136,6 +141,7 @@ class _CodexProfiledCompleteAdapter(_CodexProfiledAdapterBase):
 
 
 class _CodexProfiledStreamingAdapter(_CodexProfiledAdapterBase):
+    driver: _ProfiledStreamingDriver
     _mode: Literal["complete", "stream"] = "stream"
 
     async def stream(
@@ -149,23 +155,26 @@ class _CodexProfiledStreamingAdapter(_CodexProfiledAdapterBase):
         self._stream_iterator = iterator
         self._check()
 
-        async def guarded() -> AsyncIterator[ProviderAdapterStreamItem]:
-            while True:
-                self._check()
-                try:
-                    value = await anext(iterator)
-                except StopAsyncIteration:
-                    self._check()
-                    return
-                self._check()
-                yield value
+        return self._guarded_stream(iterator)
 
-        return guarded()
+    async def _guarded_stream(
+        self, iterator: AsyncIterator[ProviderAdapterStreamItem]
+    ) -> AsyncIterator[ProviderAdapterStreamItem]:
+        while True:
+            self._check()
+            try:
+                value = await anext(iterator)
+            except StopAsyncIteration:
+                self._check()
+                return
+            self._check()
+            yield value
 
 
 class _CodexProfiledJudgeAdapter(_CodexProfiledAdapterBase):
     """Pass judge-specific settings without changing dimensional verdict validation."""
 
+    driver: _ProfiledJudgeDriver
     _role: Literal["generator", "judge"] = "judge"
 
     @property

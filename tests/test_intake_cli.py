@@ -13,35 +13,33 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "synthetic-skill"
 
 
 def _write_context(path: Path, *, owner_unchanged: bool = True) -> None:
-    path.write_text(
-        json.dumps(
-            {
-                "schema_version": "skill-package-intake-context/v1",
-                "source_repository": "jscraik/skills-sdk",
-                "source_revision": "1" * 40,
-                "source_path": "tests/fixtures/synthetic-skill",
-                "source_kind": "git",
-                "owner": {
-                    "schema_version": "package-owner/v1",
-                    "owner": "sdk-tests",
-                    "maintainer": "sdk-tests",
-                    "ownership_state": "canonical",
-                    "rights": {
-                        "basis": "authored",
-                        "license": "Apache-2.0",
-                        "evidence_ref": "tests/fixtures/synthetic-skill/SKILL.md",
-                    },
-                },
-                "checks": {
-                    "identity": True,
-                    "provenance": True,
-                    "rights": True,
-                    "owner_unchanged": owner_unchanged,
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps(_context_payload(owner_unchanged)), encoding="utf-8")
+
+
+def _context_payload(owner_unchanged: bool) -> dict[str, object]:
+    return {
+        "schema_version": "skill-package-intake-context/v1",
+        "source_repository": "jscraik/skills-sdk",
+        "source_revision": "1" * 40,
+        "source_path": "tests/fixtures/synthetic-skill",
+        "source_kind": "git",
+        "owner": _context_owner(),
+        "checks": {"identity": True, "provenance": True, "rights": True, "owner_unchanged": owner_unchanged},
+    }
+
+
+def _context_owner() -> dict[str, object]:
+    return {
+        "schema_version": "package-owner/v1",
+        "owner": "sdk-tests",
+        "maintainer": "sdk-tests",
+        "ownership_state": "canonical",
+        "rights": {
+            "basis": "authored",
+            "license": "Apache-2.0",
+            "evidence_ref": "tests/fixtures/synthetic-skill/SKILL.md",
+        },
+    }
 
 
 def test_intake_cli_emits_normalized_receipt(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -75,6 +73,10 @@ def test_intake_cli_non_admit_decision_exits_two_and_is_visible(
     assert receipt["decision"]["decision"] == "needs_owner_decision"
     assert receipt["decision"]["blocker_codes"] == ["owner_decision_required"]
 
+    _assert_owner_decision_output(context, capsys)
+
+
+def _assert_owner_decision_output(context: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["intake", str(FIXTURE_ROOT), "--context", str(context)]) == 2
     output = capsys.readouterr().out
     assert "decision: needs_owner_decision" in output
@@ -101,16 +103,18 @@ def test_intake_cli_rejects_fifo_and_symlink_contexts_without_blocking(
 ) -> None:
     fifo = tmp_path / "context.fifo"
     os.mkfifo(fifo)
-    with pytest.raises(SystemExit, match="2"):
-        main(["intake", str(FIXTURE_ROOT), "--context", str(fifo), "--json"])
-    assert "invalid intake context" in capsys.readouterr().err
+    _assert_invalid_context(fifo, capsys)
 
     target = tmp_path / "context.json"
     _write_context(target)
     link = tmp_path / "context-link.json"
     link.symlink_to(target)
+    _assert_invalid_context(link, capsys)
+
+
+def _assert_invalid_context(context: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit, match="2"):
-        main(["intake", str(FIXTURE_ROOT), "--context", str(link), "--json"])
+        main(["intake", str(FIXTURE_ROOT), "--context", str(context), "--json"])
     assert "invalid intake context" in capsys.readouterr().err
 
 

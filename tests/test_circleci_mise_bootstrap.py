@@ -40,6 +40,28 @@ def _supply_checksum_tool(work: Path) -> None:
     checksum.chmod(0o755)
 
 
+def _supply_download_tool(work: Path) -> None:
+    curl = work / "curl"
+    curl.write_text(
+        '#!/bin/bash\nprintf "fetch\\n" >> "$FETCH_LOG"\ncp -- "$FETCH_ARCHIVE" "${@: -1}"\n',
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
+
+
+def _bootstrap_source(work: Path, archive: Path) -> str:
+    source = (ROOT / BOOTSTRAP).read_text(encoding="utf-8")
+    source = re.sub(
+        r"^readonly mise_sha256=[a-f0-9]{64}$",
+        f"readonly mise_sha256={hashlib.sha256(PINNED_BYTES).hexdigest()}",
+        source,
+        flags=re.MULTILINE,
+    )
+    source = source.replace(f"={ARCHIVE}", f"={shlex.quote(str(archive))}")
+    source = re.sub(r"mktemp -d [^)]*", f"mktemp -d {shlex.quote(str(work / 'stage.XXXXXXXX'))}", source)
+    return source
+
+
 class TestCircleCIMiseBootstrap(unittest.TestCase):
     """Exercise selection and verification in a disposable shell environment."""
 
@@ -51,30 +73,19 @@ class TestCircleCIMiseBootstrap(unittest.TestCase):
         self.download = work / "download"
         self.log = work / "fetch.log"
         self.download.write_bytes(PINNED_BYTES)
-        curl = work / "curl"
-        curl.write_text(
-            '#!/bin/bash\nprintf "fetch\\n" >> "$FETCH_LOG"\ncp -- "$FETCH_ARCHIVE" "${@: -1}"\n',
-            encoding="utf-8",
-        )
-        curl.chmod(0o755)
+        _supply_download_tool(work)
         _supply_checksum_tool(work)
-        self.environment = {
+        self.environment = self._environment(work)
+        self.script = work / "bootstrap.sh"
+        self.script.write_text(_bootstrap_source(work, self.archive), encoding="utf-8")
+
+    def _environment(self, work: Path) -> dict[str, str]:
+        return {
             **os.environ,
             "PATH": f"{work}{os.pathsep}{os.environ['PATH']}",
             "FETCH_LOG": str(self.log),
             "FETCH_ARCHIVE": str(self.download),
         }
-        source = (ROOT / BOOTSTRAP).read_text(encoding="utf-8")
-        source = re.sub(
-            r"^readonly mise_sha256=[a-f0-9]{64}$",
-            f"readonly mise_sha256={hashlib.sha256(PINNED_BYTES).hexdigest()}",
-            source,
-            flags=re.MULTILINE,
-        )
-        source = source.replace(f"={ARCHIVE}", f"={shlex.quote(str(self.archive))}")
-        source = re.sub(r"mktemp -d [^)]*", f"mktemp -d {shlex.quote(str(work / 'stage.XXXXXXXX'))}", source)
-        self.script = work / "bootstrap.sh"
-        self.script.write_text(source, encoding="utf-8")
 
     def _run(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -121,6 +132,13 @@ def test_key_changes_with_pin_and_has_no_fallback() -> None:
     cfg = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
     jobs = cfg["jobs"]
     key = next(step["restore_cache"]["key"] for step in jobs["prepare"]["steps"] if "restore_cache" in step)
+    pin = _assert_pin_controls_key(key)
+    for job in jobs.values():
+        _assert_job_bootstrap(job["steps"], key, pin)
+    _assert_cache_writes(jobs, key)
+
+
+def _assert_pin_controls_key(key: str) -> str:
     digest_expr = '{{ checksum "scripts/circleci-mise-bootstrap.sh" }}'
     assert digest_expr in key
     bootstrap = (ROOT / BOOTSTRAP).read_bytes()
@@ -130,16 +148,25 @@ def test_key_changes_with_pin_and_has_no_fallback() -> None:
     assert key.replace(digest_expr, hashlib.sha256(bootstrap).hexdigest()) != key.replace(
         digest_expr, hashlib.sha256(changed).hexdigest()
     )
-    for job in jobs.values():
-        steps = job["steps"]
-        checks = [step["restore_cache"] for step in steps if "restore_cache" in step]
-        assert checks == [{"key": key}]
-        install = next(
-            step["run"]
-            for step in steps
-            if isinstance(step, dict) and step.get("run", {}).get("name") == "Install pinned repository tools"
-        )
-        assert f'{pin[1].decode()}  {ARCHIVE}" | sha256sum -c -' in install["command"]
+    return pin[1].decode()
+
+
+def _assert_job_bootstrap(steps: list, key: str, pin: str) -> None:
+    checks = [step["restore_cache"] for step in steps if "restore_cache" in step]
+    assert checks == [{"key": key}]
+    install = _pinned_install(steps)
+    assert f'{pin}  {ARCHIVE}" | sha256sum -c -' in install["command"]
+
+
+def _pinned_install(steps: list) -> dict:
+    return next(
+        step["run"]
+        for step in steps
+        if isinstance(step, dict) and step.get("run", {}).get("name") == "Install pinned repository tools"
+    )
+
+
+def _assert_cache_writes(jobs: dict, key: str) -> None:
     saves = [step["when"] for step in jobs["prepare"]["steps"] if "when" in step]
     assert saves == [
         {

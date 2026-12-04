@@ -204,28 +204,44 @@ class RegistryPreparationReceipt(_ContractModel):
     def status_matches_artifacts(self) -> RegistryPreparationReceipt:
         digests = (self.package_digest, self.manifest_digest, self.hardening_receipt_sha256)
         if self.status == "prepared":
-            if self.candidate is None or any(value is None for value in digests):
-                raise ValueError("prepared registry receipt requires candidate and bound digests")
-            if self.package_digest != self.manifest_digest:
-                raise ValueError("prepared registry package and manifest digests must match")
-            if self.package_name != self.candidate.package_id:
-                raise ValueError("prepared registry package name must match the candidate package_id")
-            if len(self.package_name) > REGISTRY_PACKAGE_NAME_MAX_LENGTH:
-                raise ValueError("prepared registry package name exceeds the registry limit")
-            if not _REGISTRY_VERSION_PATTERN.fullmatch(self.version):
-                raise ValueError("prepared registry version must be canonical Semantic Versioning")
-            if self.blocker is not None:
-                raise ValueError("prepared registry receipt cannot contain a blocker")
-            if self.blockers:
-                raise ValueError("prepared registry receipt cannot contain blockers")
+            self._validate_prepared_artifacts(digests)
         else:
-            if self.blocker is None:
-                raise ValueError("blocked registry receipt requires a blocker")
-            if not self.blockers or self.blockers[0] != self.blocker:
-                raise ValueError("blocked registry receipt must retain its primary blocker first")
-            if any(value is not None for value in digests):
-                raise ValueError("blocked registry receipt cannot claim prepared digests")
+            self._validate_blocked_artifacts(digests)
         return self
+
+    def _validate_prepared_artifacts(self, digests: tuple[str | None, ...]) -> None:
+        self._validate_prepared_identity(digests)
+        if self.blocker is not None:
+            raise ValueError("prepared registry receipt cannot contain a blocker")
+        if self.blockers:
+            raise ValueError("prepared registry receipt cannot contain blockers")
+
+    def _validate_prepared_identity(self, digests: tuple[str | None, ...]) -> None:
+        if self.candidate is None or not _all_digests_present(digests):
+            raise ValueError("prepared registry receipt requires candidate and bound digests")
+        if self.package_digest != self.manifest_digest:
+            raise ValueError("prepared registry package and manifest digests must match")
+        self._validate_prepared_package(self.candidate.package_id)
+
+    def _validate_prepared_package(self, candidate_id: str) -> None:
+        if self.package_name != candidate_id:
+            raise ValueError("prepared registry package name must match the candidate package_id")
+        if len(self.package_name) > REGISTRY_PACKAGE_NAME_MAX_LENGTH:
+            raise ValueError("prepared registry package name exceeds the registry limit")
+        if not _REGISTRY_VERSION_PATTERN.fullmatch(self.version):
+            raise ValueError("prepared registry version must be canonical Semantic Versioning")
+
+    def _validate_blocked_artifacts(self, digests: tuple[str | None, ...]) -> None:
+        if self.blocker is None:
+            raise ValueError("blocked registry receipt requires a blocker")
+        if not self.blockers or self.blockers[0] != self.blocker:
+            raise ValueError("blocked registry receipt must retain its primary blocker first")
+        if digests != (None,) * len(digests):
+            raise ValueError("blocked registry receipt cannot claim prepared digests")
+
+
+def _all_digests_present(digests: tuple[str | None, ...]) -> bool:
+    return all(value is not None for value in digests)
 
 
 __all__ = [

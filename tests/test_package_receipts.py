@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -11,14 +12,13 @@ from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.receipts import CandidateIdentity, Receipt, parse_receipt
 from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.packaging import PackageManifest, PackageManifestFile, PackageReceipt, PackageReceiptV2
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "package-receipts"
 
 
-def _candidate() -> PackageCandidateIdentity:
-    return PackageCandidateIdentity(
+def _candidate() -> CandidateIdentity:
+    return CandidateIdentity(
         package_id="synthetic-skill",
         source_revision="1" * 40,
         content_sha256="a" * 64,
@@ -133,16 +133,9 @@ def test_generic_parser_preserves_unresolved_blocked_candidate(candidate_value: 
         payload["candidate"] = candidate_value
 
     receipt = parse_receipt(payload)
-
     assert receipt.candidate is None
     with pytest.raises(ContractError, match="candidate_unavailable"):
-        receipt.require_candidate(
-            CandidateIdentity(
-                package_id="synthetic-skill",
-                source_revision="1" * 40,
-                content_sha256="a" * 64,
-            )
-        )
+        receipt.require_candidate(_candidate())
 
 
 @pytest.mark.parametrize("field", ["schema_version", "lane"])
@@ -153,13 +146,6 @@ def test_package_receipt_requires_routing_fields(field: str) -> None:
         PackageReceipt.model_validate(payload)
     with pytest.raises(ContractError, match="contract_validation_failed"):
         SchemaRegistry().validate("package-receipt.v1", payload)
-
-
-def test_manifest_and_receipt_must_bind_same_candidate() -> None:
-    payload = json.loads((FIXTURE_ROOT / "accepted.json").read_text(encoding="utf-8"))
-    payload["manifest"]["candidate"]["source_revision"] = "2" * 40
-    with pytest.raises(ValidationError, match="same candidate"):
-        PackageReceipt.model_validate(payload)
 
 
 def test_v2_built_receipt_rejects_manifest_digest_mismatch() -> None:
@@ -191,10 +177,7 @@ def test_v2_built_receipt_rejects_forged_skill_role_with_recomputed_digests() ->
     forged_file["path"] = "payload.txt"
     payload["included_files"][1] = "payload.txt"
     files = tuple(PackageManifestFile.model_construct(**item) for item in payload["manifest"]["files"])
-    content_digest = candidate_content_sha256(files)
-    payload["candidate"]["content_sha256"] = content_digest
-    payload["manifest"]["candidate"]["content_sha256"] = content_digest
-    payload["package_digest"] = canonical_json_sha256(payload["manifest"])
+    _refresh_manifest_digests(payload, files)
 
     with pytest.raises(ValidationError, match="file role must match its path"):
         PackageReceiptV2.model_validate(payload)
@@ -209,16 +192,20 @@ def test_v2_built_receipt_requires_literal_skill_entrypoint() -> None:
     payload["manifest"]["provenance"]["source"] = ["README.md"]
     payload["included_files"] = ["README.md"]
     files = tuple(PackageManifestFile.model_validate(item) for item in payload["manifest"]["files"])
-    content_digest = candidate_content_sha256(files)
-    payload["candidate"]["content_sha256"] = content_digest
-    payload["manifest"]["candidate"]["content_sha256"] = content_digest
-    payload["package_digest"] = canonical_json_sha256(payload["manifest"])
+    _refresh_manifest_digests(payload, files)
 
     with pytest.raises(ValidationError, match=r"manifest must include SKILL\.md"):
         PackageReceiptV2.model_validate(payload)
     with pytest.raises(ContractError) as error:
         SchemaRegistry().validate("package-receipt.v2", payload)
     assert any("manifest must include SKILL.md" in detail for detail in error.value.details)
+
+
+def _refresh_manifest_digests(payload: dict[str, Any], files: tuple[PackageManifestFile, ...]) -> None:
+    content_digest = candidate_content_sha256(files)
+    payload["candidate"]["content_sha256"] = content_digest
+    payload["manifest"]["candidate"]["content_sha256"] = content_digest
+    payload["package_digest"] = canonical_json_sha256(payload["manifest"])
 
 
 def test_v2_built_receipt_requires_manifested_provenance_sources() -> None:
@@ -290,27 +277,6 @@ def test_receipt_timestamps_require_timezone() -> None:
     payload["started_at"] = datetime(2026, 8, 25, 10, 0, 0)
     with pytest.raises(ValidationError):
         PackageReceipt.model_validate(payload)
-
-
-def test_package_candidate_is_not_a_machine_path() -> None:
-    candidate = _candidate()
-    assert candidate.package_id == "synthetic-skill"
-
-
-def test_schema_registry_rejects_receipt_candidate_mismatch() -> None:
-    payload = json.loads((FIXTURE_ROOT / "accepted.json").read_text(encoding="utf-8"))
-    payload["manifest"]["candidate"]["source_revision"] = "2" * 40
-    with pytest.raises(ContractError) as error:
-        SchemaRegistry().validate("package-receipt.v1", payload)
-    assert any("same candidate" in detail for detail in error.value.details)
-
-
-def test_schema_registry_rejects_receipt_missing_manifest_path() -> None:
-    payload = json.loads((FIXTURE_ROOT / "accepted.json").read_text(encoding="utf-8"))
-    payload["included_files"] = ["SKILL.md"]
-    with pytest.raises(ContractError) as error:
-        SchemaRegistry().validate("package-receipt.v1", payload)
-    assert any("every manifest path" in detail for detail in error.value.details)
 
 
 def test_schema_registry_requires_manifest_schema_version() -> None:

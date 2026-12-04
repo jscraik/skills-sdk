@@ -56,6 +56,10 @@ def _check_dependencies() -> None:
         raise InputError("missing_prerequisite") from exc
     if installed != _DEPENDENCIES:
         raise InputError("missing_prerequisite")
+    _import_dependencies()
+
+
+def _import_dependencies() -> None:
     try:
         for module in _IMPORTS:
             importlib.import_module(module)
@@ -66,15 +70,7 @@ def _check_dependencies() -> None:
 def _read_verified(path: Path, expected: str) -> bytes:
     if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
         raise InputError("invalid_input")
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as file:
-            info = os.fstat(file.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_INPUT_BYTES:
-                raise InputError("invalid_input")
-            data = file.read(_MAX_INPUT_BYTES + 1)
-    except OSError as exc:
-        raise InputError("invalid_input") from exc
+    data = _read_bounded_input(path)
     if len(data) > _MAX_INPUT_BYTES:
         raise InputError("invalid_input")
     if hashlib.sha256(data).hexdigest() != expected:
@@ -82,45 +78,86 @@ def _read_verified(path: Path, expected: str) -> bytes:
     return data
 
 
+def _read_bounded_input(path: Path) -> bytes:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as file:
+            _require_bounded_regular_file(file.fileno())
+            return file.read(_MAX_INPUT_BYTES + 1)
+    except OSError as exc:
+        raise InputError("invalid_input") from exc
+
+
+def _require_bounded_regular_file(fd: int) -> None:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_INPUT_BYTES:
+        raise InputError("invalid_input")
+
+
 def _run_probe(probe: bytes, helper: bytes) -> dict[str, object]:
     attempted = False
     try:
         with tempfile.TemporaryDirectory(prefix="sdk-readiness-probe-") as directory:
             root = Path(directory)
-            probe_path, helper_path = root / "probe.py", root / "helper.py"
-            probe_path.write_bytes(probe)
-            helper_path.write_bytes(helper)
-            env = {"HOME": directory, "TMPDIR": directory, "PATH": ""}
+            paths = _stage_inputs(root, probe, helper)
             attempted = True
-            try:
-                result = subprocess.run(
-                    [sys.executable, "-I", "-B", str(probe_path), str(helper_path)],
-                    cwd=root,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=_PROBE_TIMEOUT_SECONDS,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                return _result("fail", "timeout", attempted=True)
-            except OSError:
-                return _result("blocked", "probe_start_failed", attempted=True)
+            result = _invoke_probe(root, paths)
     except OSError:
         return _result("blocked", "probe_storage_failed", attempted=attempted)
-    if result.returncode:
-        return _result("fail", "test_failure", result.returncode, attempted=True)
-    return _result("pass", "probe_completed", result.returncode, attempted=True)
+    return result
+
+
+def _stage_inputs(root: Path, probe: bytes, helper: bytes) -> tuple[Path, Path]:
+    probe_path, helper_path = root / "probe.py", root / "helper.py"
+    probe_path.write_bytes(probe)
+    helper_path.write_bytes(helper)
+    return probe_path, helper_path
+
+
+def _invoke_probe(root: Path, paths: tuple[Path, Path]) -> dict[str, object]:
+    try:
+        returncode = _probe_returncode(root, *paths)
+    except subprocess.TimeoutExpired:
+        return _result("fail", "timeout", attempted=True)
+    except OSError:
+        return _result("blocked", "probe_start_failed", attempted=True)
+    if returncode:
+        return _result("fail", "test_failure", returncode, attempted=True)
+    return _result("pass", "probe_completed", returncode, attempted=True)
+
+
+def _probe_returncode(root: Path, probe_path: Path, helper_path: Path) -> int:
+    location = str(root)
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(probe_path), str(helper_path)],
+        cwd=root,
+        env={"HOME": location, "TMPDIR": location, "PATH": ""},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=_PROBE_TIMEOUT_SECONDS,
+        check=False,
+    )
+    return result.returncode
 
 
 def main() -> int:
+    args = _parse_arguments()
+    result = _verify_requested_probe(args)
+    print(json.dumps(result, sort_keys=True))
+    return {"pass": 0, "fail": 1, "blocked": 2}[str(result["status"])]
+
+
+def _parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", type=Path, required=True)
     parser.add_argument("--probe-sha256", required=True)
     parser.add_argument("--helper", type=Path, required=True)
     parser.add_argument("--helper-sha256", required=True)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def _verify_requested_probe(args: argparse.Namespace) -> dict[str, object]:
     try:
         _check_environment()
         probe = _read_verified(args.probe, args.probe_sha256)
@@ -130,8 +167,7 @@ def main() -> int:
         result["verified_helper_sha256"] = args.helper_sha256
     except InputError as exc:
         result = _result("blocked", exc.code)
-    print(json.dumps(result, sort_keys=True))
-    return {"pass": 0, "fail": 1, "blocked": 2}[str(result["status"])]
+    return result
 
 
 if __name__ == "__main__":

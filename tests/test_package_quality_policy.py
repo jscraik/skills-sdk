@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -13,9 +15,11 @@ import yaml
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.intake import intake_skill_package
 from skills_sdk.models.intake import SkillPackageIntakeContext
-from skills_sdk.validation import SkillValidationPolicy, validate_skill_package
+from skills_sdk.models.risk import SkillPackageValidation
+from skills_sdk.validation import SkillValidationPolicy, _skill_policy, validate_skill_package
 
 REVISION = "1" * 40
+CONTENT_POLICY = SkillValidationPolicy(check_reference_content=True)
 
 
 def _package(tmp_path: Path) -> Path:
@@ -40,7 +44,11 @@ def test_required_file_rejection_and_corrected_input(tmp_path: Path) -> None:
     assert accepted.status == "pass"
     assert accepted.candidate != blocked.candidate
     assert (root / "SKILL.md").read_bytes() == original
-    for result in (blocked, accepted):
+    _validate_wire_results(blocked, accepted)
+
+
+def _validate_wire_results(*results: SkillPackageValidation) -> None:
+    for result in results:
         SchemaRegistry().validate("skill-package-validation.v1", result.model_dump(mode="json"))
 
 
@@ -91,89 +99,87 @@ def test_yaml_syntax_accepts_tags_and_multiple_documents(tmp_path: Path, payload
     assert reference.read_text() == payload
 
 
+def _policy_cli(root: Path, command: str, *flags: str, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+    arguments = [
+        sys.executable,
+        "-m",
+        "skills_sdk.cli.main",
+        command,
+        str(root),
+        "--source-revision",
+        REVISION,
+        *flags,
+        "--check-reference-content",
+        "--json",
+    ]
+    return subprocess.run(arguments, capture_output=True, text=True, check=False, timeout=timeout)
+
+
 @pytest.mark.parametrize("depth", [129, 10_000])
 def test_yaml_nesting_budget_blocks_cli_and_recovers(tmp_path: Path, depth: int) -> None:
     root = _package(tmp_path)
     reference = root / "references/example.yaml"
     payload = "[" * depth + "0" + "]" * depth
     reference.write_text(payload)
-    arguments = [
-        sys.executable,
-        "-m",
-        "skills_sdk.cli.main",
-        "validate",
-        str(root),
-        "--source-revision",
-        REVISION,
-        "--check-reference-content",
-        "--json",
-    ]
-    rejected = subprocess.run(arguments, capture_output=True, text=True, check=False, timeout=5)
+    rejected = _policy_cli(root, "validate", timeout=5)
     assert rejected.returncode == 2, rejected.stderr
     result = json.loads(rejected.stdout)
     assert "reference_content_limit" in {item["code"] for item in result["findings"]}
     assert reference.read_text() == payload
     reference.write_text("[" * 128 + "0" + "]" * 128)
-    accepted = subprocess.run(arguments, capture_output=True, text=True, check=False, timeout=5)
+    accepted = _policy_cli(root, "validate", timeout=5)
     assert accepted.returncode == 0, accepted.stderr
     assert json.loads(accepted.stdout)["candidate"] != result["candidate"]
 
 
-@pytest.mark.parametrize("count", [100_000, 100_001])
-def test_yaml_event_budget_stops_and_closes_parser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int) -> None:
-    from collections.abc import Iterator
+@dataclass
+class _YamlEvents:
+    count: int
+    consumed: int = 0
+    closed: bool = False
 
-    root = _package(tmp_path)
-    (root / "references/example.yaml").write_text("example: true\n")
-    consumed = 0
-    closed = False
-
-    def bounded_events(*args: object, **kwargs: object) -> Iterator[yaml.events.Event]:
-        nonlocal consumed, closed
+    def parse(self, *args: object, **kwargs: object) -> Iterator[yaml.events.Event]:
         try:
-            for _ in range(count):
-                consumed += 1
+            for _ in range(self.count):
+                self.consumed += 1
                 yield yaml.events.ScalarEvent(None, None, (True, False), "value")
-            if count > 100_000:
+            if self.count > 100_000:
                 raise AssertionError("parser must not resume after the work budget")
         finally:
-            closed = True
+            self.closed = True
 
+
+@pytest.mark.parametrize("count", [100_000, 100_001])
+def test_yaml_event_budget_stops_and_closes_parser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    root = _package(tmp_path)
+    (root / "references/example.yaml").write_text("example: true\n")
+    events = _YamlEvents(count)
     with monkeypatch.context() as guarded:
-        guarded.setattr("skills_sdk.validation.skill_package.yaml.parse", bounded_events)
-        result = validate_skill_package(
-            root, source_revision=REVISION, policy=SkillValidationPolicy(check_reference_content=True)
-        )
+        guarded.setattr(_skill_policy.yaml, "parse", events.parse)
+        result = validate_skill_package(root, source_revision=REVISION, policy=CONTENT_POLICY)
     assert result.status == ("pass" if count == 100_000 else "blocked")
-    assert consumed == count
-    assert closed
-    assert (
-        validate_skill_package(
-            root, source_revision=REVISION, policy=SkillValidationPolicy(check_reference_content=True)
-        ).status
-        == "pass"
-    )
+    assert events.consumed == count
+    assert events.closed
+    assert validate_skill_package(root, source_revision=REVISION, policy=CONTENT_POLICY).status == "pass"
+
+
+def _unexpected_json_parse(*args: object, **kwargs: object) -> object:
+    raise AssertionError("oversized reference must block before JSON parsing")
 
 
 def test_reference_text_budget_blocks_then_recovers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _package(tmp_path)
     reference = root / "references/example.json"
-    limit = 8_388_608
-    oversized = b'"' + b"a" * (limit - 1) + b'"'
+    oversized = b'"' + b"a" * (8_388_608 - 1) + b'"'
     reference.write_bytes(oversized)
-    policy = SkillValidationPolicy(check_reference_content=True)
-
-    def unexpected_parse(*args: object, **kwargs: object) -> object:
-        raise AssertionError("oversized reference must block before JSON parsing")
-
     with monkeypatch.context() as guarded:
-        guarded.setattr("skills_sdk.validation.skill_package.json.loads", unexpected_parse)
-        rejected = validate_skill_package(root, source_revision=REVISION, policy=policy)
+        guarded.setattr(_skill_policy.json, "loads", _unexpected_json_parse)
+        rejected = validate_skill_package(root, source_revision=REVISION, policy=CONTENT_POLICY)
     assert rejected.status == "blocked"
     assert "reference_content_limit" in {item.code for item in rejected.findings}
     assert reference.read_bytes() == oversized
-    reference.write_bytes(b'"' + b"a" * (limit - 2) + b'"')
-    accepted = validate_skill_package(root, source_revision=REVISION, policy=policy)
+    reference.write_bytes(oversized[:-2] + b'"')
+    accepted = validate_skill_package(root, source_revision=REVISION, policy=CONTENT_POLICY)
     assert accepted.status == "pass"
     assert accepted.candidate != rejected.candidate
 
@@ -225,21 +231,7 @@ def test_forged_boolean_policy_is_revalidated(tmp_path: Path) -> None:
 
 def test_intake_reuses_applicable_package_policy(tmp_path: Path) -> None:
     root = _package(tmp_path)
-    context = SkillPackageIntakeContext.model_validate(
-        {
-            "source_repository": "jscraik/fixture",
-            "source_revision": REVISION,
-            "source_path": "quality-fixture",
-            "source_kind": "git",
-            "owner": {
-                "owner": "fixture",
-                "maintainer": "fixture",
-                "ownership_state": "canonical",
-                "rights": {"basis": "authored", "license": "MIT", "evidence_ref": "SKILL.md"},
-            },
-            "checks": {"identity": True, "provenance": True, "rights": True, "owner_unchanged": True},
-        }
-    )
+    context = _intake_context()
     policy = SkillValidationPolicy(required_files=("references/README.md",))
     blocked = intake_skill_package(root, context, policy=policy)
     assert blocked.status == "blocked"
@@ -247,6 +239,28 @@ def test_intake_reuses_applicable_package_policy(tmp_path: Path) -> None:
     accepted = intake_skill_package(root, context, policy=policy)
     assert accepted.status == "normalized"
     assert accepted.validation.status == "pass"
+
+
+def _intake_context() -> SkillPackageIntakeContext:
+    return SkillPackageIntakeContext.model_validate(
+        {
+            "source_repository": "jscraik/fixture",
+            "source_revision": REVISION,
+            "source_path": "quality-fixture",
+            "source_kind": "git",
+            "owner": _fixture_owner(),
+            "checks": {"identity": True, "provenance": True, "rights": True, "owner_unchanged": True},
+        }
+    )
+
+
+def _fixture_owner() -> dict[str, object]:
+    return {
+        "owner": "fixture",
+        "maintainer": "fixture",
+        "ownership_state": "canonical",
+        "rights": {"basis": "authored", "license": "MIT", "evidence_ref": "SKILL.md"},
+    }
 
 
 def test_required_symlink_does_not_satisfy_policy(tmp_path: Path) -> None:
@@ -263,23 +277,11 @@ def test_required_symlink_does_not_satisfy_policy(tmp_path: Path) -> None:
 @pytest.mark.parametrize("command", ["validate", "build"])
 def test_public_cli_policy_rejection_and_recovery(tmp_path: Path, command: str) -> None:
     root = _package(tmp_path)
-    arguments = [
-        sys.executable,
-        "-m",
-        "skills_sdk.cli.main",
-        command,
-        str(root),
-        "--source-revision",
-        REVISION,
-        "--require-file",
-        "references/README.md",
-        "--check-reference-content",
-        "--json",
-    ]
-    blocked = subprocess.run(arguments, capture_output=True, text=True, check=False)
+    flags = ("--require-file", "references/README.md")
+    blocked = _policy_cli(root, command, *flags)
     assert blocked.returncode == 2, blocked.stderr
     assert json.loads(blocked.stdout)["status"] == "blocked"
     (root / "references/README.md").write_text("# Reference routing\n")
-    accepted = subprocess.run(arguments, capture_output=True, text=True, check=False)
+    accepted = _policy_cli(root, command, *flags)
     assert accepted.returncode == 0, accepted.stderr
     assert json.loads(accepted.stdout)["status"] == ("built" if command == "build" else "pass")

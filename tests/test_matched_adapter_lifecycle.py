@@ -5,11 +5,17 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_matched_execution import _matched
 
-from skills_sdk.evaluation import MatchedTrialAdapters, execute_matched_lane
+from skills_sdk.evaluation import (
+    MatchedCaseExecution,
+    MatchedTrialAdapters,
+    MatchedVariantExecution,
+    execute_matched_lane,
+)
 from skills_sdk.evaluation.matched_admission import preflight_matched_lane
 
 
@@ -69,55 +75,66 @@ def test_closing_first_trial_adapter_is_not_reused(tmp_path: Path, role: str) ->
 
 def test_every_trial_closes_its_own_provider_and_judge(tmp_path: Path) -> None:
     plan, calibrations, batch, _events = _matched(tmp_path)
-    adapters = []
-
-    def wrap(item: object) -> object:
-        first = MatchedTrialAdapters(ClosingProvider(item.provider), ClosingJudge(item.judge))
-        additional = tuple(
-            MatchedTrialAdapters(ClosingProvider(trial.provider), ClosingJudge(trial.judge))
-            for trial in item.additional_trials
-        )
-        adapters.extend((first, *additional))
-        return replace(item, provider=first.provider, judge=first.judge, additional_trials=additional)
-
-    observed = tuple(replace(pair, baseline=wrap(pair.baseline), candidate=wrap(pair.candidate)) for pair in batch)
+    adapters: list[MatchedTrialAdapters] = []
+    observed = tuple(_wrap_pair(pair, adapters) for pair in batch)
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, observed))
     assert receipt.status == "completed" and len(adapters) == 40
     for trial in adapters:
-        for adapter in (trial.provider, trial.judge):
-            assert adapter.calls == adapter.cleanups == 1 and adapter.closed
+        _assert_closed_once(trial.provider)
+        _assert_closed_once(trial.judge)
+
+
+def _assert_closed_once(adapter: ClosingProvider | ClosingJudge) -> None:
+    assert adapter.calls == adapter.cleanups == 1
+    assert adapter.closed
+
+
+def _wrap_pair(pair: MatchedCaseExecution, adapters: list[MatchedTrialAdapters]) -> MatchedCaseExecution:
+    return replace(
+        pair, baseline=_wrap_trials(pair.baseline, adapters), candidate=_wrap_trials(pair.candidate, adapters)
+    )
+
+
+def _wrap_trials(item: MatchedVariantExecution, adapters: list[MatchedTrialAdapters]) -> MatchedVariantExecution:
+    first = MatchedTrialAdapters(ClosingProvider(item.provider), ClosingJudge(item.judge))
+    additional = tuple(
+        MatchedTrialAdapters(ClosingProvider(trial.provider), ClosingJudge(trial.judge))
+        for trial in item.additional_trials
+    )
+    adapters.extend((first, *additional))
+    return replace(item, provider=first.provider, judge=first.judge, additional_trials=additional)
 
 
 @pytest.mark.parametrize("mutation", ["missing", "extra", "list", "mapping", "trial", "case", "role"])
 def test_malformed_or_reused_schedule_rejects_without_host_access(tmp_path: Path, mutation: str) -> None:
     plan, calibrations, batch, events = _matched(tmp_path)
 
-    class HostTrap:
-        def __getattribute__(self, name: str) -> object:
-            raise AssertionError(f"unexpected host access: {name}")
-
-    first = batch[0].baseline
-    extra = MatchedTrialAdapters(HostTrap(), HostTrap())
-    if mutation == "missing":
-        additional = ()
-    elif mutation == "extra":
-        additional = (extra, extra)
-    elif mutation == "list":
-        additional = [extra]
-    elif mutation == "mapping":
-        additional = ({"provider": HostTrap(), "judge": HostTrap()},)
-    elif mutation == "trial":
-        additional = (MatchedTrialAdapters(first.provider, first.judge),)
-    elif mutation == "case":
-        additional = (MatchedTrialAdapters(batch[-1].candidate.provider, HostTrap()),)
-    else:
-        additional = (MatchedTrialAdapters(extra.provider, extra.provider),)
-    first = replace(first, additional_trials=additional)
-    broken = (replace(batch[0], baseline=first), *batch[1:])
+    broken = _forged_trial_batch(batch, mutation)
     result = asyncio.run(execute_matched_lane(plan, "local", calibrations, broken))
     assert result.status == "blocked" and result.blocker.code == "invalid_matched_execution"
     assert result.provider_invocation_count == result.judge_invocation_count == 0 and not events
     assert preflight_matched_lane(plan, "local", calibrations, batch) is None
+
+
+class _HostTrap:
+    def __getattribute__(self, name: str) -> object:
+        raise AssertionError(f"unexpected host access: {name}")
+
+
+def _forged_trial_batch(batch: tuple[MatchedCaseExecution, ...], mutation: str) -> tuple[MatchedCaseExecution, ...]:
+    first = batch[0].baseline
+    extra = MatchedTrialAdapters(_HostTrap(), _HostTrap())
+    options = {
+        "missing": (),
+        "extra": (extra, extra),
+        "list": [extra],
+        "mapping": ({"provider": _HostTrap(), "judge": _HostTrap()},),
+        "trial": (MatchedTrialAdapters(first.provider, first.judge),),
+        "case": (MatchedTrialAdapters(batch[-1].candidate.provider, _HostTrap()),),
+        "role": (MatchedTrialAdapters(extra.provider, extra.provider),),
+    }
+    changed = replace(first, additional_trials=options[mutation])
+    return (replace(batch[0], baseline=changed), *batch[1:])
 
 
 def test_cleanup_failure_stops_before_later_trial_and_fresh_schedule_recovers(tmp_path: Path) -> None:
@@ -125,14 +142,8 @@ def test_cleanup_failure_stops_before_later_trial_and_fresh_schedule_recovers(tm
     first = batch[0].baseline
     broken_provider = ClosingProvider(first.provider, cleanup_failure=True)
     later = ClosingProvider(first.additional_trials[0].provider)
-    broken = replace(
-        first,
-        provider=broken_provider,
-        additional_trials=(replace(first.additional_trials[0], provider=later),),
-    )
-    receipt = asyncio.run(
-        execute_matched_lane(plan, "local", calibrations, (replace(batch[0], baseline=broken), *batch[1:]))
-    )
+    broken = _replace_trial_providers(batch, broken_provider, later)
+    receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, broken))
     assert receipt.status == "blocked" and receipt.blocker.code == "matched_execution_incomplete"
     assert receipt.provider_invocation_count == 1 and receipt.judge_invocation_count == 0 and not receipt.pairs
     assert broken_provider.calls == broken_provider.cleanups == 1
@@ -141,76 +152,91 @@ def test_cleanup_failure_stops_before_later_trial_and_fresh_schedule_recovers(tm
     assert asyncio.run(execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
 
+def _replace_trial_providers(
+    batch: tuple[MatchedCaseExecution, ...], current: ClosingProvider, later: ClosingProvider
+) -> tuple[MatchedCaseExecution, ...]:
+    first = batch[0].baseline
+    additional = replace(first.additional_trials[0], provider=later)
+    changed = replace(first, provider=current, additional_trials=(additional,))
+    return (replace(batch[0], baseline=changed), *batch[1:])
+
+
 @pytest.mark.parametrize("mutation", ["empty", "reuse", "pair"])
 def test_callback_cannot_replace_the_admitted_later_capabilities(tmp_path: Path, mutation: str) -> None:
     plan, calibrations, batch, _events = _matched(tmp_path)
-    original = batch[0].baseline
-    later = ClosingProvider(original.additional_trials[0].provider)
-    first = replace(original, additional_trials=(replace(original.additional_trials[0], provider=later),))
-
-    class MutatingProvider(ClosingProvider):
-        async def complete(self, request: object, payload: object) -> object:
-            result = await super().complete(request, payload)
-            if mutation == "empty":
-                object.__setattr__(first, "additional_trials", ())
-            elif mutation == "reuse":
-                object.__setattr__(first.additional_trials[0], "provider", self)
-            else:
-                object.__setattr__(supplied_pair, "baseline", original)
-            return result
-
-    current = MutatingProvider(first.provider)
-    first = replace(first, provider=current)
-    supplied_pair = replace(batch[0], baseline=first)
-    receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, (supplied_pair, *batch[1:])))
+    supplied, current, later = _mutating_trial_batch(batch, mutation)
+    receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, supplied))
     assert receipt.status == "completed"
     assert current.calls == current.cleanups == later.calls == later.cleanups == 1
+
+
+def _mutating_trial_batch(
+    batch: tuple[MatchedCaseExecution, ...], mutation: str
+) -> tuple[tuple[MatchedCaseExecution, ...], ClosingProvider, ClosingProvider]:
+    original = batch[0].baseline
+    later = ClosingProvider(original.additional_trials[0].provider)
+    current = _MutatingProvider(original.provider, mutation, original)
+    supplied = _replace_trial_providers(batch, current, later)
+    current.supplied_pair = supplied[0]
+    return supplied, current, later
+
+
+class _MutatingProvider(ClosingProvider):
+    def __init__(self, delegate: object, mutation: str, original: MatchedVariantExecution) -> None:
+        super().__init__(delegate)
+        self.mutation = mutation
+        self.original = original
+        self.supplied_pair: MatchedCaseExecution
+
+    async def complete(self, request: object, payload: object) -> object:
+        result = await super().complete(request, payload)
+        first = self.supplied_pair.baseline
+        if self.mutation == "empty":
+            object.__setattr__(first, "additional_trials", ())
+        elif self.mutation == "reuse":
+            object.__setattr__(first.additional_trials[0], "provider", self)
+        else:
+            object.__setattr__(self.supplied_pair, "baseline", self.original)
+        return result
 
 
 def test_cancellation_cleans_current_adapter_and_leaves_unused_trials_untouched(tmp_path: Path) -> None:
     plan, calibrations, batch, _events = _matched(tmp_path)
 
-    async def run() -> None:
-        entered = asyncio.Event()
+    asyncio.run(_cancel_during_first_trial(plan, calibrations, batch))
 
-        class PendingProvider(ClosingProvider):
-            async def complete(self, request: object, payload: object) -> object:
-                self.calls += 1
-                entered.set()
-                await asyncio.Event().wait()
 
-        first = batch[0].baseline
-        current = PendingProvider(first.provider)
-        later = ClosingProvider(first.additional_trials[0].provider)
-        pending = replace(
-            first, provider=current, additional_trials=(replace(first.additional_trials[0], provider=later),)
-        )
-        task = asyncio.create_task(
-            execute_matched_lane(plan, "local", calibrations, (replace(batch[0], baseline=pending), *batch[1:]))
-        )
-        await asyncio.wait_for(entered.wait(), 10)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert current.calls == current.cleanups == 1 and current.closed
-        assert later.calls == later.cleanups == 0 and not later.closed
+class _PendingProvider(ClosingProvider):
+    def __init__(self, delegate: object) -> None:
+        super().__init__(delegate)
+        self.entered = asyncio.Event()
 
-    asyncio.run(run())
+    async def complete(self, request: object, payload: object) -> object:
+        self.calls += 1
+        self.entered.set()
+        await asyncio.Event().wait()
+
+
+async def _cancel_during_first_trial(plan: Any, calibrations: Any, batch: tuple[MatchedCaseExecution, ...]) -> None:
+    first = batch[0].baseline
+    current = _PendingProvider(first.provider)
+    later = ClosingProvider(first.additional_trials[0].provider)
+    pending = _replace_trial_providers(batch, current, later)
+    task = asyncio.create_task(execute_matched_lane(plan, "local", calibrations, pending))
+    await asyncio.wait_for(current.entered.wait(), 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    _assert_closed_once(current)
+    assert later.calls == later.cleanups == 0 and not later.closed
 
 
 @pytest.mark.parametrize("role", ["provider", "judge"])
 @pytest.mark.parametrize("result", [False, {"not": "a cleanup result"}])
 def test_malformed_cleanup_return_blocks_then_valid_adapters_recover(tmp_path: Path, role: str, result: object) -> None:
     plan, calibrations, batch, events = _matched(tmp_path)
-    parent = ClosingProvider if role == "provider" else ClosingJudge
-
-    class BadCleanup(parent):
-        async def cleanup(self) -> object:
-            await super().cleanup()
-            return result
-
     first = batch[0].baseline
-    adapter = BadCleanup(getattr(first, role))
+    adapter = _adapter_with_bad_cleanup(getattr(first, role), role, result)
     broken = replace(batch[0], baseline=replace(first, **{role: adapter}))
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, (broken, *batch[1:])))
     assert receipt.status == "blocked" and receipt.blocker.code == "matched_execution_incomplete"
@@ -219,3 +245,14 @@ def test_malformed_cleanup_return_blocks_then_valid_adapters_recover(tmp_path: P
     assert not receipt.pairs and adapter.calls == adapter.cleanups == 1
     events.clear()
     assert asyncio.run(execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
+
+
+def _adapter_with_bad_cleanup(delegate: object, role: str, result: object) -> ClosingProvider | ClosingJudge:
+    parent = ClosingProvider if role == "provider" else ClosingJudge
+
+    class BadCleanup(parent):
+        async def cleanup(self) -> object:
+            await super().cleanup()
+            return result
+
+    return BadCleanup(delegate)

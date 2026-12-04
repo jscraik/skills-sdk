@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 
 from pydantic import (
     AwareDatetime,
-    BaseModel,
     ConfigDict,
     Field,
     StringConstraints,
@@ -17,20 +15,19 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_core import PydanticSerializationError
 
+from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.inventory import PortablePath, Sha256, _ContractModel
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.packaging import BlockerCode, ReceiptId
 from skills_sdk.models.provider import ProviderIdentityV2
+from skills_sdk.models.provider_inputs import _SERIALIZATION_FAILED, _model_json_or_failure, _normalize_json_input
 
 if TYPE_CHECKING:
     from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
 
 ExecutionId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
-_MAX_PROVIDER_EXECUTION_INPUT_NESTING_DEPTH = 100
-_SERIALIZATION_FAILED = object()
 _CREDENTIAL_PATTERN = re.compile(
     r"-----BEGIN(?: [A-Z0-9]+)? PRIVATE KEY-----|"
     r"(?:^|[^A-Za-z0-9])(?:aiza|akia|bearer|ghp_|github_pat_|hf_|sk-|xoxb-|xoxp-|"
@@ -57,13 +54,6 @@ def _candidate_is_public(candidate: PackageCandidateIdentity) -> bool:
     return _identity_is_public(candidate.package_id)
 
 
-def _model_json_or_failure(value: BaseModel) -> object:
-    try:
-        return value.model_dump(mode="json", warnings="none")
-    except PydanticSerializationError:
-        return _SERIALIZATION_FAILED
-
-
 def _require_normalized_text(value: object, field_group: str) -> object:
     if isinstance(value, str) and value != value.strip():
         raise ValueError(f"provider execution {field_group} must already be normalized")
@@ -77,54 +67,11 @@ def _require_normalized_candidate(value: object) -> object:
     return value
 
 
-def _normalize_json_input(
-    value: object,
-    active_container_ids: set[int] | None = None,
-    depth: int = 0,
-) -> object:
-    if depth > _MAX_PROVIDER_EXECUTION_INPUT_NESTING_DEPTH:
-        raise ValueError("provider execution input exceeds the maximum JSON nesting depth")
-    if isinstance(value, BaseModel):
-        serialized = _model_json_or_failure(value)
-        if serialized is _SERIALIZATION_FAILED:
-            raise ValueError("provider execution nested model contains invalid field values") from None
-        return _normalize_json_input(serialized, active_container_ids, depth + 1)
-    if value is None or isinstance(value, (str, bool, int)):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError("provider execution input must not contain non-finite numbers")
-        return value
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        raise ValueError("provider execution input must contain only JSON-compatible values")
-    if isinstance(value, Mapping | Sequence):
-        active = active_container_ids if active_container_ids is not None else set()
-        container_id = id(value)
-        if container_id in active:
-            raise ValueError("provider execution input must not contain cyclic containers")
-        active.add(container_id)
-        try:
-            if isinstance(value, Mapping):
-                if not all(isinstance(key, str) for key in value):
-                    raise ValueError("provider execution input object keys must be strings")
-                return {key: _normalize_json_input(item, active, depth + 1) for key, item in value.items()}
-            return tuple(_normalize_json_input(item, active, depth + 1) for item in value)
-        finally:
-            active.remove(container_id)
-    if isinstance(value, Iterable):
-        raise ValueError("provider execution input must use JSON-compatible containers")
-    raise ValueError("provider execution input must contain only JSON-compatible values")
-
-
 class _ProviderExecutionContractModel(_ContractModel):
     model_config = ConfigDict(revalidate_instances="always")
 
     @classmethod
-    def model_validate(
-        cls,
-        obj: Any,
-        **kwargs: Any,
-    ) -> Self:
+    def model_validate(cls, obj: Any, **kwargs: Any) -> Self:
         """Revalidate exact model instances through their strict JSON representation."""
 
         if isinstance(obj, cls):
@@ -320,27 +267,27 @@ class ProviderExecutionRequest(_ProviderExecutionContractModel):
         return self
 
     def validate_against_package_safety_evidence(
-        self,
-        safety_receipt: PackageSafetyEvidenceReceipt,
+        self, safety_receipt: PackageSafetyEvidenceReceipt
     ) -> ProviderExecutionRequest:
         """Require this request to bind one supplied package safety receipt."""
-
-        from skills_sdk.core.digests import canonical_json_sha256
         from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
 
         if not isinstance(safety_receipt, PackageSafetyEvidenceReceipt):
             raise ValueError("provider execution request requires package safety evidence")
         safety_receipt = PackageSafetyEvidenceReceipt.model_validate(safety_receipt.model_dump(mode="json"))
-        safety_payload = safety_receipt.model_dump(mode="json")
-        if self.package_safety_receipt_id != safety_receipt.receipt_id:
-            raise ValueError("provider execution safety receipt id must match the supplied receipt")
-        if self.package_safety_receipt_sha256 != canonical_json_sha256(safety_payload):
-            raise ValueError("provider execution safety receipt digest must match the supplied receipt")
-        if self.candidate != safety_receipt.candidate:
-            raise ValueError("provider execution candidate must match the supplied safety receipt")
+        self._require_safety_binding(safety_receipt)
         if self.status == "prepared" and safety_receipt.status != "reviewed_no_issue":
             raise ValueError("prepared provider execution requires reviewed_no_issue safety evidence")
         return self
+
+    def _require_safety_binding(self, safety: PackageSafetyEvidenceReceipt) -> None:
+        payload = safety.model_dump(mode="json")
+        if self.package_safety_receipt_id != safety.receipt_id:
+            raise ValueError("provider execution safety receipt id must match the supplied receipt")
+        if self.package_safety_receipt_sha256 != canonical_json_sha256(payload):
+            raise ValueError("provider execution safety receipt digest must match the supplied receipt")
+        if self.candidate != safety.candidate:
+            raise ValueError("provider execution candidate must match the supplied safety receipt")
 
 
 class ProviderExecutionResult(_ProviderExecutionContractModel):
@@ -448,46 +395,59 @@ class ProviderExecutionResult(_ProviderExecutionContractModel):
             raise ValueError("provider execution result cannot replay itself")
         if self.finished_at < self.started_at:
             raise ValueError("provider execution result cannot finish before it starts")
-        if self.status == "completed":
-            if (
-                self.output_sha256 is None
-                or not self.evidence_refs
-                or self.blocker is not None
-                or self.error is not None
-            ):
-                raise ValueError("completed provider execution requires output evidence and no failure")
-        elif self.status == "failed":
-            if self.error is None or self.blocker is not None or self.output_sha256 is not None:
-                raise ValueError("failed provider execution requires only a typed error")
-        elif self.status == "blocked":
-            if (
-                self.blocker is None
-                or self.error is not None
-                or self.output_sha256 is not None
-                or self.usage is not None
-            ):
-                raise ValueError("blocked provider execution requires only a blocker")
-        elif self.error is None or self.blocker is not None or self.output_sha256 is not None or self.usage is not None:
-            raise ValueError("indeterminate provider execution requires only a typed error")
+        self._validate_status_evidence()
         return self
+
+    def _validate_status_evidence(self) -> None:
+        match self.status:
+            case "completed":
+                self._require_completed_evidence()
+            case "blocked":
+                self._require_blocked_evidence()
+            case "failed":
+                self._require_typed_error("failed")
+            case _:
+                self._require_typed_error("indeterminate")
+                if self.usage is not None:
+                    raise ValueError("indeterminate provider execution requires only a typed error")
+
+    def _require_completed_evidence(self) -> None:
+        if self.output_sha256 is None or not self.evidence_refs or self.blocker is not None or self.error is not None:
+            raise ValueError("completed provider execution requires output evidence and no failure")
+
+    def _require_blocked_evidence(self) -> None:
+        if self.blocker is None or self.error is not None or self.output_sha256 is not None or self.usage is not None:
+            raise ValueError("blocked provider execution requires only a blocker")
+
+    def _require_typed_error(self, status: str) -> None:
+        if self.error is None or self.blocker is not None or self.output_sha256 is not None:
+            raise ValueError(f"{status} provider execution requires only a typed error")
 
     def validate_against_request(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
         """Require this result to bind one supplied provider execution request."""
 
-        from skills_sdk.core.digests import canonical_json_sha256
-
         if not isinstance(request, ProviderExecutionRequest):
             raise ValueError("provider execution result requires a provider execution request")
         request = ProviderExecutionRequest.model_validate(request.model_dump(mode="json"))
+        self._check_request_provenance(request)
+        self._check_request_bindings(request)
+        return self
+
+    def _check_request_provenance(self, request: ProviderExecutionRequest) -> None:
         request_payload = request.model_dump(mode="json")
-        if request.status == "blocked" and self.status != "blocked":
-            raise ValueError("blocked provider execution request requires a blocked result")
-        if self.started_at < request.prepared_at:
-            raise ValueError("provider execution result cannot start before request preparation")
+        self._check_request_state(request)
         if self.request_sha256 != canonical_json_sha256(request_payload):
             raise ValueError("provider execution request digest must match the supplied request")
         if self.request_id != request.request_id:
             raise ValueError("provider execution request id must match the supplied request")
+
+    def _check_request_state(self, request: ProviderExecutionRequest) -> None:
+        if request.status == "blocked" and self.status != "blocked":
+            raise ValueError("blocked provider execution request requires a blocked result")
+        if self.started_at < request.prepared_at:
+            raise ValueError("provider execution result cannot start before request preparation")
+
+    def _check_request_bindings(self, request: ProviderExecutionRequest) -> None:
         if self.idempotency_key_sha256 != request.idempotency_key_sha256:
             raise ValueError("provider execution idempotency key must match the supplied request")
         if (self.candidate, self.scenario_set_id, self.case_id, self.provider) != (
@@ -497,15 +457,9 @@ class ProviderExecutionResult(_ProviderExecutionContractModel):
             request.provider,
         ):
             raise ValueError("provider execution result bindings must match the supplied request")
-        return self
 
-    def validate_against_replayed_result(
-        self,
-        replayed_result: ProviderExecutionResult,
-    ) -> ProviderExecutionResult:
+    def validate_against_replayed_result(self, replayed_result: ProviderExecutionResult) -> ProviderExecutionResult:
         """Require replay provenance to bind one supplied prior result."""
-
-        from skills_sdk.core.digests import canonical_json_sha256
 
         if not isinstance(replayed_result, ProviderExecutionResult):
             raise ValueError("provider replay provenance requires a prior provider execution result")

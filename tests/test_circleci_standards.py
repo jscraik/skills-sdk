@@ -1,12 +1,14 @@
 """CircleCI command and trusted metadata regression guards."""
 
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
-from scripts.check_repository_standards import _circleci_findings
 from scripts.circleci_standards import _invokes, command_contract_findings
+from scripts.repository_config_standards import _circleci_findings
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,17 +39,21 @@ def test_each_isolated_job_requires_its_own_pinned_tooling(job: str) -> None:
     assert ("ci-tooling", f"missing executable pinned tooling in {job}") in command_contract_findings(config)
 
 
+def _named_run_index(steps: list[Any], name: str) -> int:
+    return next(index for index, step in enumerate(steps) if _run_name(step) == name)
+
+
+def _run_name(step: object) -> str | None:
+    if not isinstance(step, dict) or not isinstance(step.get("run"), dict):
+        return None
+    return step["run"].get("name")
+
+
 def test_docs_results_upload_in_the_producing_job_and_downstream_tools_are_skipped() -> None:
     """Retain docs evidence even on failure and halt only docs downstream work."""
     config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
     steps = config["jobs"]["prepare"]["steps"]
-    docs_index = next(
-        i
-        for i, step in enumerate(steps)
-        if isinstance(step, dict)
-        and isinstance(step.get("run"), dict)
-        and step["run"].get("name") == "Documentation-dependent contract tests"
-    )
+    docs_index = _named_run_index(steps, "Documentation-dependent contract tests")
     assert steps[docs_index + 1] == {"store_test_results": {"path": "test-results"}}
     for name in ("tests", "installed", "validate"):
         commands = config["jobs"][name]["steps"][1]["run"]["command"]
@@ -73,6 +79,105 @@ def test_circleci_requires_trusted_base_without_candidate_fallback() -> None:
     workflow = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text(encoding="utf-8")
     assert 'git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py"' in workflow
     assert "validator=.github/scripts/validate_pr_template_body.py" not in workflow
+
+
+_PR_CHECK = "bash scripts/circleci_pr_contract.sh"
+_INSTALL_PHASE = "bash scripts/validate-repository.sh installed"
+_CHECKSUM = "sha256sum -c -"
+_TRUSTED_VALIDATOR = 'git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py"'
+_WORKFLOW_DAMAGE = {"unscheduled", "filtered", "conditional"}
+_COMMAND_REPLACEMENTS = {
+    "echo-prepare": (_PR_CHECK, "echo " + _PR_CHECK),
+    "echo-phase": (_INSTALL_PHASE, "echo " + _INSTALL_PHASE),
+    "checksum-noop": (_CHECKSUM, _CHECKSUM + " || true"),
+    "checksum-quoted-pipe": (" | sha256sum", ' "|" sha256sum'),
+    "phase": (_INSTALL_PHASE, "false"),
+}
+_STEP_FRAGMENTS = {
+    "comment-prepare": _PR_CHECK,
+    "comment-checksum": _CHECKSUM,
+    "comment-phase": _INSTALL_PHASE,
+    "failure-only-prepare": _PR_CHECK,
+    "failure-only-phase": _INSTALL_PHASE,
+    "false-prepare": _PR_CHECK,
+    "false-checksum": _CHECKSUM,
+    "false-phase": _INSTALL_PHASE,
+}
+
+
+def _damage_circleci_config(text: str, damage: str) -> str:
+    if damage == "base":
+        return text
+    if damage in _COMMAND_REPLACEMENTS:
+        return text.replace(*_COMMAND_REPLACEMENTS[damage])
+    parsed = yaml.safe_load(text)
+    if damage in _WORKFLOW_DAMAGE:
+        _damage_workflow(parsed["workflows"]["validation"], damage)
+    elif damage in _STEP_FRAGMENTS:
+        _damage_steps(parsed["jobs"], damage)
+    else:
+        _swap_prepare_steps(parsed["jobs"]["prepare"]["steps"])
+    return yaml.safe_dump(parsed)
+
+
+def _damage_workflow(workflow: dict[str, Any], damage: str) -> None:
+    if damage == "unscheduled":
+        workflow["jobs"] = []
+    elif damage == "filtered":
+        workflow["jobs"] = [{"validate": {"filters": {"branches": {"only": "main"}}}}]
+    else:
+        workflow["when"] = False
+
+
+def _run_steps(steps: list[Any]) -> Iterator[dict[str, Any]]:
+    for step in steps:
+        if isinstance(step, dict) and isinstance(step.get("run"), dict):
+            yield step["run"]
+
+
+def _damage_steps(jobs: dict[str, Any], damage: str) -> None:
+    fragment = _STEP_FRAGMENTS[damage]
+    for job in jobs.values():
+        for run in _run_steps(job["steps"]):
+            if fragment in run["command"]:
+                _damage_command(run, fragment, damage)
+
+
+def _damage_command(run: dict[str, Any], fragment: str, damage: str) -> None:
+    if damage.startswith("comment-"):
+        run["command"] = _comment_command_lines(run["command"], fragment)
+    elif damage.startswith("failure-only-"):
+        run["when"] = "on_fail"
+    else:
+        run["command"] = "if false; then\n" + run["command"] + "\nfi"
+
+
+def _comment_command_lines(command: str, fragment: str) -> str:
+    return "\n".join("# " + line if fragment in line else line for line in command.splitlines())
+
+
+def _swap_prepare_steps(steps: list[Any]) -> None:
+    contract_index = _step_with_fragment(steps, "circleci_pr_contract.sh")
+    quality_index = _step_with_fragment(steps, "validate-repository.sh quality")
+    steps[contract_index], steps[quality_index] = steps[quality_index], steps[contract_index]
+
+
+def _step_with_fragment(steps: list[Any], fragment: str) -> int:
+    return next(
+        index for index, step in enumerate(steps) if isinstance(step, dict) and fragment in str(step.get("run", ""))
+    )
+
+
+def _write_damaged_circleci_files(root: Path, damage: str) -> None:
+    config = root / ".circleci/config.yml"
+    config.parent.mkdir()
+    config.write_text(_damage_circleci_config((REPOSITORY_ROOT / ".circleci/config.yml").read_text(), damage))
+    script = root / "scripts/circleci_pr_contract.sh"
+    script.parent.mkdir()
+    contract = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text()
+    if damage == "base":
+        contract = contract.replace(_TRUSTED_VALIDATOR, "false")
+    script.write_text(contract)
 
 
 @pytest.mark.parametrize(
@@ -101,85 +206,7 @@ def test_circleci_requires_trusted_base_without_candidate_fallback() -> None:
 def test_circleci_contract_rejects_missing_trust_proof_and_bad_order(
     tmp_path: Path, damage: str, expected: str
 ) -> None:
-    config = tmp_path / ".circleci/config.yml"
-    config.parent.mkdir()
-    text = (REPOSITORY_ROOT / ".circleci/config.yml").read_text()
-    script = tmp_path / "scripts/circleci_pr_contract.sh"
-    script.parent.mkdir()
-    contract = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text()
-    if damage == "base":
-        contract = contract.replace('git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py"', "false")
-    elif damage in {"unscheduled", "filtered", "conditional"}:
-        parsed = yaml.safe_load(text)
-        workflow = parsed["workflows"]["validation"]
-        if damage == "unscheduled":
-            workflow["jobs"] = []
-        elif damage == "filtered":
-            workflow["jobs"] = [{"validate": {"filters": {"branches": {"only": "main"}}}}]
-        else:
-            workflow["when"] = False
-        text = yaml.safe_dump(parsed)
-    elif damage.startswith("failure-only-") or damage.startswith("false-"):
-        parsed = yaml.safe_load(text)
-        fragment = {
-            "failure-only-prepare": "bash scripts/circleci_pr_contract.sh",
-            "failure-only-phase": "bash scripts/validate-repository.sh installed",
-            "false-prepare": "bash scripts/circleci_pr_contract.sh",
-            "false-checksum": "sha256sum -c -",
-            "false-phase": "bash scripts/validate-repository.sh installed",
-        }[damage]
-        for step in [step for job in parsed["jobs"].values() for step in job["steps"]]:
-            if isinstance(step, dict) and isinstance(step.get("run"), dict):
-                run = step["run"]
-                if fragment in run["command"]:
-                    if damage.startswith("failure-only-"):
-                        run["when"] = "on_fail"
-                    else:
-                        run["command"] = "if false; then\n" + run["command"] + "\nfi"
-        text = yaml.safe_dump(parsed)
-    elif damage == "echo-prepare":
-        text = text.replace("bash scripts/circleci_pr_contract.sh", "echo bash scripts/circleci_pr_contract.sh")
-    elif damage == "echo-phase":
-        text = text.replace(
-            "bash scripts/validate-repository.sh installed", "echo bash scripts/validate-repository.sh installed"
-        )
-    elif damage == "checksum-noop":
-        text = text.replace("sha256sum -c -", "sha256sum -c - || true")
-    elif damage == "checksum-quoted-pipe":
-        text = text.replace(" | sha256sum", ' "|" sha256sum')
-    elif damage == "phase":
-        text = text.replace("bash scripts/validate-repository.sh installed", "false")
-    elif damage.startswith("comment-"):
-        fragment = {
-            "comment-prepare": "bash scripts/circleci_pr_contract.sh",
-            "comment-checksum": "sha256sum -c -",
-            "comment-phase": "bash scripts/validate-repository.sh installed",
-        }[damage]
-        parsed = yaml.safe_load(text)
-        for step in [step for job in parsed["jobs"].values() for step in job["steps"]]:
-            if isinstance(step, dict) and isinstance(step.get("run"), dict):
-                command = step["run"]["command"]
-                step["run"]["command"] = "\n".join(
-                    "# " + line if fragment in line else line for line in command.splitlines()
-                )
-        text = yaml.safe_dump(parsed)
-    else:
-        parsed = yaml.safe_load(text)
-        steps = parsed["jobs"]["prepare"]["steps"]
-        contract_index = next(
-            index
-            for index, step in enumerate(steps)
-            if isinstance(step, dict) and "circleci_pr_contract.sh" in str(step.get("run", ""))
-        )
-        quality_index = next(
-            index
-            for index, step in enumerate(steps)
-            if isinstance(step, dict) and "validate-repository.sh quality" in str(step.get("run", ""))
-        )
-        steps[contract_index], steps[quality_index] = steps[quality_index], steps[contract_index]
-        text = yaml.safe_dump(parsed)
-    config.write_text(text)
-    script.write_text(contract)
+    _write_damaged_circleci_files(tmp_path, damage)
     findings, enforced = _circleci_findings(tmp_path)
     assert any(finding.code == expected for finding in findings)
-    assert enforced is (damage not in {"base", "unscheduled", "filtered", "conditional"})
+    assert enforced is (damage != "base" and damage not in _WORKFLOW_DAMAGE)

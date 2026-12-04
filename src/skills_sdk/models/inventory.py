@@ -163,17 +163,7 @@ class MantraAssessment(_ContractModel):
 
     @model_validator(mode="after")
     def overall_matches_principles(self) -> MantraAssessment:
-        statuses = (
-            self.taste.status,
-            self.thin_surfaces.status,
-            self.strong_guardrails.status,
-            self.simplicity.status,
-            self.progressive_disclosure.status,
-            self.durable_memory.status,
-            self.valuemaxxing.status,
-            self.self_improvement.status,
-            self.professional_output.status,
-        )
+        statuses = self._principle_statuses()
         expected = (
             MantraStatus.REJECT
             if MantraStatus.REJECT in statuses
@@ -184,6 +174,19 @@ class MantraAssessment(_ContractModel):
         if self.overall != expected:
             raise ValueError(f"mantra overall must be {expected.value} for the principle statuses")
         return self
+
+    def _principle_statuses(self) -> tuple[MantraStatus, ...]:
+        return (
+            self.taste.status,
+            self.thin_surfaces.status,
+            self.strong_guardrails.status,
+            self.simplicity.status,
+            self.progressive_disclosure.status,
+            self.durable_memory.status,
+            self.valuemaxxing.status,
+            self.self_improvement.status,
+            self.professional_output.status,
+        )
 
 
 class PackageInventoryRecord(_ContractModel):
@@ -235,38 +238,51 @@ class PackageInventoryRecord(_ContractModel):
             raise ValueError("duplicate_of must identify a different package")
         if self.intended_disposition == PackageDisposition.REJECT_DUPLICATE and self.duplicate_of is None:
             raise ValueError("reject_duplicate requires duplicate_of")
+        self._validate_source()
+        self._validate_package_mechanism()
+        self._validate_value_decision()
+        return self
+
+    def _validate_source(self) -> None:
         if self.intended_disposition == PackageDisposition.ADMIT_TO_FOUNDRY and (
             self.source is None or self.rights is None
         ):
             raise ValueError("admit_to_foundry requires source and rights evidence")
+        self._validate_source_binding()
+
+    def _validate_source_binding(self) -> None:
         if self.source is not None and (
             self.mantra.source_revision != self.source.revision
             or self.mantra.content_sha256 != self.source.content_sha256
         ):
             raise ValueError("mantra assessment must bind the exact source revision and content digest")
+
+    def _validate_package_mechanism(self) -> None:
         if self.package_type == PackageType.SKILL and self.recommended_mechanism == RecommendedMechanism.PLUGIN_BUNDLE:
             raise ValueError("a skill cannot recommend plugin_bundle without a plugin package boundary")
-        if self.package_type == PackageType.PLUGIN and self.recommended_mechanism == (
-            RecommendedMechanism.STANDALONE_SKILL
+        if (
+            self.package_type == PackageType.PLUGIN
+            and self.recommended_mechanism == RecommendedMechanism.STANDALONE_SKILL
         ):
             raise ValueError("a plugin cannot recommend standalone_skill")
+
+    def _validate_value_decision(self) -> None:
         if self.value_decision == ValueDecision.MERGE and not self.overlap_with_existing:
             raise ValueError("merge value decision requires overlap_with_existing evidence")
-        if self.value_decision == ValueDecision.RETIRE and self.intended_disposition in (
+        if self._admitting_or_merging():
+            self._require_admissible_value()
+
+    def _admitting_or_merging(self) -> bool:
+        return self.intended_disposition in (
             PackageDisposition.ADMIT_TO_FOUNDRY,
             PackageDisposition.MERGE_WITH_EXISTING,
-        ):
+        )
+
+    def _require_admissible_value(self) -> None:
+        if self.value_decision == ValueDecision.RETIRE:
             raise ValueError("retire value decision cannot admit or merge a package")
-        if (
-            self.intended_disposition
-            in (
-                PackageDisposition.ADMIT_TO_FOUNDRY,
-                PackageDisposition.MERGE_WITH_EXISTING,
-            )
-            and self.mantra.overall != MantraStatus.PASS
-        ):
+        if self.mantra.overall != MantraStatus.PASS:
             raise ValueError("admission and merge require a passing mantra assessment")
-        return self
 
 
 class PackageInventory(_ContractModel):

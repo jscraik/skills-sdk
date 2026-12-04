@@ -8,7 +8,18 @@ from pathlib import Path
 
 import pytest
 
+from skills_sdk.validation import _pr_sweep_git, _pr_sweep_snapshot
 from skills_sdk.validation import pr_sweep as pr_sweep_validation
+
+_FIXTURE_COMMIT = (
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.test",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+)
 
 
 def _fixture_git_environment() -> dict[str, str]:
@@ -25,102 +36,81 @@ def _repo(tmp_path: Path) -> Path:
     _git(repo, "init")
     (repo / ".gitignore").write_text("", encoding="utf-8")
     _git(repo, "add", ".gitignore")
-    _git(
-        repo,
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.test",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-m",
-        "initial",
-    )
+    _git(repo, *_FIXTURE_COMMIT, "-m", "initial")
     return repo
 
 
-def test_snapshot_blocks_changed_ignored_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path)
-    (repo / "dirty.txt").write_text("dirty\n", encoding="utf-8")
-    (repo / ".gitignore").write_text("dirty.txt\n", encoding="utf-8")
-    original_copy_tree = pr_sweep_validation.copy_snapshot_tree
-
-    def restore_ignore_before_copy(src: Path, dst: Path, *args: object, **kwargs: object) -> None:
-        if Path(src) == repo:
-            (repo / ".gitignore").write_text("", encoding="utf-8")
-        original_copy_tree(src, dst, *args, **kwargs)
-        if Path(src) == repo:
-            (repo / ".gitignore").write_text("dirty.txt\n", encoding="utf-8")
-
-    monkeypatch.setattr(pr_sweep_validation, "copy_snapshot_tree", restore_ignore_before_copy)
+def _assert_inspection_blocked(repo: Path) -> None:
     result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
     assert result.status == "blocked"
     assert result.findings[0].code == "git_status_unavailable"
 
 
-def test_snapshot_blocks_ignore_rule_added_only_during_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("before", ["dirty.txt\n", ""], ids=["removed-during-copy", "added-during-copy"])
+def test_snapshot_blocks_ignored_inventory_changed_only_during_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
     repo = _repo(tmp_path)
     (repo / "dirty.txt").write_text("dirty\n", encoding="utf-8")
-    original_copy_tree = pr_sweep_validation.copy_snapshot_tree
+    ignore = repo / ".gitignore"
+    ignore.write_text(before, encoding="utf-8")
+    during = "" if before else "dirty.txt\n"
+    monkeypatch.setattr(_pr_sweep_snapshot, "copy_snapshot_tree", _copy_with_changed_ignore(ignore, before, during))
+    _assert_inspection_blocked(repo)
 
-    def add_ignore_during_copy(src: Path, dst: Path, *args: object, **kwargs: object) -> None:
-        if Path(src) == repo:
-            (repo / ".gitignore").write_text("dirty.txt\n", encoding="utf-8")
-        original_copy_tree(src, dst, *args, **kwargs)
-        if Path(src) == repo:
-            (repo / ".gitignore").write_text("", encoding="utf-8")
 
-    monkeypatch.setattr(pr_sweep_validation, "copy_snapshot_tree", add_ignore_during_copy)
-    result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_status_unavailable"
+def _copy_with_changed_ignore(ignore: Path, before: str, during: str):
+    copy_tree = _pr_sweep_snapshot.copy_snapshot_tree
+
+    def copy(src: Path, dst: Path, *args: object, **kwargs: object) -> None:
+        if src != ignore.parent:
+            copy_tree(src, dst, *args, **kwargs)
+            return
+        ignore.write_text(during, encoding="utf-8")
+        try:
+            copy_tree(src, dst, *args, **kwargs)
+        finally:
+            ignore.write_text(before, encoding="utf-8")
+
+    return copy
 
 
 @pytest.mark.parametrize("entry_kind", ["file", "directory", "symlink"])
-def test_snapshot_object_budget_counts_empty_entries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry_kind: str
-) -> None:
+def test_snapshot_object_budget_counts_empty_entries(tmp_path: Path, entry_kind: str) -> None:
     source = tmp_path / "source"
     source.mkdir()
     for index in range(3):
-        entry = source / f"entry-{index}"
-        if entry_kind == "file":
-            entry.touch()
-        elif entry_kind == "directory":
-            entry.mkdir()
-        else:
-            entry.symlink_to("missing")
+        _make_empty_entry(source / f"entry-{index}", entry_kind)
     destination = tmp_path / "destination"
-    monkeypatch.setattr(pr_sweep_validation, "_MAX_SNAPSHOT_ENTRIES", 2)
-    budget = pr_sweep_validation.SnapshotBudget(
-        pr_sweep_validation._MAX_SNAPSHOT_BYTES,
-        pr_sweep_validation._MAX_SNAPSHOT_ENTRIES,
-        pr_sweep_validation._MAX_SNAPSHOT_DEPTH,
-    )
-
+    budget = _snapshot_budget(entries=2)
     with pytest.raises(OSError, match="object budget"):
-        pr_sweep_validation.copy_snapshot_tree(source, destination, budget)
-
+        _pr_sweep_snapshot.copy_snapshot_tree(source, destination, budget)
     assert len(list(destination.iterdir())) == 1
 
 
-def test_snapshot_object_budget_rejects_excessive_depth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _make_empty_entry(path: Path, kind: str) -> None:
+    if kind == "file":
+        path.touch()
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to("missing")
+
+
+def test_snapshot_object_budget_rejects_excessive_depth(tmp_path: Path) -> None:
     source = tmp_path / "source"
     (source / "first" / "second").mkdir(parents=True)
     destination = tmp_path / "destination"
-    monkeypatch.setattr(pr_sweep_validation, "_MAX_SNAPSHOT_DEPTH", 1)
-    budget = pr_sweep_validation.SnapshotBudget(
-        pr_sweep_validation._MAX_SNAPSHOT_BYTES,
-        pr_sweep_validation._MAX_SNAPSHOT_ENTRIES,
-        pr_sweep_validation._MAX_SNAPSHOT_DEPTH,
-    )
-
     with pytest.raises(OSError, match="object budget"):
-        pr_sweep_validation.copy_snapshot_tree(source, destination, budget)
-
+        _pr_sweep_snapshot.copy_snapshot_tree(source, destination, _snapshot_budget(depth=1))
     assert (destination / "first").is_dir()
     assert not (destination / "first" / "second").exists()
+
+
+def _snapshot_budget(
+    *, entries: int = _pr_sweep_snapshot._MAX_SNAPSHOT_ENTRIES, depth: int = _pr_sweep_snapshot._MAX_SNAPSHOT_DEPTH
+) -> _pr_sweep_snapshot.SnapshotBudget:
+    return _pr_sweep_snapshot.SnapshotBudget(_pr_sweep_snapshot._MAX_SNAPSHOT_BYTES, entries, depth)
 
 
 @pytest.mark.parametrize("limit", ["bytes", "records"])
@@ -129,11 +119,11 @@ def test_git_output_budget_blocks_unbounded_capture(
 ) -> None:
     repo = _repo(tmp_path)
     if limit == "bytes":
-        monkeypatch.setattr(pr_sweep_validation, "_MAX_GIT_OUTPUT_BYTES", 1)
+        monkeypatch.setattr(_pr_sweep_git, "_MAX_GIT_OUTPUT_BYTES", 1)
     else:
         (repo / "second.txt").touch()
         _git(repo, "add", "second.txt")
-        monkeypatch.setattr(pr_sweep_validation, "_MAX_GIT_OUTPUT_RECORDS", 1)
+        monkeypatch.setattr(_pr_sweep_git, "_MAX_GIT_OUTPUT_RECORDS", 1)
 
     result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
 
@@ -146,31 +136,34 @@ def test_snapshot_matches_source_status_for_untracked_fifo(tmp_path: Path) -> No
         pytest.skip("FIFO support is unavailable on this host")
     repo = _repo(tmp_path)
     os.mkfifo(repo / "untracked-fifo")
-    source_status = subprocess.run(
+    assert _read_source_status(repo) == ""
+    result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
+    assert result.status == "pass"
+
+
+def _read_source_status(repo: Path) -> str:
+    return subprocess.run(
         ["git", "status", "--porcelain", "--untracked-files=all"],
         cwd=repo,
         env=_fixture_git_environment(),
         check=True,
         capture_output=True,
         text=True,
-    )
-    assert source_status.stdout == ""
-    result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "pass"
+    ).stdout
 
 
 def test_snapshot_blocks_system_attributes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo(tmp_path)
     attributes = tmp_path / "system-attributes"
     attributes.write_text("* text\n", encoding="utf-8")
-    original_run_git = pr_sweep_validation._run_git
+    original_run_git = _pr_sweep_git._run_git
 
     def system_attributes_path(root: Path, *args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
         if args == ("var", "GIT_ATTR_SYSTEM"):
             return subprocess.CompletedProcess(args, 0, str(attributes) + "\n", "")
         return original_run_git(root, *args, **kwargs)
 
-    monkeypatch.setattr(pr_sweep_validation, "_run_git", system_attributes_path)
+    monkeypatch.setattr(_pr_sweep_git, "_run_git", system_attributes_path)
     result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
     assert result.status == "blocked"
     assert result.findings[0].code == "ambient_git_config"

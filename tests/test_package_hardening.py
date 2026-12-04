@@ -106,12 +106,7 @@ def test_hardening_exposes_budget_warning_without_hiding_it(tmp_path: Path) -> N
 def test_hardening_blocks_forbidden_manifest_paths_without_mutation(tmp_path: Path) -> None:
     package_receipt = build_skill_package(_skill(tmp_path / "fixture"), source_revision=REVISION, clock=_clock)
     assert package_receipt.manifest is not None
-    unsafe_file = PackageManifestFile(
-        path="references/.env.production",
-        sha256="0" * 64,
-        size_bytes=0,
-        role=PackageFileRole.REFERENCE,
-    )
+    unsafe_file = _manifest_file("references/.env.production")
     unsafe_receipt = _receipt_with_extra_file(package_receipt, unsafe_file)
 
     receipt = harden_skill_package(unsafe_receipt)
@@ -143,12 +138,7 @@ def test_hardening_blocks_forbidden_manifest_paths_without_mutation(tmp_path: Pa
 def test_hardening_uses_canonical_validator_path_safety_policy(tmp_path: Path, unsafe_path: str) -> None:
     package_receipt = build_skill_package(_skill(tmp_path / "fixture"), source_revision=REVISION, clock=_clock)
     assert package_receipt.manifest is not None
-    unsafe_file = PackageManifestFile(
-        path=unsafe_path,
-        sha256="0" * 64,
-        size_bytes=0,
-        role=(PackageFileRole.REFERENCE if unsafe_path.startswith("references/") else PackageFileRole.ASSET),
-    )
+    unsafe_file = _manifest_file(unsafe_path)
     unsafe_receipt = _receipt_with_extra_file(package_receipt, unsafe_file)
 
     receipt = harden_skill_package(unsafe_receipt)
@@ -157,20 +147,25 @@ def test_hardening_uses_canonical_validator_path_safety_policy(tmp_path: Path, u
     assert {item.id for item in receipt.blockers} == {"forbidden_package_paths"}
 
 
-def test_hardening_checks_literal_included_entrypoint_path(tmp_path: Path) -> None:
-    package_receipt = build_skill_package(_skill(tmp_path / "fixture"), source_revision=REVISION, clock=_clock)
-    payload = package_receipt.model_dump(mode="json")
+def _manifest_file(path: str) -> PackageManifestFile:
+    role = PackageFileRole.REFERENCE if path.startswith("references/") else PackageFileRole.ASSET
+    return PackageManifestFile(path=path, sha256="0" * 64, size_bytes=0, role=role)
+
+
+def _blocked_receipt(build: PackageReceiptV2, included_files: tuple[str, ...]) -> PackageReceiptV2:
+    payload = build.model_dump(mode="json")
     payload.update(
         status="blocked",
         package_digest=None,
-        blocker={
-            "code": "synthetic_blocker",
-            "message": "Synthetic blocked build.",
-            "evidence_refs": (),
-        },
-        included_files=("README.md",),
+        blocker={"code": "synthetic_blocker", "message": "Synthetic blocked build.", "evidence_refs": ()},
+        included_files=included_files,
     )
-    blocked = PackageReceiptV2.model_validate(payload)
+    return PackageReceiptV2.model_validate(payload)
+
+
+def test_hardening_checks_literal_included_entrypoint_path(tmp_path: Path) -> None:
+    package_receipt = build_skill_package(_skill(tmp_path / "fixture"), source_revision=REVISION, clock=_clock)
+    blocked = _blocked_receipt(package_receipt, ("README.md",))
 
     receipt = harden_skill_package(blocked)
 
@@ -217,18 +212,7 @@ def test_hardening_receipt_rejects_warning_projection_drift(tmp_path: Path) -> N
 def test_hardening_returns_typed_blocker_for_partial_blocked_manifest(tmp_path: Path) -> None:
     package_receipt = build_skill_package(_skill(tmp_path / "fixture"), source_revision=REVISION, clock=_clock)
     assert package_receipt.manifest is not None
-    payload = package_receipt.model_dump(mode="json")
-    payload.update(
-        status="blocked",
-        package_digest=None,
-        blocker={
-            "code": "synthetic_blocker",
-            "message": "Synthetic blocked build.",
-            "evidence_refs": (),
-        },
-        included_files=("SKILL.md",),
-    )
-    blocked = PackageReceiptV2.model_validate(payload)
+    blocked = _blocked_receipt(package_receipt, ("SKILL.md",))
 
     receipt = harden_skill_package(blocked)
 

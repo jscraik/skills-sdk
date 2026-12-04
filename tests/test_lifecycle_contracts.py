@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
@@ -28,11 +29,7 @@ def _entry() -> RuntimeLockEntry:
     return RuntimeLockEntry(
         package_name="synthetic-skill",
         version="0.1.0",
-        candidate=PackageCandidateIdentity(
-            package_id="synthetic-skill",
-            source_revision="1" * 40,
-            content_sha256=candidate_content_sha256(files),
-        ),
+        candidate=_fixture_identity(files),
         package_digest="b" * 64,
         registry=RegistryIdentity(registry_id="private-registry", namespace="team"),
         package_receipt_id="package-receipt-1234",
@@ -42,30 +39,50 @@ def _entry() -> RuntimeLockEntry:
     )
 
 
+def _fixture_identity(files: tuple[RuntimeFile, ...]) -> PackageCandidateIdentity:
+    return PackageCandidateIdentity(
+        package_id="synthetic-skill",
+        source_revision="1" * 40,
+        content_sha256=candidate_content_sha256(files),
+    )
+
+
+_PLAN_DEFAULTS = {
+    "schema_version": "install-plan/v1",
+    "status": "planned",
+    "operation": "install",
+    "current_lock_sha256": "d" * 64,
+    "rollback_lock_sha256": "d" * 64,
+    "proposed_lock_sha256": "e" * 64,
+    "evidence": ("evidence/install-plan.json",),
+    "mutation_performed": False,
+}
+
+
 def _planned_payload() -> dict[str, object]:
     entry = _entry()
     payload: dict[str, object] = {
-        "schema_version": "install-plan/v1",
-        "candidate": entry.candidate.model_dump(mode="json"),
-        "package_name": entry.package_name,
-        "version": entry.version,
-        "package_digest": entry.package_digest,
-        "package_receipt_id": entry.package_receipt_id,
-        "status": "planned",
-        "operation": "install",
-        "target": entry.target.model_dump(mode="json"),
-        "registry": entry.registry.model_dump(mode="json"),
-        "registry_preparation_receipt_id": entry.registry_preparation_receipt_id,
+        **_PLAN_DEFAULTS,
+        **_plan_entry_binding(entry),
         "registry_input_receipt_id": entry.package_receipt_id,
-        "current_lock_sha256": "d" * 64,
-        "rollback_lock_sha256": "d" * 64,
-        "proposed_lock_sha256": "e" * 64,
         "proposed_entry": entry.model_dump(mode="json"),
-        "evidence": ("evidence/install-plan.json",),
-        "mutation_performed": False,
     }
     _bind_plan_id(payload)
     return payload
+
+
+def _plan_entry_binding(entry: RuntimeLockEntry) -> dict[str, Any]:
+    fields = {
+        "candidate",
+        "package_name",
+        "version",
+        "package_digest",
+        "package_receipt_id",
+        "target",
+        "registry",
+        "registry_preparation_receipt_id",
+    }
+    return entry.model_dump(mode="json", include=fields)
 
 
 def _bind_plan_id(payload: dict[str, object]) -> None:
@@ -150,40 +167,51 @@ def test_receipt_ids_reject_credential_shapes_across_boundaries(
     field: str,
     unsafe_value: str,
 ) -> None:
+    model, payload = _receipt_id_case(model_name, field, unsafe_value)
+    schema_name = f"{model_name}.v1"
+    _reject_model_and_registry(model, schema_name, payload, "receipt identity")
+    assert list(Draft202012Validator(SchemaRegistry().load(schema_name)).iter_errors(payload))
+
+
+def _receipt_id_case(model_name: str, field: str, unsafe_value: str) -> tuple[type, dict[str, Any]]:
     if model_name == "runtime-lock":
         entry = _entry().model_dump(mode="json")
         entry[field] = unsafe_value
-        payload = {"schema_version": "runtime-lock/v1", "entries": [entry]}
-        with pytest.raises(ValidationError, match="receipt identity"):
-            RuntimeLock.model_validate(payload)
-        schema_name = "runtime-lock.v1"
-    else:
-        payload = _planned_payload()
-        payload[field] = unsafe_value
-        _bind_plan_id(payload)
-        with pytest.raises(ValidationError, match="receipt identity"):
-            InstallPlan.model_validate(payload)
-        schema_name = "install-plan.v1"
+        return RuntimeLock, {"schema_version": "runtime-lock/v1", "entries": [entry]}
+    payload = _planned_payload()
+    payload[field] = unsafe_value
+    _bind_plan_id(payload)
+    return InstallPlan, payload
 
+
+def _reject_model_and_registry(model: type, schema: str, payload: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        model.model_validate(payload)
     with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate(schema_name, payload)
-    assert list(Draft202012Validator(SchemaRegistry().load(schema_name)).iter_errors(payload))
+        SchemaRegistry().validate(schema, payload)
 
 
 def test_runtime_lock_rejects_duplicate_entries_and_files_across_boundaries() -> None:
     lock_payload = RuntimeLock(entries=(_entry(),)).model_dump(mode="json")
     lock_payload["entries"].append(deepcopy(lock_payload["entries"][0]))
-    with pytest.raises(ValidationError, match="entries must be unique"):
-        RuntimeLock.model_validate(lock_payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("runtime-lock.v1", lock_payload)
-    assert list(Draft202012Validator(SchemaRegistry().load("runtime-lock.v1")).iter_errors(lock_payload))
-
+    _assert_duplicate_lock_entries_rejected(lock_payload)
     entry_payload = _entry().model_dump(mode="json")
     entry_payload["files"].append(deepcopy(entry_payload["files"][0]))
     with pytest.raises(ValidationError, match="file paths must be unique"):
         RuntimeLockEntry.model_validate(entry_payload)
 
+    _assert_duplicate_planned_files_rejected()
+
+
+def _assert_duplicate_lock_entries_rejected(payload: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="entries must be unique"):
+        RuntimeLock.model_validate(payload)
+    with pytest.raises(ContractError):
+        SchemaRegistry().validate("runtime-lock.v1", payload)
+    assert list(Draft202012Validator(SchemaRegistry().load("runtime-lock.v1")).iter_errors(payload))
+
+
+def _assert_duplicate_planned_files_rejected() -> None:
     plan_payload = _planned_payload()
     proposed_entry = plan_payload["proposed_entry"]
     assert isinstance(proposed_entry, dict)
@@ -196,57 +224,6 @@ def test_runtime_lock_rejects_duplicate_entries_and_files_across_boundaries() ->
     with pytest.raises(ContractError):
         SchemaRegistry().validate("install-plan.v1", plan_payload)
     assert list(Draft202012Validator(SchemaRegistry().load("install-plan.v1")).iter_errors(plan_payload))
-
-
-@pytest.mark.parametrize(
-    "paths",
-    [
-        ("SKILL.md", "skill.md"),
-        ("assets/café.txt", "assets/cafe\u0301.txt"),
-        ("assets/a.txt", "Assets/b.txt"),
-    ],
-)
-def test_runtime_contracts_reject_portable_restore_collisions(paths: tuple[str, ...]) -> None:
-    entry_payload = _entry().model_dump(mode="json")
-    template = entry_payload["files"][0]
-    entry_payload["files"] = [{**template, "path": path} for path in paths]
-    lock_payload = {"schema_version": "runtime-lock/v1", "entries": [entry_payload]}
-
-    with pytest.raises(ValidationError, match="paths collide on portable restore"):
-        RuntimeLock.model_validate(lock_payload)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("runtime-lock.v1", lock_payload)
-
-    plan_payload = _planned_payload()
-    plan_payload["proposed_entry"] = entry_payload
-    _bind_plan_id(plan_payload)
-    with pytest.raises(ValidationError, match="paths collide on portable restore"):
-        InstallPlan.model_validate(plan_payload)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("install-plan.v1", plan_payload)
-
-
-def test_runtime_file_rejects_reserved_restore_component() -> None:
-    with pytest.raises(ValidationError, match="reserved device component"):
-        RuntimeFile(path="assets/CON.txt", sha256="c" * 64)
-
-
-def test_runtime_lock_rejects_forged_file_inventory_across_model_and_registry() -> None:
-    payload = RuntimeLock(entries=(_entry(),)).model_dump(mode="json")
-    payload["entries"][0]["files"][0]["sha256"] = "f" * 64
-
-    with pytest.raises(ValidationError, match="candidate digest must match runtime files"):
-        RuntimeLock.model_validate(payload)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("runtime-lock.v1", payload)
-
-    plan_payload = _planned_payload()
-    plan_payload["proposed_entry"]["files"][0]["sha256"] = "f" * 64
-    _bind_plan_id(plan_payload)
-    with pytest.raises(ValidationError, match="candidate digest must match runtime files"):
-        InstallPlan.model_validate(plan_payload)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("install-plan.v1", plan_payload)
 
 
 @pytest.mark.parametrize(
@@ -325,18 +302,8 @@ def test_runtime_public_paths_reject_credential_and_machine_shapes(unsafe_value:
 
 
 def test_blocked_plan_cannot_claim_transition_and_keeps_portable_blocker() -> None:
-    payload = _planned_payload()
     blocker = RegistryPreparationBlocker(code="registry_blocked", message="Blocked by policy")
-    payload.update(
-        status="blocked",
-        candidate=None,
-        package_digest=None,
-        operation=None,
-        proposed_lock_sha256=None,
-        proposed_entry=None,
-        blocker=blocker.model_dump(mode="json"),
-    )
-    _bind_plan_id(payload)
+    payload = _blocked_plan(blocker.model_dump(mode="json"))
     plan = InstallPlan.model_validate(payload)
     assert plan.mutation_performed is False
     SchemaRegistry().validate("install-plan.v1", payload)
@@ -351,8 +318,16 @@ def test_blocked_plan_cannot_claim_transition_and_keeps_portable_blocker() -> No
     ],
 )
 def test_blocked_plan_rejects_unsafe_blocker_codes_across_boundaries(unsafe_code: str) -> None:
+    payload = _blocked_plan({"code": unsafe_code, "message": "Blocked by policy"})
+    with pytest.raises(ValidationError, match="blocker text must not contain"):
+        InstallPlan.model_validate(payload)
+    with pytest.raises(ContractError, match="contract_validation_failed"):
+        SchemaRegistry().validate("install-plan.v1", payload)
+    assert list(Draft202012Validator(SchemaRegistry().load("install-plan.v1")).iter_errors(payload))
+
+
+def _blocked_plan(blocker: dict[str, Any]) -> dict[str, Any]:
     payload = _planned_payload()
-    blocker = {"code": unsafe_code, "message": "Blocked by policy"}
     payload.update(
         status="blocked",
         candidate=None,
@@ -363,8 +338,4 @@ def test_blocked_plan_rejects_unsafe_blocker_codes_across_boundaries(unsafe_code
         blocker=blocker,
     )
     _bind_plan_id(payload)
-    with pytest.raises(ValidationError, match="blocker text must not contain"):
-        InstallPlan.model_validate(payload)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("install-plan.v1", payload)
-    assert list(Draft202012Validator(SchemaRegistry().load("install-plan.v1")).iter_errors(payload))
+    return payload

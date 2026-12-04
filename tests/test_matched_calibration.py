@@ -36,16 +36,16 @@ class DimensionJudge:
         return MatchedVariantJudgment(
             evidence=evidence,
             confidence="medium",
-            dimensions=tuple(
-                {
-                    "dimension_id": item.dimension_id,
-                    "score": self.score,
-                    "rationale": "Retained evidence supports this judgment.",
-                    "evidence_refs": ["evidence/assertion-review.json"],
-                }
-                for item in inputs.rubric.dimensions
-            ),
+            dimensions=tuple(self._dimension(item) for item in inputs.rubric.dimensions),
         )
+
+    def _dimension(self, item: object) -> dict[str, object]:
+        return {
+            "dimension_id": item.dimension_id,
+            "score": self.score,
+            "rationale": "Retained evidence supports this judgment.",
+            "evidence_refs": ["evidence/assertion-review.json"],
+        }
 
     async def cleanup(self) -> None:
         self.events.append("dimensional_cleanup")
@@ -56,9 +56,15 @@ def _dimensions(
 ) -> tuple[object, tuple[object, ...], list[str]]:
     """Build dimensional probes with alternating labels and fresh adapters per trial."""
     plan, batch, events = _batch(root, provider_identity)
-    raw = plan.model_dump(mode="json")
-    ids = [f"held-out-{index}" for index in range(count)]
     texts = [f"observed held-out output {index}" for index in range(count)]
+    plan = _dimensional_plan(plan, texts, trials)
+    frames = tuple(_dimension_frame(batch[0], plan, events, index, text) for index, text in enumerate(texts))
+    return plan, frames, events
+
+
+def _dimensional_plan(plan: ObservedCalibrationPlan, texts: list[str], trials: int) -> ObservedCalibrationPlan:
+    raw = plan.model_dump(mode="json")
+    ids = [f"held-out-{index}" for index in range(len(texts))]
     raw["parameters"]["trial_count"] = trials
     raw["scorer"]["calibration_probe_ids"] = ids
     raw["probes"] = [
@@ -69,31 +75,22 @@ def _dimensions(
         }
         for index, (identifier, text) in enumerate(zip(ids, texts, strict=True))
     ]
-    frames = tuple(
-        replace(
-            batch[0],
-            provider=_Provider(batch[0].request, events, text),
-            judge=DimensionJudge(batch[0].judge, 4.5 if index % 2 == 0 else 0.5, events),
-        )
-        for index, text in enumerate(texts)
+    return ObservedCalibrationPlan.model_validate(raw)
+
+
+def _dimension_frame(frame: object, plan: ObservedCalibrationPlan, events: list[str], index: int, text: str) -> object:
+    score = 4.5 if index % 2 == 0 else 0.5
+    judge = DimensionJudge(frame.judge, score, events)
+    judge.parameters = plan.parameters
+    return replace(
+        frame,
+        provider=_Provider(frame.request, events, text),
+        judge=judge,
+        trial_adapters=tuple(
+            CalibrationTrialAdapters(_Provider(frame.request, events, text), DimensionJudge(judge, score, events))
+            for _ in range(plan.parameters.trial_count - 1)
+        ),
     )
-    plan = ObservedCalibrationPlan.model_validate(raw)
-    for frame in frames:
-        frame.judge.parameters = plan.parameters
-    frames = tuple(
-        replace(
-            frame,
-            trial_adapters=tuple(
-                CalibrationTrialAdapters(
-                    _Provider(frame.request, events, frame.provider.text),
-                    DimensionJudge(frame.judge, frame.judge.score, events),
-                )
-                for _ in range(trials - 1)
-            ),
-        )
-        for frame in frames
-    )
-    return plan, frames, events
 
 
 def test_six_dimensional_callbacks_retain_recomputable_scores(tmp_path: Path) -> None:
@@ -106,16 +103,19 @@ def test_six_dimensional_callbacks_retain_recomputable_scores(tmp_path: Path) ->
     assert MatchedCalibrationReceipt.model_validate_json(result.model_dump_json()) == result
 
 
+def _malformed_cleanup(cleanup: object, result: object) -> object:
+    async def malformed() -> object:
+        await cleanup()
+        return result
+
+    return malformed
+
+
 @pytest.mark.parametrize("invalid_result", [False, {"cleanup": "invalid"}])
 def test_dimensional_cleanup_return_is_not_discarded_then_recovers(tmp_path: Path, invalid_result: object) -> None:
     plan, batch, events = _dimensions(tmp_path)
     original_cleanup = batch[0].judge.cleanup
-
-    async def malformed_cleanup() -> object:
-        await original_cleanup()
-        return invalid_result
-
-    batch[0].judge.cleanup = malformed_cleanup
+    batch[0].judge.cleanup = _malformed_cleanup(original_cleanup, invalid_result)
     blocked = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
     assert blocked.status == "blocked" and not blocked.judgments
     assert events.count("provider") == events.count("dimensional_judge") == 1
@@ -147,37 +147,50 @@ def test_larger_receipt_still_rejects_cycles_oversize_and_copied_extras(tmp_path
     for malformed in (cycle, list(range(65537))):
         with pytest.raises(ValidationError, match=r"nesting or work boundary|work boundary|cycle"):
             MatchedCalibrationReceipt.model_validate(result.model_copy(update={"judgments": malformed}))
+    _assert_dimension_extras_rejected(result)
+    assert MatchedCalibrationReceipt.model_validate(result).status == "pass"
+
+
+def _assert_dimension_extras_rejected(result: MatchedCalibrationReceipt) -> None:
     row = result.judgments[0]
-    forged = row.model_copy(
-        update={"dimensions": (row.dimensions[0].model_copy(update={"unknown": "discarded"}), *row.dimensions[1:])}
-    )
+    first = row.dimensions[0].model_copy(update={"unknown": "discarded"})
+    forged = row.model_copy(update={"dimensions": (first, *row.dimensions[1:])})
     with pytest.raises(ValidationError, match="unknown fields"):
         MatchedCalibrationReceipt.model_validate(
             result.model_copy(update={"judgments": (forged, *result.judgments[1:])})
         )
-    assert MatchedCalibrationReceipt.model_validate(result).status == "pass"
 
 
-@pytest.mark.parametrize("change", ["score", "reason", "rubric", "criterion", "promotion", "missing"])
-def test_retained_calibration_tampering_rejects(change: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("judgments", 0, "dimensions", 0, "score"), 1.0),
+        (("judgments", 0, "dimensions", 0, "rationale"), "Altered rationale."),
+        (("rubric", "dimensions", 0, "dimension_id"), "changed-dimension"),
+        (("rubric", "dimensions", 0, "criterion"), "Different scoring criterion."),
+        (("promotion_authorized",), True),
+        (("judgments", -1), None),
+    ],
+    ids=["score", "reason", "rubric", "criterion", "promotion", "missing"],
+)
+def test_retained_calibration_tampering_rejects(path: tuple, value: object, tmp_path: Path) -> None:
     plan, batch, _ = _dimensions(tmp_path)
     result = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
     raw = result.model_dump(mode="json")
-    if change == "score":
-        raw["judgments"][0]["dimensions"][0]["score"] = 1.0
-    elif change == "reason":
-        raw["judgments"][0]["dimensions"][0]["rationale"] = "Altered rationale."
-    elif change == "rubric":
-        raw["rubric"]["dimensions"][0]["dimension_id"] = "changed-dimension"
-    elif change == "criterion":
-        raw["rubric"]["dimensions"][0]["criterion"] = "Different scoring criterion."
-    elif change == "promotion":
-        raw["promotion_authorized"] = True
-    else:
-        raw["judgments"].pop()
+    _alter_calibration(raw, path, value)
     with pytest.raises(ValidationError):
         MatchedCalibrationReceipt.model_validate(raw)
     assert MatchedCalibrationReceipt.model_validate(result).status == "pass"
+
+
+def _alter_calibration(raw: dict, path: tuple, value: object) -> None:
+    target = raw
+    for part in path[:-1]:
+        target = target[part]
+    if value is None:
+        del target[path[-1]]
+    else:
+        target[path[-1]] = value
 
 
 def test_incomplete_batch_has_zero_callbacks_then_recovers(tmp_path: Path) -> None:

@@ -4,7 +4,10 @@ import ast
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
 
 SDK_ROOT = Path(__file__).resolve().parents[1] / "src" / "skills_sdk"
 REPOSITORY_ROOT = SDK_ROOT.parents[1]
@@ -29,63 +32,80 @@ def _assert_checkout_trust_prefixes(markdown: str) -> None:
     assert all(command.startswith(TRUST_PREFIX) for command in commands)
 
 
-def test_portable_sdk_does_not_import_transitional_or_provider_hosts() -> None:
-    """Keep portable SDK modules independent of transitional provider hosts."""
-    violations: list[str] = []
-    for path in sorted(SDK_ROOT.rglob("*.py")):
+def _source_imports(root: Path) -> Iterator[tuple[Path, ast.Import | ast.ImportFrom]]:
+    for path in sorted(root.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
         for node in ast.walk(tree):
-            names: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                names = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names = (node.module,)
-            for name in names:
-                if name in FORBIDDEN_PREFIXES or name.startswith(tuple(f"{prefix}." for prefix in FORBIDDEN_PREFIXES)):
-                    violations.append(f"{path.relative_to(SDK_ROOT)}:{getattr(node, 'lineno', 0)}:{name}")
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                yield path.relative_to(SDK_ROOT), node
+
+
+def _imported_modules(node: ast.Import | ast.ImportFrom) -> tuple[str, ...]:
+    if isinstance(node, ast.Import):
+        return tuple(alias.name for alias in node.names)
+    return (node.module,) if node.module else ()
+
+
+def _transitional_host(name: str) -> bool:
+    return name in FORBIDDEN_PREFIXES or name.startswith(tuple(f"{prefix}." for prefix in FORBIDDEN_PREFIXES))
+
+
+def test_portable_sdk_does_not_import_transitional_or_provider_hosts() -> None:
+    """Keep portable SDK modules independent of transitional provider hosts."""
+    violations = [
+        f"{path}:{node.lineno}:{name}"
+        for path, node in _source_imports(SDK_ROOT)
+        for name in _imported_modules(node)
+        if _transitional_host(name)
+    ]
     assert violations == []
+
+
+def _imports_packaging(node: ast.Import | ast.ImportFrom) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return node.module == "skills_sdk.packaging"
+    return any(
+        name == "skills_sdk.packaging" or name.startswith("skills_sdk.packaging.") for name in _imported_modules(node)
+    )
 
 
 def test_validation_service_does_not_depend_on_packaging_service() -> None:
     """Keep the validation service independent of the packaging service."""
-    validation_root = SDK_ROOT / "validation"
-    violations: list[str] = []
-    for path in sorted(validation_root.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "skills_sdk.packaging":
-                violations.append(f"{path.relative_to(SDK_ROOT)}:{node.lineno}")
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "skills_sdk.packaging" or alias.name.startswith("skills_sdk.packaging."):
-                        violations.append(f"{path.relative_to(SDK_ROOT)}:{node.lineno}")
+    violations = [
+        f"{path}:{node.lineno}" for path, node in _source_imports(SDK_ROOT / "validation") if _imports_packaging(node)
+    ]
     assert violations == []
+
+
+_DISCOVERY_SCRIPT = """
+import sys
+from skills_sdk.cli.main import main
+from skills_sdk.cli.routes import DISCOVERY_ONLY_EXIT
+for route in ('inventory', 'package', 'project'):
+    assert main([route]) == DISCOVERY_ONLY_EXIT
+assert 'skills_sdk.host.entrypoint' not in sys.modules
+"""
+
+
+def _python_script(script: str, *, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=timeout, check=False)
 
 
 def test_reserved_cli_routes_do_not_load_host_mutation_adapter() -> None:
     """Verify discovery-only CLI routes fail closed without importing host mutation."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "\n".join(
-                [
-                    "import sys",
-                    "from skills_sdk.cli.main import main",
-                    "from skills_sdk.cli.routes import DISCOVERY_ONLY_EXIT",
-                    "for route in ('inventory', 'package', 'project'):",
-                    "    assert main([route]) == DISCOVERY_ONLY_EXIT",
-                    "assert 'skills_sdk.host.entrypoint' not in sys.modules",
-                ]
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+    result = _python_script(_DISCOVERY_SCRIPT, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout == ""
+
+
+def test_validation_public_import_does_not_depend_on_packaging_import_order() -> None:
+    result = _python_script("from skills_sdk.validation import validate_skill_package")
+    assert result.returncode == 0, result.stderr
+
+
+def test_packaging_public_import_does_not_depend_on_validation_import_order() -> None:
+    result = _python_script("from skills_sdk.packaging import build_skill_package, harden_skill_package")
+    assert result.returncode == 0, result.stderr
 
 
 def test_pull_request_template_scopes_mise_to_the_checkout() -> None:
@@ -106,64 +126,61 @@ def test_checkout_scoped_documented_commands_use_the_trusted_config_and_execute(
     """Require documented commands to trust the checkout and execute."""
     readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
     cli = (REPOSITORY_ROOT / "docs/cli.md").read_text(encoding="utf-8")
-    readme_commands = _quick_start_commands(readme)
-    translations = cli.split("## Prompt translations", 1)[1]
-    prompt_commands = [command for command in translations.split("`")[1::2] if "mise exec" in command]
-
     _assert_checkout_trust_prefixes(readme)
-    assert prompt_commands
+    prompt_commands = _documented_prompt_commands(cli)
     assert len(prompt_commands) == 4
     assert all(command.startswith(TRUST_PREFIX) for command in prompt_commands)
-
-    broken_readme = readme.replace(TRUST_PREFIX + "uv sync --frozen", "uv sync --frozen", 1)
-    try:
-        _assert_checkout_trust_prefixes(broken_readme)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("Quick Start prefix regression was not detected")
-
-    broken_second_block = readme.replace(
-        TRUST_PREFIX + "uv run --frozen skills-sdk inventory --help",
-        "uv run --frozen skills-sdk inventory --help",
-        1,
+    version_command = next(
+        command for command in _quick_start_commands(readme) if command.endswith("skills-sdk --version")
     )
-    try:
-        _assert_checkout_trust_prefixes(broken_second_block)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("Second Quick Start block prefix regression was not detected")
+    completed = _run_documented_version_command(version_command)
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip()
 
-    version_command = next(command for command in readme_commands if command.endswith("skills-sdk --version"))
-    completed = subprocess.run(
-        ["bash", "-c", version_command],
+
+def _documented_prompt_commands(cli: str) -> list[str]:
+    translations = cli.split("## Prompt translations", 1)[1]
+    return [command for command in translations.split("`")[1::2] if "mise exec" in command]
+
+
+@pytest.mark.parametrize("command", ["uv sync --frozen", "uv run --frozen skills-sdk inventory --help"])
+def test_quick_start_detects_missing_trust_prefix(command: str) -> None:
+    readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
+    broken = readme.replace(TRUST_PREFIX + command, command, 1)
+    with pytest.raises(AssertionError):
+        _assert_checkout_trust_prefixes(broken)
+
+
+def _run_documented_version_command(command: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-c", command],
         cwd=REPOSITORY_ROOT,
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
     )
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.strip()
+
+
+_MISE_DOCUMENTATION = (
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    "AGENTS.md",
+    "ARCHITECTURE.md",
+    "CODESTYLE.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "SUPPORT.md",
+    "GLOSSARY.md",
+    "docs/agent-entrypoint.md",
+    "docs/api.md",
+    "docs/cli.md",
+    "docs/standards.md",
+)
 
 
 def test_documented_mise_commands_stop_parent_config_discovery() -> None:
     """Keep every checkout-scoped command isolated from parent mise config."""
-    for relative in (
-        ".github/PULL_REQUEST_TEMPLATE.md",
-        "AGENTS.md",
-        "ARCHITECTURE.md",
-        "CODESTYLE.md",
-        "CONTRIBUTING.md",
-        "README.md",
-        "SUPPORT.md",
-        "GLOSSARY.md",
-        "docs/agent-entrypoint.md",
-        "docs/api.md",
-        "docs/cli.md",
-        "docs/standards.md",
-    ):
+    for relative in _MISE_DOCUMENTATION:
         for line in (REPOSITORY_ROOT / relative).read_text(encoding="utf-8").splitlines():
             if "MISE_TRUSTED_CONFIG_PATHS=" in line:
                 assert 'MISE_CEILING_PATHS="$PWD/.."' in line
@@ -211,6 +228,14 @@ def test_documented_check_propagates_result_rejection(tmp_path: Path) -> None:
         assert result.returncode == show_status, result.stdout + result.stderr
 
 
+_INVENTORY_MUTATION_PROBE = """
+before="$(inventory)" || exit 1
+printf changed > "$PKG/source.txt"
+after="$(inventory)" || exit 1
+[ "$before" != "$after" ] && echo MUTATION_DETECTED
+"""
+
+
 def test_documented_inventory_rejects_failed_sort_and_detects_mutation(tmp_path: Path) -> None:
     """Reject failed sorting while retaining real package-mutation detection."""
     (tmp_path / "package").mkdir()
@@ -219,16 +244,7 @@ def test_documented_inventory_rejects_failed_sort_and_detects_mutation(tmp_path:
     setup = 'WORK="$PWD"; PKG="$PWD/package"\n' + _published_bash_function("inventory")
     rejected = _proof_shell(tmp_path, setup + "\nsort() { return 19; }\ninventory\n")
     assert rejected.returncode != 0, rejected.stdout + rejected.stderr
-    valid = _proof_shell(
-        tmp_path,
-        setup
-        + """
-before="$(inventory)" || exit 1
-printf changed > "$PKG/source.txt"
-after="$(inventory)" || exit 1
-[ "$before" != "$after" ] && echo MUTATION_DETECTED
-""",
-    )
+    valid = _proof_shell(tmp_path, setup + _INVENTORY_MUTATION_PROBE)
     assert valid.returncode == 0, valid.stderr
     assert "MUTATION_DETECTED" in valid.stdout
 

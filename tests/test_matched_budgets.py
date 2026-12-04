@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -86,30 +88,45 @@ def test_elapsed_budget_before_first_callback_preserves_zero_attempts(
     assert result.elapsed_seconds == 2.0 and events == ["provider_cleanup"]
 
 
+@contextmanager
+def _slow_callback(adapter: object, method: str, clock: Clock) -> Iterator[None]:
+    original = getattr(adapter, method)
+
+    async def slow(*args: object, **kwargs: object) -> object:
+        result = await original(*args, **kwargs)
+        clock.value = 2.0
+        return result
+
+    setattr(adapter, method, slow)
+    try:
+        yield
+    finally:
+        setattr(adapter, method, original)
+        clock.value = 0.0
+
+
+def _controlled_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    clock = Clock()
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=clock))
+    return clock
+
+
 def test_slow_provider_stops_before_judge_and_still_cleans_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Count a completed slow provider attempt, run cleanup and prevent later callbacks."""
     plan, calibrations, batch, events = _matched(tmp_path)
     plan = _budgeted(plan, maximum_elapsed_seconds=1.0)
-    clock = Clock()
-    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=clock))
-    provider = batch[0].baseline.provider
-    original = provider.complete
+    clock = _controlled_clock(monkeypatch)
+    with _slow_callback(batch[0].baseline.provider, "complete", clock):
+        result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
+        _assert_callback_deadline(result)
+        assert result.provider_invocation_count == 1 and result.judge_invocation_count == 0
+        assert events == ["provider", "provider_cleanup"]
+    assert asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
-    async def slow(request: object, payload: object) -> object:
-        """Advance controlled time only after the actual provider callback returns."""
-        result = await original(request, payload)
-        clock.value = 2.0
-        return result
 
-    provider.complete = slow
-    result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
+def _assert_callback_deadline(result: object) -> None:
     assert result.status == "blocked" and result.blocker is not None
     assert result.blocker.code == "matched_time_budget_exhausted" and not result.pairs
-    assert result.provider_invocation_count == 1 and result.judge_invocation_count == 0
-    assert events == ["provider", "provider_cleanup"]
-    provider.complete = original
-    clock.value = 0.0
-    assert asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
 
 def test_slow_judge_retains_actual_attempts_cleanup_and_completed_prefix(
@@ -118,25 +135,12 @@ def test_slow_judge_retains_actual_attempts_cleanup_and_completed_prefix(
     """Stop after a slow judge callback without starting the candidate or later pairs."""
     plan, calibrations, batch, events = _matched(tmp_path)
     plan = _budgeted(plan, maximum_elapsed_seconds=1.0)
-    clock = Clock()
-    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=clock))
-    judge = batch[0].baseline.judge
-    original = judge.judge
-
-    async def slow(inputs: object) -> object:
-        """Advance controlled time only after the actual judge callback returns."""
-        result = await original(inputs)
-        clock.value = 2.0
-        return result
-
-    judge.judge = slow
-    result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
-    assert result.status == "blocked" and result.blocker is not None
-    assert result.blocker.code == "matched_time_budget_exhausted" and not result.pairs
-    assert result.provider_invocation_count == result.judge_invocation_count == 1
-    assert events == ["provider", "provider_cleanup", "dimensional_judge", "dimensional_cleanup"]
-    judge.judge = original
-    clock.value = 0.0
+    clock = _controlled_clock(monkeypatch)
+    with _slow_callback(batch[0].baseline.judge, "judge", clock):
+        result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
+        _assert_callback_deadline(result)
+        assert result.provider_invocation_count == result.judge_invocation_count == 1
+        assert events == ["provider", "provider_cleanup", "dimensional_judge", "dimensional_cleanup"]
     assert asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
 
@@ -149,35 +153,27 @@ def test_runtime_counter_codes_only_increment_actual_delegate_calls() -> None:
     }
     limits = service.MatchedRunBudget.model_validate(raw)
     budget = service._RuntimeBudget(limits, service.time.monotonic())
-    budget.begin("provider")
-    with pytest.raises(ContractError, match="matched_provider_budget_exhausted"):
-        budget.begin("provider")
-    assert budget.provider_invocations == 1
+    _assert_attempt_ceiling(budget, "provider")
     budget.blocker_code = None
-    budget.begin("judge")
-    with pytest.raises(ContractError, match="matched_judge_budget_exhausted"):
-        budget.begin("judge")
-    assert budget.judge_invocations == 1
+    _assert_attempt_ceiling(budget, "judge")
+
+
+def _assert_attempt_ceiling(budget: object, lane: str) -> None:
+    budget.begin(lane)
+    with pytest.raises(ContractError, match=f"matched_{lane}_budget_exhausted"):
+        budget.begin(lane)
+    assert getattr(budget, f"{lane}_invocations") == 1
 
 
 def test_final_cleanup_deadline_is_typed_blocker_and_recovers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plan, calibrations, batch, events = _matched(tmp_path)
     plan = _budgeted(plan, maximum_elapsed_seconds=1.0)
-    clock = Clock()
-    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=clock))
+    clock = _controlled_clock(monkeypatch)
     judge = batch[-1].candidate.additional_trials[-1].judge
-    original = judge.cleanup
-
-    async def slow_cleanup() -> None:
-        await original()
-        clock.value = 2.0
-
-    judge.cleanup = slow_cleanup
-    result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
-    assert result.status == "blocked" and result.blocker.code == "matched_time_budget_exhausted"
-    assert result.elapsed_seconds == 2.0 and len(result.pairs) == 19
-    assert result.provider_invocation_count == result.judge_invocation_count == 40
-    assert events.count("dimensional_cleanup") == 40
-    judge.cleanup = original
-    clock.value = 0.0
+    with _slow_callback(judge, "cleanup", clock):
+        result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
+        assert result.status == "blocked" and result.blocker.code == "matched_time_budget_exhausted"
+        assert result.elapsed_seconds == 2.0 and len(result.pairs) == 19
+        assert result.provider_invocation_count == result.judge_invocation_count == 40
+        assert events.count("dimensional_cleanup") == 40
     assert asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"

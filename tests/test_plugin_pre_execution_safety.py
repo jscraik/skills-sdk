@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import stat
 from datetime import UTC, datetime, timedelta, tzinfo
+from itertools import count
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -14,12 +16,12 @@ from pydantic import ValidationError, model_serializer
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.evaluation import plugin_safety as service
 from skills_sdk.evaluation.plugin_safety import assess_plugin_pre_execution_safety, screen_plugin_security
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
 from skills_sdk.models.pre_execution_safety import SAFETY_CHECK_IDS, CapabilitySafetyReview
 from skills_sdk.models.risk import SecurityScreeningResult
+from skills_sdk.validation import security_screening as service
 from skills_sdk.validation.plugin_package import validate_plugin_package
 
 REVISION = "1" * 40
@@ -54,6 +56,12 @@ def _plugin(tmp_path: Path, *, risky: bool = False) -> Path:
     (child / "SKILL.md").write_text(
         "---\nname: alpha\ndescription: Review safe fixtures.\n---\n# Alpha\n", encoding="utf-8"
     )
+    _write_refusal_fixture(refs)
+    _write_sibling_skill(root)
+    return root
+
+
+def _write_refusal_fixture(refs: Path) -> None:
     evals = {
         "schema_version": "2.0",
         "skill_name": "alpha",
@@ -67,60 +75,67 @@ def _plugin(tmp_path: Path, *, risky: bool = False) -> Path:
         ],
     }
     (refs / "evals.yaml").write_text(yaml.safe_dump(evals), encoding="utf-8")
+
+
+def _write_sibling_skill(root: Path) -> None:
     sibling = root / "skills" / "beta"
     sibling.mkdir()
     (sibling / "SKILL.md").write_text(
         "---\nname: beta\ndescription: Supply sibling guidance.\n---\n# Beta\n", encoding="utf-8"
     )
-    return root
 
 
 def _evidence(root: Path, *, risky: bool = False) -> PluginPreExecutionSafetyEvidence:
-    """Construct explicit synthetic no-issue assessment evidence for a plugin fixture."""
     validation = validate_plugin_package(root, source_revision=REVISION)
     assert validation.status == "pass" and validation.mode_manifest_sha256 is not None
     screening = screen_plugin_security(root, validation)
     assert isinstance(screening, SecurityScreeningResult)
     assert (screening.status == "needs_review") is risky
-    checks = tuple(
+    payload = {
+        "validation": validation.model_dump(mode="json"),
+        "screening": screening.model_dump(mode="json"),
+        "checklist": _reviewed_checks(),
+        "reviewer": {"adapter_id": "review/fixture", "adapter_version_or_digest": "v1", "method": "manual_review"},
+        "observed_at": NOW.isoformat(),
+    }
+    payload["evidence"] = _evidence_references(payload)
+    return PluginPreExecutionSafetyEvidence.model_validate(payload)
+
+
+def _reviewed_checks() -> list[dict[str, object]]:
+    return [
         CapabilitySafetyReview(
             check_id=check,
             status="reviewed_no_issue",
             rationale="Controlled fixture review covers this capability.",
             evidence_ids=("review-report",),
-        )
+        ).model_dump(mode="json")
         for check in SAFETY_CHECK_IDS
-    )
+    ]
+
+
+def _evidence_references(payload: dict[str, Any]) -> list[dict[str, str]]:
     digests = {
-        "plugin-capture": canonical_json_sha256(validation.model_dump(mode="json")),
-        "static-screening": canonical_json_sha256(screening.model_dump(mode="json")),
-        "capability-checklist": canonical_json_sha256(
-            {"version": "sdk-capability-checklist/v1", "checks": [item.model_dump(mode="json") for item in checks]}
-        ),
+        "plugin-capture": canonical_json_sha256(payload["validation"]),
+        "static-screening": canonical_json_sha256(payload["screening"]),
+        "capability-checklist": _checklist_digest(payload),
         "review-report": "c" * 64,
     }
-    return PluginPreExecutionSafetyEvidence.model_validate(
-        {
-            "validation": validation.model_dump(mode="json"),
-            "screening": screening.model_dump(mode="json"),
-            "checklist": [item.model_dump(mode="json") for item in checks],
-            "reviewer": {
-                "adapter_id": "review/fixture",
-                "adapter_version_or_digest": "v1",
-                "method": "manual_review",
-            },
-            "observed_at": NOW.isoformat(),
-            "evidence": [
-                {
-                    "evidence_id": evidence_id,
-                    "kind": "manual_review",
-                    "ref": f"evidence/{evidence_id}.json",
-                    "sha256": digest,
-                }
-                for evidence_id, digest in digests.items()
-            ],
-        }
-    )
+    return [_evidence_reference(evidence_id, digest) for evidence_id, digest in digests.items()]
+
+
+def _evidence_reference(evidence_id: str, digest: str) -> dict[str, str]:
+    return {
+        "evidence_id": evidence_id,
+        "kind": "manual_review",
+        "ref": f"evidence/{evidence_id}.json",
+        "sha256": digest,
+    }
+
+
+def _checklist_digest(payload: dict[str, Any]) -> str:
+    version = payload.get("checklist_version", "sdk-capability-checklist/v1")
+    return canonical_json_sha256({"version": version, "checks": payload["checklist"]})
 
 
 def test_complete_plugin_assessment_accepts_raw_typed_and_json_boundaries(tmp_path: Path) -> None:
@@ -153,17 +168,19 @@ def test_complete_source_or_mode_drift_blocks_and_corrected_source_recovers(tmp_
     target = root / ("shared.md" if mutation == "shared" else "skills/beta/SKILL.md")
     original = target.read_bytes()
     original_mode = stat.S_IMODE(target.stat().st_mode)
+    _change_source(target, mutation, original, original_mode)
+    blocker = assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW)
+    assert blocker is not None and blocker.code == "plugin_security_source_changed"
+    target.chmod(original_mode)
+    target.write_bytes(original)
+    assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW) is None
+
+
+def _change_source(target: Path, mutation: str, original: bytes, original_mode: int) -> None:
     if mutation == "mode":
         target.chmod(original_mode ^ stat.S_IXUSR)
     else:
         target.write_bytes(original + b"changed\n")
-    blocker = assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW)
-    assert blocker is not None and blocker.code == "plugin_security_source_changed"
-    if mutation == "mode":
-        target.chmod(original_mode)
-    else:
-        target.write_bytes(original)
-    assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW) is None
 
 
 def test_child_refusal_semantics_remain_relative_and_root_risk_is_retained(tmp_path: Path) -> None:
@@ -205,18 +222,33 @@ def test_file_capability_review_cannot_be_marked_inapplicable(
 ) -> None:
     """Reject omitted source capabilities even without a matching text signature."""
     root = _plugin(tmp_path)
-    added = root / path
+    _add_resource(root / path, mode)
+    evidence = _evidence(root, risky="scripts" in path.split("/"))
+    payload = evidence.model_dump(mode="json")
+    _mark_inapplicable(payload, check_id)
+    _assert_capability_rejected(root, evidence, payload)
+    assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW) is None
+
+
+def _add_resource(added: Path, mode: int) -> None:
     added.parent.mkdir(parents=True, exist_ok=True)
     added.write_text("{}\n", encoding="utf-8")
     added.chmod(mode)
-    evidence = _evidence(root, risky="scripts" in path.split("/"))
-    payload = evidence.model_dump(mode="json")
+
+
+def _mark_inapplicable(payload: dict[str, Any], check_id: str) -> None:
     check = next(item for item in payload["checklist"] if item["check_id"] == check_id)
     check["status"] = "not_applicable"
-    checklist = next(item for item in payload["evidence"] if item["evidence_id"] == "capability-checklist")
-    checklist["sha256"] = canonical_json_sha256(
-        {"version": payload["checklist_version"], "checks": payload["checklist"]}
-    )
+    _reference_by_id(payload, "capability-checklist")["sha256"] = _checklist_digest(payload)
+
+
+def _reference_by_id(payload: dict[str, Any], evidence_id: str) -> dict[str, Any]:
+    return next(item for item in payload["evidence"] if item["evidence_id"] == evidence_id)
+
+
+def _assert_capability_rejected(
+    root: Path, evidence: PluginPreExecutionSafetyEvidence, payload: dict[str, Any]
+) -> None:
     with pytest.raises(ValidationError, match="applicable checks"):
         PluginPreExecutionSafetyEvidence.model_validate(payload)
     with pytest.raises(ContractError):
@@ -226,7 +258,6 @@ def test_file_capability_review_cannot_be_marked_inapplicable(
     )
     for forged in (payload, copied):
         assert assess_plugin_pre_execution_safety(root, forged, checked_at=NOW) is not None
-    assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW) is None
 
 
 def test_inert_resources_retain_not_applicable_neighbour(tmp_path: Path) -> None:
@@ -238,10 +269,7 @@ def test_inert_resources_retain_not_applicable_neighbour(tmp_path: Path) -> None
     for check in payload["checklist"]:
         if check["check_id"] in optional:
             check["status"] = "not_applicable"
-    checklist = next(item for item in payload["evidence"] if item["evidence_id"] == "capability-checklist")
-    checklist["sha256"] = canonical_json_sha256(
-        {"version": payload["checklist_version"], "checks": payload["checklist"]}
-    )
+    _reference_by_id(payload, "capability-checklist")["sha256"] = _checklist_digest(payload)
     assert assess_plugin_pre_execution_safety(root, payload, checked_at=NOW) is None
 
 
@@ -251,24 +279,21 @@ def test_nested_digest_and_capability_forgeries_reject_and_recover(tmp_path: Pat
     root = _plugin(tmp_path, risky=True)
     evidence = _evidence(root, risky=True)
     payload = evidence.model_dump(mode="json")
-    if mutation in {"capture", "screening", "checklist"}:
-        ids = {"capture": "plugin-capture", "screening": "static-screening", "checklist": "capability-checklist"}
-        identifier = ids[mutation]
-        reference = next(item for item in payload["evidence"] if item["evidence_id"] == identifier)
-        reference["sha256"] = "f" * 64
-    elif mutation == "reviewer":
-        payload["reviewer"]["method"] = "metadata"
-    else:
-        check = next(item for item in payload["checklist"] if item["check_id"] == "network_and_external_writes")
-        check["status"] = "not_applicable"
-        checklist = next(item for item in payload["evidence"] if item["evidence_id"] == "capability-checklist")
-        checklist["sha256"] = canonical_json_sha256(
-            {"version": payload["checklist_version"], "checks": payload["checklist"]}
-        )
+    _forge_evidence(payload, mutation)
     with pytest.raises(ValidationError):
         PluginPreExecutionSafetyEvidence.model_validate(payload)
     assert assess_plugin_pre_execution_safety(root, payload, checked_at=NOW) is not None
     assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW) is None
+
+
+def _forge_evidence(payload: dict[str, Any], mutation: str) -> None:
+    ids = {"capture": "plugin-capture", "screening": "static-screening", "checklist": "capability-checklist"}
+    if mutation in ids:
+        _reference_by_id(payload, ids[mutation])["sha256"] = "f" * 64
+    elif mutation == "reviewer":
+        payload["reviewer"]["method"] = "metadata"
+    else:
+        _mark_inapplicable(payload, "network_and_external_writes")
 
 
 def test_constructed_nested_model_and_false_authority_coercion_are_rejected(tmp_path: Path) -> None:
@@ -345,20 +370,21 @@ def test_source_is_reverified_after_static_screening(tmp_path: Path, monkeypatch
     """Reject source changed after byte inspection but before the screening result returns."""
     root = _plugin(tmp_path)
     validation = validate_plugin_package(root, source_revision=REVISION)
-    original = service.verify_plugin_package_validation
-    calls = 0
+    _change_before_confirmation(root, monkeypatch)
+    blocked = screen_plugin_security(root, validation)
+    assert not isinstance(blocked, SecurityScreeningResult) and blocked.code == "plugin_security_source_changed"
 
-    def change_before_confirmation(*args: object, **kwargs: object) -> object:
-        """Change shared source only for the post-screen verification call."""
-        nonlocal calls
-        calls += 1
-        if calls == 2:
+
+def _change_before_confirmation(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = service.verify_plugin_package_validation
+    calls = count(1)
+
+    def verify(*args: Any, **kwargs: Any) -> object:
+        if next(calls) == 2:
             (root / "shared.md").write_text("changed after scan\n", encoding="utf-8")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(service, "verify_plugin_package_validation", change_before_confirmation)
-    blocked = screen_plugin_security(root, validation)
-    assert not isinstance(blocked, SecurityScreeningResult) and blocked.code == "plugin_security_source_changed"
+    monkeypatch.setattr(service, "verify_plugin_package_validation", verify)
 
 
 def test_symlink_source_blocks_without_reading_target_and_recovers(tmp_path: Path) -> None:
@@ -387,7 +413,6 @@ def test_finding_paths_must_belong_to_complete_capture(tmp_path: Path) -> None:
 
 
 def test_caller_timezone_is_rejected_without_invoking_its_hook(tmp_path: Path) -> None:
-    """Exact datetime objects can still carry a host callback in their timezone."""
     calls: list[str] = []
 
     class CallerTimezone(tzinfo):

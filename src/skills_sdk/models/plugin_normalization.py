@@ -13,7 +13,12 @@ from skills_sdk.models.intake import SkillPackageIntakeReceipt, _intake_evidence
 from skills_sdk.models.inventory import PackageType, _ContractModel
 from skills_sdk.models.package import IntakeDecisionStatus, NormalizedPackage, PackageLifecycleState
 from skills_sdk.models.packaging import PackageReceiptBlocker
-from skills_sdk.models.plugin import PLUGIN_MANIFEST_MAX_BYTES, PLUGIN_SCHEMA_URI, PluginPackageValidation
+from skills_sdk.models.plugin import (
+    PLUGIN_MANIFEST_MAX_BYTES,
+    PLUGIN_SCHEMA_URI,
+    PluginPackageValidation,
+    PortablePluginManifest,
+)
 
 _NormalizationPluginName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$", max_length=64)]
 
@@ -70,25 +75,38 @@ class PluginNormalizationMetadata(_ContractModel):
 def _prepared_output_matches_source(source: SkillPackageIntakeReceipt, validation: PluginPackageValidation) -> bool:
     """Bind prepared evidence to canonical root bytes and the exact admitted child file set."""
     manifest, identity = validation.manifest, source.validation.identity
-    assert manifest is not None and manifest.version is not None and manifest.description is not None
+    assert manifest is not None
     assert identity is not None
+    payload = _manifest_payload(manifest)
+    digest = hashlib.sha256(payload).hexdigest()
+    expected = [("plugin.json", digest, len(payload)), *_admitted_child_files(source, identity.name)]
+    observed = [(item.path, item.sha256, item.size_bytes) for item in validation.files]
+    return observed == sorted(expected) and _canonical_root_matches(validation, manifest, digest)
+
+
+def _manifest_payload(manifest: PortablePluginManifest) -> bytes:
+    assert manifest.version is not None and manifest.description is not None
     metadata = PluginNormalizationMetadata(
         name=manifest.name, version=manifest.version, description=manifest.description
     )
-    payload = _canonical_normalization_manifest(metadata.name, metadata.version, metadata.description)
-    digest = hashlib.sha256(payload).hexdigest()
-    expected = [("plugin.json", digest, len(payload))]
-    expected.extend(
-        (f"skills/{identity.name}/{item.path}", item.sha256, item.size_bytes) for item in source.validation.files
-    )
-    observed = [(item.path, item.sha256, item.size_bytes) for item in validation.files]
+    return _canonical_normalization_manifest(metadata.name, metadata.version, metadata.description)
+
+
+def _admitted_child_files(source: SkillPackageIntakeReceipt, name: str) -> list[tuple[str, str, int]]:
+    return [(f"skills/{name}/{item.path}", item.sha256, item.size_bytes) for item in source.validation.files]
+
+
+def _canonical_root_matches(validation: PluginPackageValidation, manifest: PortablePluginManifest, digest: str) -> bool:
     return (
-        observed == sorted(expected)
-        and manifest.source_sha256 == digest
+        manifest.source_sha256 == digest
         and manifest.openai_settings_source == "none"
         and manifest.openai_settings_sha256 is None
-        and next(item.permission_mode for item in validation.files if item.path == "plugin.json") == 0o644
+        and _root_permissions(validation) == 0o644
     )
+
+
+def _root_permissions(validation: PluginPackageValidation) -> int:
+    return next(item.permission_mode for item in validation.files if item.path == "plugin.json")
 
 
 class PluginNormalizationReceipt(_ContractModel):
@@ -126,16 +144,8 @@ class PluginNormalizationReceipt(_ContractModel):
         """Check retained intake flags before the frozen model can coerce them."""
         value = _intake_evidence_data(value)
         if isinstance(value, Mapping):
-            for field in ("mutation_performed", "network_used", "execution_performed"):
-                if field in value and type(value[field]) is not bool:
-                    raise ValueError("retained intake evidence flags must be booleans")
-            validation = value.get("validation")
-            if (
-                isinstance(validation, Mapping)
-                and "mutation_performed" in validation
-                and type(validation["mutation_performed"]) is not bool
-            ):
-                raise ValueError("retained validation mutation flag must be a boolean")
+            _require_intake_flags(value)
+            _require_validation_flag(value.get("validation"))
         return value
 
     @model_validator(mode="after")
@@ -145,55 +155,125 @@ class PluginNormalizationReceipt(_ContractModel):
         if not _retained_validation_matches_source(source, self.plugin_validation):
             raise ValueError("retained passing plugin validation must bind the exact standalone source candidate")
         if self.status == "blocked":
-            if self.blocker is None or self.normalized_package is not None:
-                raise ValueError("blocked normalization requires a blocker and no normalized package")
-            if self.plugin_validation is not None and not self.candidate_created:
-                raise ValueError("plugin validation requires a created normalization candidate")
-            return self
-        if not self.candidate_created or self.blocker is not None or self.plugin_validation is None:
-            raise ValueError("prepared normalization requires a created candidate and fresh plugin validation")
-        if source.status != "normalized" or source.decision is None:
-            raise ValueError("prepared normalization requires resolved standalone intake")
-        if source.decision.decision is not IntakeDecisionStatus.ADMIT:
-            raise ValueError("prepared normalization requires admitted provenance, rights, and ownership")
-        if source.normalized_package is None or source.candidate is None:
-            raise ValueError("prepared normalization requires the full standalone intake receipt")
-        validation, normalized = self.plugin_validation, self.normalized_package
-        if validation.status != "pass" or validation.candidate is None or validation.manifest is None:
-            raise ValueError("prepared normalization requires passing complete-plugin validation")
-        if normalized is None or normalized.package_type is not PackageType.PLUGIN:
-            raise ValueError("prepared normalization requires a normalized plugin identity")
-        if normalized.lifecycle is not PackageLifecycleState.NORMALIZED:
-            raise ValueError("prepared normalization must retain the normalized lifecycle")
-        if normalized.dependencies:
-            raise ValueError("standalone normalization cannot introduce unverified plugin dependencies")
-        if not validation.policy.require_version or not validation.policy.require_description:
-            raise ValueError("prepared normalization requires version and description validation policy")
-        if not (validation.manifest.version or "").strip() or not (validation.manifest.description or "").strip():
-            raise ValueError("prepared normalization requires nonempty manifest version and description")
-        if not _prepared_output_matches_source(source, validation):
-            raise ValueError("prepared normalization must bind its canonical manifest and exact admitted source files")
-        if normalized.identity.package_id != validation.candidate.package_id:
-            raise ValueError("normalized plugin and whole-plugin candidate identities must match")
-        if normalized.owner != source.normalized_package.owner:
-            raise ValueError("normalization must preserve source ownership and rights evidence")
-        provenance = normalized.source.provenance
-        context = source.context
-        if (
-            normalized.source.package_id != validation.candidate.package_id
-            or provenance.repository != context.source_repository
-            or provenance.revision != context.source_revision
-            or provenance.path != context.source_path
-            or provenance.content_sha256 != validation.candidate.content_sha256
-            or normalized.source.source_kind != context.source_kind
-        ):
-            raise ValueError("normalized plugin provenance must bind source and complete-plugin content")
-        if (
-            normalized.identity.name != validation.manifest.name
-            or normalized.identity.version != validation.manifest.version
-        ):
-            raise ValueError("normalized plugin metadata must match the captured root manifest")
+            self._require_blocked_state()
+        else:
+            self._require_prepared_state()
         return self
+
+    def _require_blocked_state(self) -> None:
+        if self.blocker is None or self.normalized_package is not None:
+            raise ValueError("blocked normalization requires a blocker and no normalized package")
+        if self.plugin_validation is not None and not self.candidate_created:
+            raise ValueError("plugin validation requires a created normalization candidate")
+
+    def _require_prepared_state(self) -> None:
+        validation = self.plugin_validation
+        if not self.candidate_created or self.blocker is not None or validation is None:
+            raise ValueError("prepared normalization requires a created candidate and fresh plugin validation")
+        _require_admitted_source(self.source_intake)
+        _require_passing_validation(validation)
+        normalized = _require_normalized_plugin(self.normalized_package)
+        _require_manifest_policy(validation)
+        _require_output_bindings(self.source_intake, validation, normalized)
+
+
+def _require_intake_flags(value: Mapping[object, object]) -> None:
+    for field in ("mutation_performed", "network_used", "execution_performed"):
+        if field in value and type(value[field]) is not bool:
+            raise ValueError("retained intake evidence flags must be booleans")
+
+
+def _require_validation_flag(value: object) -> None:
+    if isinstance(value, Mapping) and "mutation_performed" in value and type(value["mutation_performed"]) is not bool:
+        raise ValueError("retained validation mutation flag must be a boolean")
+
+
+def _require_admitted_source(source: SkillPackageIntakeReceipt) -> None:
+    if source.status != "normalized" or source.decision is None:
+        raise ValueError("prepared normalization requires resolved standalone intake")
+    if source.decision.decision is not IntakeDecisionStatus.ADMIT:
+        raise ValueError("prepared normalization requires admitted provenance, rights, and ownership")
+    if not _has_retained_identity(source):
+        raise ValueError("prepared normalization requires the full standalone intake receipt")
+
+
+def _has_retained_identity(source: SkillPackageIntakeReceipt) -> bool:
+    return source.normalized_package is not None and source.candidate is not None
+
+
+def _require_passing_validation(validation: PluginPackageValidation) -> None:
+    if validation.status != "pass" or validation.candidate is None or validation.manifest is None:
+        raise ValueError("prepared normalization requires passing complete-plugin validation")
+
+
+def _require_normalized_plugin(package: NormalizedPackage | None) -> NormalizedPackage:
+    if package is None or package.package_type is not PackageType.PLUGIN:
+        raise ValueError("prepared normalization requires a normalized plugin identity")
+    if package.lifecycle is not PackageLifecycleState.NORMALIZED:
+        raise ValueError("prepared normalization must retain the normalized lifecycle")
+    if package.dependencies:
+        raise ValueError("standalone normalization cannot introduce unverified plugin dependencies")
+    return package
+
+
+def _require_manifest_policy(validation: PluginPackageValidation) -> None:
+    if not validation.policy.require_version or not validation.policy.require_description:
+        raise ValueError("prepared normalization requires version and description validation policy")
+    manifest = validation.manifest
+    assert manifest is not None
+    if not _has_manifest_metadata(manifest):
+        raise ValueError("prepared normalization requires nonempty manifest version and description")
+
+
+def _has_manifest_metadata(manifest: PortablePluginManifest) -> bool:
+    return bool((manifest.version or "").strip() and (manifest.description or "").strip())
+
+
+def _require_output_bindings(
+    source: SkillPackageIntakeReceipt, validation: PluginPackageValidation, normalized: NormalizedPackage
+) -> None:
+    assert validation.candidate is not None
+    assert source.normalized_package is not None
+    if not _prepared_output_matches_source(source, validation):
+        raise ValueError("prepared normalization must bind its canonical manifest and exact admitted source files")
+    if normalized.identity.package_id != validation.candidate.package_id:
+        raise ValueError("normalized plugin and whole-plugin candidate identities must match")
+    if normalized.owner != source.normalized_package.owner:
+        raise ValueError("normalization must preserve source ownership and rights evidence")
+    _require_source_provenance(source, validation, normalized)
+    _require_captured_metadata(validation, normalized)
+
+
+def _require_source_provenance(
+    source: SkillPackageIntakeReceipt, validation: PluginPackageValidation, normalized: NormalizedPackage
+) -> None:
+    if not _source_provenance_matches(source, validation, normalized):
+        raise ValueError("normalized plugin provenance must bind source and complete-plugin content")
+
+
+def _source_provenance_matches(
+    source: SkillPackageIntakeReceipt, validation: PluginPackageValidation, normalized: NormalizedPackage
+) -> bool:
+    assert validation.candidate is not None
+    provenance = normalized.source.provenance
+    context = source.context
+    digest = validation.candidate.content_sha256
+    expected = (context.source_repository, context.source_revision, context.source_path, digest)
+    observed = (provenance.repository, provenance.revision, provenance.path, provenance.content_sha256)
+    return (
+        normalized.source.package_id == validation.candidate.package_id
+        and observed == expected
+        and normalized.source.source_kind == context.source_kind
+    )
+
+
+def _require_captured_metadata(validation: PluginPackageValidation, normalized: NormalizedPackage) -> None:
+    assert validation.manifest is not None
+    if (
+        normalized.identity.name != validation.manifest.name
+        or normalized.identity.version != validation.manifest.version
+    ):
+        raise ValueError("normalized plugin metadata must match the captured root manifest")
 
 
 __all__ = ["PluginNormalizationMetadata", "PluginNormalizationReceipt"]

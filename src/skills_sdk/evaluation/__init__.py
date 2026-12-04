@@ -1,7 +1,85 @@
 """Portable, non-executing evaluation services."""
 
+from importlib import import_module
+from typing import TYPE_CHECKING
+
 from skills_sdk.evaluation.deterministic import evaluate_scenario_set
 from skills_sdk.evaluation.deterministic_v2 import evaluate_scenario_set_v2
+
+if TYPE_CHECKING:
+    from skills_sdk.evaluation.content_review import (
+        ContentReviewDocument,
+        ContentReviewInput,
+        OfflineContentReviewAdapter,
+        execute_content_review,
+    )
+    from skills_sdk.evaluation.coverage import assess_scenario_coverage
+    from skills_sdk.evaluation.live_selected_case import (
+        SelectedCaseJudgeAdapter,
+        SelectedCaseJudgeInput,
+        execute_selected_case_with_judge,
+    )
+    from skills_sdk.evaluation.matched_admission import (
+        MatchedCaseExecution,
+        MatchedCompleteProviderAdapter,
+        MatchedProviderAdapter,
+        MatchedStreamingProviderAdapter,
+        MatchedTrialAdapters,
+        MatchedVariantExecution,
+    )
+    from skills_sdk.evaluation.matched_calibration import (
+        DimensionalJudgeAdapter,
+        DimensionalJudgeInput,
+        execute_matched_calibration,
+    )
+    from skills_sdk.evaluation.matched_comparison import assess_matched_pair
+    from skills_sdk.evaluation.matched_execution import execute_matched_lane
+    from skills_sdk.evaluation.matched_feedback import (
+        execute_matched_cloud_regression,
+        execute_matched_regression,
+    )
+    from skills_sdk.evaluation.matched_handoff import (
+        execute_matched_cloud,
+        prepare_matched_cloud_handoff,
+    )
+    from skills_sdk.evaluation.matched_plugin_context import (
+        PluginExecutionContext,
+        prepare_matched_plugin_context,
+    )
+    from skills_sdk.evaluation.native_matched import (
+        assess_native_matched_pair,
+        execute_native_matched_calibration,
+    )
+    from skills_sdk.evaluation.observed_calibration import (
+        CalibrationProbeExecution,
+        CalibrationTrialAdapters,
+        execute_native_calibration,
+        execute_scorer_calibration,
+    )
+    from skills_sdk.evaluation.plugin_quality import check_plugin_quality
+    from skills_sdk.evaluation.plugin_safety import (
+        assess_plugin_pre_execution_safety,
+        screen_plugin_security,
+    )
+    from skills_sdk.evaluation.pre_execution_safety import (
+        SelectedCaseExecutionInput,
+        assess_pre_execution_safety,
+    )
+    from skills_sdk.evaluation.quality import (
+        ScenarioQualityPolicy,
+        assess_scenario_quality,
+    )
+    from skills_sdk.evaluation.quality_workflow import check_local_quality
+    from skills_sdk.evaluation.scorer_calibration import assess_scorer_calibration
+    from skills_sdk.evaluation.scorer_quality import assess_scorer_quality
+    from skills_sdk.evaluation.selected_case import (
+        SelectedCaseDefinition,
+        SuppliedTextProviderAdapter,
+        execute_selected_case,
+        load_selected_case,
+    )
+    from skills_sdk.evaluation.skill_context import prepare_selected_case_context
+
 
 __all__ = [
     "CalibrationProbeExecution",
@@ -54,133 +132,59 @@ __all__ = [
     "screen_plugin_security",
 ]
 
+_LAZY_EXPORTS = {
+    "CalibrationProbeExecution": "observed_calibration",
+    "CalibrationTrialAdapters": "observed_calibration",
+    "ContentReviewDocument": "content_review",
+    "ContentReviewInput": "content_review",
+    "DimensionalJudgeAdapter": "matched_calibration",
+    "DimensionalJudgeInput": "matched_calibration",
+    "MatchedCaseExecution": "matched_admission",
+    "MatchedCompleteProviderAdapter": "matched_admission",
+    "MatchedProviderAdapter": "matched_admission",
+    "MatchedStreamingProviderAdapter": "matched_admission",
+    "MatchedTrialAdapters": "matched_admission",
+    "MatchedVariantExecution": "matched_admission",
+    "OfflineContentReviewAdapter": "content_review",
+    "PluginExecutionContext": "matched_plugin_context",
+    "ScenarioQualityPolicy": "quality",
+    "SelectedCaseDefinition": "selected_case",
+    "SelectedCaseExecutionInput": "pre_execution_safety",
+    "SelectedCaseJudgeAdapter": "live_selected_case",
+    "SelectedCaseJudgeInput": "live_selected_case",
+    "SuppliedTextProviderAdapter": "selected_case",
+    "assess_matched_pair": "matched_comparison",
+    "assess_native_matched_pair": "native_matched",
+    "assess_plugin_pre_execution_safety": "plugin_safety",
+    "assess_pre_execution_safety": "pre_execution_safety",
+    "assess_scenario_coverage": "coverage",
+    "assess_scenario_quality": "quality",
+    "assess_scorer_calibration": "scorer_calibration",
+    "assess_scorer_quality": "scorer_quality",
+    "check_local_quality": "quality_workflow",
+    "check_plugin_quality": "plugin_quality",
+    "execute_content_review": "content_review",
+    "execute_matched_calibration": "matched_calibration",
+    "execute_matched_cloud": "matched_handoff",
+    "execute_matched_cloud_regression": "matched_feedback",
+    "execute_matched_lane": "matched_execution",
+    "execute_matched_regression": "matched_feedback",
+    "execute_native_calibration": "observed_calibration",
+    "execute_native_matched_calibration": "native_matched",
+    "execute_scorer_calibration": "observed_calibration",
+    "execute_selected_case": "selected_case",
+    "execute_selected_case_with_judge": "live_selected_case",
+    "load_selected_case": "selected_case",
+    "prepare_matched_cloud_handoff": "matched_handoff",
+    "prepare_matched_plugin_context": "matched_plugin_context",
+    "prepare_selected_case_context": "skill_context",
+    "screen_plugin_security": "plugin_safety",
+}
+
 
 def __getattr__(name: str) -> object:
     """Load optional evaluation services only when requested."""
-    if name in {"assess_native_matched_pair", "execute_native_matched_calibration"}:
-        from skills_sdk.evaluation import native_matched
-
-        return getattr(native_matched, name)
-    if name in {"PluginExecutionContext", "prepare_matched_plugin_context"}:
-        from skills_sdk.evaluation import matched_plugin_context
-
-        return getattr(matched_plugin_context, name)
-    if name == "check_plugin_quality":
-        from skills_sdk.evaluation.plugin_quality import check_plugin_quality
-
-        return check_plugin_quality
-    if name in {"assess_plugin_pre_execution_safety", "screen_plugin_security"}:
-        from skills_sdk.evaluation import plugin_safety
-
-        return getattr(plugin_safety, name)
-    if name in {
-        "MatchedCaseExecution",
-        "MatchedVariantExecution",
-        "MatchedCompleteProviderAdapter",
-        "MatchedStreamingProviderAdapter",
-        "MatchedProviderAdapter",
-        "MatchedTrialAdapters",
-    }:
-        from skills_sdk.evaluation import matched_admission
-
-        return getattr(matched_admission, name)
-    if name in {"DimensionalJudgeAdapter", "DimensionalJudgeInput", "execute_matched_calibration"}:
-        from skills_sdk.evaluation import matched_calibration
-
-        return getattr(matched_calibration, name)
-    if name in {"execute_matched_cloud", "prepare_matched_cloud_handoff"}:
-        from skills_sdk.evaluation import matched_handoff
-
-        return getattr(matched_handoff, name)
-    if name in {"execute_matched_regression", "execute_matched_cloud_regression"}:
-        from skills_sdk.evaluation import matched_feedback
-
-        return getattr(matched_feedback, name)
-    if name == "execute_matched_lane":
-        from skills_sdk.evaluation.matched_execution import execute_matched_lane
-
-        return execute_matched_lane
-    if name == "assess_matched_pair":
-        from skills_sdk.evaluation.matched_comparison import assess_matched_pair
-
-        return assess_matched_pair
-    if name == "prepare_selected_case_context":
-        from skills_sdk.evaluation.skill_context import prepare_selected_case_context
-
-        return prepare_selected_case_context
-    if name in {
-        "CalibrationProbeExecution",
-        "CalibrationTrialAdapters",
-        "execute_scorer_calibration",
-        "execute_native_calibration",
-    }:
-        from skills_sdk.evaluation import observed_calibration
-
-        return getattr(observed_calibration, name)
-    if name == "check_local_quality":
-        from skills_sdk.evaluation.quality_workflow import check_local_quality
-
-        return check_local_quality
-    if name in {"assess_pre_execution_safety", "SelectedCaseExecutionInput"}:
-        from skills_sdk.evaluation import pre_execution_safety
-
-        return getattr(pre_execution_safety, name)
-    if name in {"ContentReviewDocument", "ContentReviewInput", "OfflineContentReviewAdapter", "execute_content_review"}:
-        from skills_sdk.evaluation import content_review
-
-        return getattr(content_review, name)
-    if name == "assess_scenario_coverage":
-        from skills_sdk.evaluation.coverage import assess_scenario_coverage
-
-        return assess_scenario_coverage
-    if name in {"ScenarioQualityPolicy", "assess_scenario_quality"}:
-        from skills_sdk.evaluation.quality import ScenarioQualityPolicy, assess_scenario_quality
-
-        return {
-            "ScenarioQualityPolicy": ScenarioQualityPolicy,
-            "assess_scenario_quality": assess_scenario_quality,
-        }[name]
-    if name == "assess_scorer_quality":
-        from skills_sdk.evaluation.scorer_quality import assess_scorer_quality
-
-        return assess_scorer_quality
-    if name == "assess_scorer_calibration":
-        from skills_sdk.evaluation.scorer_calibration import assess_scorer_calibration
-
-        return assess_scorer_calibration
-    if name in {
-        "SelectedCaseJudgeAdapter",
-        "SelectedCaseJudgeInput",
-        "execute_selected_case_with_judge",
-    }:
-        from skills_sdk.evaluation.live_selected_case import (
-            SelectedCaseJudgeAdapter,
-            SelectedCaseJudgeInput,
-            execute_selected_case_with_judge,
-        )
-
-        return {
-            "SelectedCaseJudgeAdapter": SelectedCaseJudgeAdapter,
-            "SelectedCaseJudgeInput": SelectedCaseJudgeInput,
-            "execute_selected_case_with_judge": execute_selected_case_with_judge,
-        }[name]
-    if name in {
-        "SelectedCaseDefinition",
-        "SuppliedTextProviderAdapter",
-        "execute_selected_case",
-        "load_selected_case",
-    }:
-        from skills_sdk.evaluation.selected_case import (
-            SelectedCaseDefinition,
-            SuppliedTextProviderAdapter,
-            execute_selected_case,
-            load_selected_case,
-        )
-
-        return {
-            "SelectedCaseDefinition": SelectedCaseDefinition,
-            "SuppliedTextProviderAdapter": SuppliedTextProviderAdapter,
-            "execute_selected_case": execute_selected_case,
-            "load_selected_case": load_selected_case,
-        }[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = _LAZY_EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(import_module(f".{module}", __name__), name)

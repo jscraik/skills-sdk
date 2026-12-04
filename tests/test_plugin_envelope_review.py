@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation, PluginValidationPolicy
+from skills_sdk.models.validation import SkillPackageValidation
 from skills_sdk.validation import validate_plugin_package, verify_plugin_package_validation
 
 REVISION = "1" * 40
@@ -34,99 +36,50 @@ def _fixture(tmp_path: Path) -> Path:
 @pytest.mark.parametrize("form", ["raw", "copy", "construct"])
 @pytest.mark.parametrize("size", ["1", True, "0", False])
 def test_child_sizes_cannot_be_coerced(tmp_path: Path, form: str, size: object) -> None:
-    """Reject malformed nested sizes without weakening valid typed input or recovery."""
+    """Reject malformed nested sizes and preserve valid typed input."""
     root = _fixture(tmp_path)
     good = validate_plugin_package(root, source_revision=REVISION)
     assert good.status == "pass"
-    binding = good.skills[0]
     filename = "empty.txt" if size in ("0", False) else "one.txt"
-    files = tuple(
-        item.model_copy(update={"size_bytes": size}) if item.path == filename else item
-        for item in binding.validation.files
-    )
-    child = binding.model_copy(update={"validation": binding.validation.model_copy(update={"files": files})})
     raw = good.model_dump(mode="json")
-    for item in raw["skills"][0]["validation"]["files"]:
-        if item["path"] == filename:
-            item["size_bytes"] = size
-    if form == "raw":
-        forged = raw
-    elif form == "copy":
-        forged = good.model_copy(update={"skills": (child,)})
-    else:
-        forged = PluginPackageValidation.model_construct(**{**good.__dict__, "skills": (child,)})
-    with pytest.raises(ValueError):
-        PluginPackageValidation.model_validate(forged)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("plugin-package-validation.v1", raw)
-    rejected = verify_plugin_package_validation(root, forged, source_revision=REVISION)
-    assert rejected.status == "blocked" and rejected.findings[0].code == "plugin_evidence_invalid"
-    assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
+    record = next(item for item in raw["skills"][0]["validation"]["files"] if item["path"] == filename)
+    record["size_bytes"] = size
+    typed = _binding_with_wrong_size(good, filename, size)
+    forged = _selected_forgery(good, raw, form, {"skills": (typed,)})
+    _assert_retained_rejected(root, good, raw, forged)
     SchemaRegistry().validate("plugin-package-validation.v1", good.model_dump(mode="json"))
 
 
 @pytest.mark.parametrize("component", ["skills", "mcp.json/nested.txt", "skills/fixture-skill/SKILL.md/nested.txt"])
 @pytest.mark.parametrize("form", ["raw", "copy", "construct"])
 def test_captured_component_kind_cannot_be_cleared(tmp_path: Path, component: str, form: str) -> None:
-    """Keep component blockers that are independently proved by retained paths."""
-    root = tmp_path.resolve() / "plugin"
-    root.mkdir()
-    (root / "plugin.json").write_text(
-        json.dumps({"$schema": PLUGIN_SCHEMA_URI, "name": "fixture-plugin"}), encoding="utf-8"
-    )
-    invalid = root / component
-    invalid.parent.mkdir(parents=True, exist_ok=True)
-    invalid.write_bytes(b"x")
+    """Keep component blockers independently proved by retained paths."""
+    root, invalid = _invalid_component_fixture(tmp_path, component)
     blocked = validate_plugin_package(root, source_revision=REVISION)
-    assert blocked.status == "blocked" and blocked.candidate is not None
-    assert "plugin_component_kind_invalid" in {item.code for item in blocked.findings}
-    assert verify_plugin_package_validation(root, blocked, source_revision=REVISION) == blocked
-    SchemaRegistry().validate("plugin-package-validation.v1", blocked.model_dump(mode="json"))
+    _assert_component_blocked(root, blocked)
     raw = blocked.model_dump(mode="json")
     raw.update(status="pass", findings=[])
-    if form == "raw":
-        forged = raw
-    elif form == "copy":
-        forged = blocked.model_copy(update={"status": "pass", "findings": ()})
-    else:
-        forged = PluginPackageValidation.model_construct(**{**blocked.__dict__, "status": "pass", "findings": ()})
-    with pytest.raises(ValueError):
-        PluginPackageValidation.model_validate(forged)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("plugin-package-validation.v1", raw)
-    rejected = verify_plugin_package_validation(root, forged, source_revision=REVISION)
-    assert rejected.findings[0].code == "plugin_evidence_invalid"
+    forged = _selected_forgery(blocked, raw, form, {"status": "pass", "findings": ()})
+    _assert_retained_rejected(root, blocked, raw, forged)
     invalid.unlink()
     if component != "skills":
         invalid.parent.rmdir()
-    recovered = validate_plugin_package(root, source_revision=REVISION)
-    assert recovered.status == "pass"
-    assert verify_plugin_package_validation(root, recovered, source_revision=REVISION) == recovered
+    _assert_recovered(root, blocked.policy)
 
 
 def test_component_kind_requires_the_specific_blocker_and_preserves_neighbours(tmp_path: Path) -> None:
-    """A different blocker or a warning cannot hide the proven invalid component kind."""
+    """The captured component kind requires its specific blocker."""
     root = _fixture(tmp_path)
     nested = root / "mcp.json" / "nested.txt"
     nested.parent.mkdir()
     nested.write_bytes(b"x")
     blocked = validate_plugin_package(root, source_revision=REVISION)
-    raw = blocked.model_dump(mode="json")
-    raw["findings"][0]["code"] = "unrelated_blocker"
-    with pytest.raises(ValueError):
-        PluginPackageValidation.model_validate(raw)
-    warning = blocked.model_dump(mode="json")["findings"][0]
-    warning["severity"] = "warning"
-    raw["findings"].append(warning)
-    with pytest.raises(ValueError):
-        PluginPackageValidation.model_validate(raw)
+    _reject_replaced_component_finding(blocked)
     nested.unlink()
     nested.parent.rmdir()
     for name in ("skills.txt", "mcp.json.txt"):
         (root / name).write_bytes(b"ordinary resource")
-    recovered = validate_plugin_package(root, source_revision=REVISION)
-    assert recovered.status == "pass"
-    assert verify_plugin_package_validation(root, recovered, source_revision=REVISION) == recovered
+    _assert_recovered(root, blocked.policy)
 
 
 def _forged_result(good: PluginPackageValidation, raw: dict[str, object], form: str) -> object:
@@ -141,6 +94,13 @@ def _forged_result(good: PluginPackageValidation, raw: dict[str, object], form: 
 def _reject_retained(root: Path, good: PluginPackageValidation, raw: dict[str, object], form: str) -> None:
     """Require model, registered schema and verifier rejection plus typed recovery."""
     forged = _forged_result(good, raw, form)
+    _assert_retained_rejected(root, good, raw, forged)
+    SchemaRegistry().validate("plugin-package-validation.v1", good.model_dump(mode="json"))
+
+
+def _assert_retained_rejected(
+    root: Path, good: PluginPackageValidation, raw: dict[str, object], forged: object
+) -> None:
     with pytest.raises(ValueError):
         PluginPackageValidation.model_validate(forged)
     with pytest.raises(ContractError):
@@ -148,7 +108,6 @@ def _reject_retained(root: Path, good: PluginPackageValidation, raw: dict[str, o
     rejected = verify_plugin_package_validation(root, forged, source_revision=REVISION, policy=good.policy)
     assert rejected.status == "blocked" and rejected.findings[0].code == "plugin_evidence_invalid"
     assert verify_plugin_package_validation(root, good, source_revision=REVISION, policy=good.policy) == good
-    SchemaRegistry().validate("plugin-package-validation.v1", good.model_dump(mode="json"))
 
 
 @pytest.mark.parametrize("form", ["raw", "copy", "construct"])
@@ -158,22 +117,14 @@ def _reject_retained(root: Path, good: PluginPackageValidation, raw: dict[str, o
 def test_padded_candidate_identity_is_not_normalised(
     tmp_path: Path, form: str, child: bool, field: str, padding: str
 ) -> None:
-    """Reject whitespace-padded identities before frozen nested models strip them."""
+    """Reject padded identities before shared nested models strip them."""
     root = _fixture(tmp_path)
     good = validate_plugin_package(root, source_revision=REVISION)
     raw = good.model_dump(mode="json")
     candidate = raw["skills"][0]["validation"]["candidate"] if child else raw["candidate"]
     candidate[field] = padding + candidate[field] + padding
     _reject_retained(root, good, raw, form)
-    original = good.skills[0].validation.candidate if child else good.candidate
-    assert original is not None
-    copied = original.model_copy(update={field: candidate[field]})
-    if child:
-        binding = good.skills[0]
-        validation = binding.validation.model_copy(update={"candidate": copied})
-        forged = good.model_copy(update={"skills": (binding.model_copy(update={"validation": validation}),)})
-    else:
-        forged = good.model_copy(update={"candidate": copied})
+    forged = _padded_candidate_copy(good, child, field, candidate[field])
     with pytest.raises(ValueError):
         PluginPackageValidation.model_validate(forged)
 
@@ -181,16 +132,9 @@ def test_padded_candidate_identity_is_not_normalised(
 @pytest.mark.parametrize("form", ["raw", "copy", "construct"])
 @pytest.mark.parametrize("inline", [False, True])
 def test_captured_settings_fallback_cannot_select_none(tmp_path: Path, form: str, inline: bool) -> None:
-    """A captured overlay must be selected or superseded, never silently absent."""
+    """Retain the source of the selected compatibility or inline settings."""
     root = _fixture(tmp_path)
-    overlay = root / ".codex-plugin" / "plugin.json"
-    overlay.parent.mkdir()
-    overlay.write_text("invalid unused overlay" if inline else "{}", encoding="utf-8")
-    if inline:
-        manifest = root / "plugin.json"
-        metadata = json.loads(manifest.read_text(encoding="utf-8"))
-        metadata["extensions"] = {"com.openai": {}}
-        manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    _add_settings_overlay(root, inline)
     good = validate_plugin_package(root, source_revision=REVISION)
     assert good.status == "pass" and good.manifest is not None
     assert good.manifest.openai_settings_source == ("inline" if inline else "compatibility")
@@ -224,30 +168,18 @@ def test_mcp_warning_cannot_be_removed_or_reclassified(tmp_path: Path, form: str
 def test_required_metadata_blocker_cannot_be_hidden(
     tmp_path: Path, form: str, field: str, value: str | None, change: str
 ) -> None:
-    """Retain specific policy failures even when an unrelated issue already blocks."""
+    """Retain specific policy failures even when an unrelated issue blocks."""
     root = _fixture(tmp_path)
-    manifest = root / "plugin.json"
-    metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    if value is not None:
-        metadata[field] = value
-    manifest.write_text(json.dumps(metadata), encoding="utf-8")
     policy = PluginValidationPolicy.model_validate({"require_" + field: True})
+    if value is not None:
+        _set_manifest_fields(root, **{field: value})
     blocked = validate_plugin_package(root, source_revision=REVISION, policy=policy)
-    code = "sdk_plugin_" + field + "_required"
     assert blocked.status == "blocked" and blocked.candidate is not None
     raw = blocked.model_dump(mode="json")
-    finding = next(item for item in raw["findings"] if item["code"] == code)
-    raw["findings"].append({**finding, "code": "unrelated_blocker"})
-    if change == "remove":
-        raw["findings"].remove(finding)
-    else:
-        finding["severity"] = "warning"
+    _hide_blocker(raw, f"sdk_plugin_{field}_required", change)
     _reject_retained(root, blocked, raw, form)
-    metadata[field] = "1.0.0" if field == "version" else "Synthetic description."
-    manifest.write_text(json.dumps(metadata), encoding="utf-8")
-    recovered = validate_plugin_package(root, source_revision=REVISION, policy=policy)
-    assert recovered.status == "pass"
-    assert verify_plugin_package_validation(root, recovered, source_revision=REVISION, policy=policy) == recovered
+    _set_manifest_fields(root, **{field: "1.0.0" if field == "version" else "Synthetic description."})
+    _assert_recovered(root, policy)
 
 
 def test_blocked_child_requires_its_specific_parent_finding(tmp_path: Path) -> None:
@@ -263,22 +195,12 @@ def test_blocked_child_requires_its_specific_parent_finding(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("field", ["sha256", "package_id", "name"])
 def test_child_canonical_string_siblings_reject_copied_padding(tmp_path: Path, field: str) -> None:
-    """Keep nested hashes and parsed child names exact before shared model normalisation."""
+    """Keep nested hashes and parsed child names exact."""
     root = _fixture(tmp_path)
     good = validate_plugin_package(root, source_revision=REVISION)
     binding = good.skills[0]
     raw = good.model_dump(mode="json")
-    child = raw["skills"][0]["validation"]
-    if field == "sha256":
-        child["files"][0][field] = " " + child["files"][0][field] + "\t"
-        files = list(binding.validation.files)
-        files[0] = files[0].model_copy(update={field: child["files"][0][field]})
-        validation = binding.validation.model_copy(update={"files": tuple(files)})
-    else:
-        child["identity"][field] = " " + child["identity"][field] + "\t"
-        assert binding.validation.identity is not None
-        identity = binding.validation.identity.model_copy(update={field: child["identity"][field]})
-        validation = binding.validation.model_copy(update={"identity": identity})
+    validation = _pad_child_field(raw["skills"][0]["validation"], binding.validation, field)
     _reject_retained(root, good, raw, "raw")
     forged = good.model_copy(update={"skills": (binding.model_copy(update={"validation": validation}),)})
     with pytest.raises(ValueError):
@@ -288,25 +210,15 @@ def test_child_canonical_string_siblings_reject_copied_padding(tmp_path: Path, f
 def test_absent_settings_and_descriptive_whitespace_remain_valid(tmp_path: Path) -> None:
     """Preserve optional fields, descriptive whitespace and empty unbound failures."""
     root = _fixture(tmp_path)
-    manifest = root / "plugin.json"
-    metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    metadata.update(description="  Synthetic description.  ", version=" \t ")
-    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    metadata = {"description": "  Synthetic description.  ", "version": " \t "}
+    _set_manifest_fields(root, **metadata)
     good = validate_plugin_package(root, source_revision=REVISION)
     assert good.status == "pass" and good.manifest is not None
     assert good.manifest.description == metadata["description"]
     assert good.manifest.version == metadata["version"]
     assert good.manifest.openai_settings_source == "none"
     assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
-    overlay = root / ".codex-plugin" / "plugin.json"
-    overlay.parent.mkdir()
-    overlay.write_text("malformed selected overlay", encoding="utf-8")
-    blocked = validate_plugin_package(
-        root, source_revision=REVISION, policy=PluginValidationPolicy(require_version=True)
-    )
-    assert blocked.status == "blocked" and blocked.candidate is None and not blocked.files
-    assert PluginPackageValidation.model_validate(blocked) == blocked
-    SchemaRegistry().validate("plugin-package-validation.v1", blocked.model_dump(mode="json"))
+    _assert_malformed_overlay_has_no_capture(root)
 
 
 def test_pre_normalised_shared_identity_remains_canonical(tmp_path: Path) -> None:
@@ -326,19 +238,136 @@ def test_pre_normalised_shared_identity_remains_canonical(tmp_path: Path) -> Non
 @pytest.mark.parametrize("form", ["raw", "copy", "construct"])
 @pytest.mark.parametrize("blocked", [False, True])
 def test_padded_finding_codes_cannot_be_normalised(tmp_path: Path, form: str, blocked: bool) -> None:
-    """Require exact warning and blocker codes before shared finding models strip them."""
+    """Require exact blocker and warning codes at the wire and typed boundaries."""
     root = _fixture(tmp_path)
     (root / "mcp.json").write_bytes(b"unparsed MCP")
-    good = validate_plugin_package(
-        root, source_revision=REVISION, policy=PluginValidationPolicy(require_version=blocked)
-    )
+    policy = PluginValidationPolicy(require_version=blocked)
+    good = validate_plugin_package(root, source_revision=REVISION, policy=policy)
     raw = good.model_dump(mode="json")
     code = "sdk_plugin_version_required" if blocked else "plugin_mcp_not_assessed"
-    finding = next(item for item in raw["findings"] if item["code"] == code)
-    finding["code"] = " " + code + "\t"
+    padded = " " + code + "\t"
+    next(item for item in raw["findings"] if item["code"] == code)["code"] = padded
     _reject_retained(root, good, raw, form)
-    copied = tuple(
-        item.model_copy(update={"code": " " + code + "\t"}) if item.code == code else item for item in good.findings
+    _assert_rejected_finding_copy(good, code, padded)
+
+
+def _binding_with_wrong_size(good: PluginPackageValidation, filename: str, size: object) -> object:
+    binding = good.skills[0]
+    files = tuple(
+        item.model_copy(update={"size_bytes": size}) if item.path == filename else item
+        for item in binding.validation.files
     )
+    return binding.model_copy(update={"validation": binding.validation.model_copy(update={"files": files})})
+
+
+def _selected_forgery(good: PluginPackageValidation, raw: dict[str, Any], form: str, fields: dict[str, Any]) -> object:
+    if form == "raw":
+        return raw
+    if form == "copy":
+        return good.model_copy(update=fields)
+    return PluginPackageValidation.model_construct(**{**good.__dict__, **fields})
+
+
+def _invalid_component_fixture(tmp_path: Path, component: str) -> tuple[Path, Path]:
+    root = tmp_path.resolve() / "plugin"
+    root.mkdir()
+    (root / "plugin.json").write_text(
+        json.dumps({"$schema": PLUGIN_SCHEMA_URI, "name": "fixture-plugin"}), encoding="utf-8"
+    )
+    invalid = root / component
+    invalid.parent.mkdir(parents=True, exist_ok=True)
+    invalid.write_bytes(b"x")
+    return root, invalid
+
+
+def _assert_component_blocked(root: Path, blocked: PluginPackageValidation) -> None:
+    assert blocked.status == "blocked" and blocked.candidate is not None
+    assert "plugin_component_kind_invalid" in {item.code for item in blocked.findings}
+    assert verify_plugin_package_validation(root, blocked, source_revision=REVISION) == blocked
+    SchemaRegistry().validate("plugin-package-validation.v1", blocked.model_dump(mode="json"))
+
+
+def _assert_recovered(root: Path, policy: PluginValidationPolicy) -> None:
+    recovered = validate_plugin_package(root, source_revision=REVISION, policy=policy)
+    assert recovered.status == "pass"
+    assert verify_plugin_package_validation(root, recovered, source_revision=REVISION, policy=policy) == recovered
+
+
+def _reject_replaced_component_finding(blocked: PluginPackageValidation) -> None:
+    raw = blocked.model_dump(mode="json")
+    raw["findings"][0]["code"] = "unrelated_blocker"
+    with pytest.raises(ValueError):
+        PluginPackageValidation.model_validate(raw)
+    warning = blocked.model_dump(mode="json")["findings"][0]
+    warning["severity"] = "warning"
+    raw["findings"].append(warning)
+    with pytest.raises(ValueError):
+        PluginPackageValidation.model_validate(raw)
+
+
+def _padded_candidate_copy(
+    good: PluginPackageValidation, child: bool, field: str, value: str
+) -> PluginPackageValidation:
+    original = good.skills[0].validation.candidate if child else good.candidate
+    assert original is not None
+    copied = original.model_copy(update={field: value})
+    if not child:
+        return good.model_copy(update={"candidate": copied})
+    binding = good.skills[0]
+    validation = binding.validation.model_copy(update={"candidate": copied})
+    return good.model_copy(update={"skills": (binding.model_copy(update={"validation": validation}),)})
+
+
+def _add_settings_overlay(root: Path, inline: bool) -> None:
+    overlay = root / ".codex-plugin" / "plugin.json"
+    overlay.parent.mkdir()
+    overlay.write_text("invalid unused overlay" if inline else "{}", encoding="utf-8")
+    if inline:
+        _set_manifest_fields(root, extensions={"com.openai": {}})
+
+
+def _set_manifest_fields(root: Path, **fields: Any) -> None:
+    manifest = root / "plugin.json"
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    metadata.update(fields)
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+
+
+def _hide_blocker(raw: dict[str, Any], code: str, change: str) -> None:
+    finding = next(item for item in raw["findings"] if item["code"] == code)
+    raw["findings"].append({**finding, "code": "unrelated_blocker"})
+    if change == "remove":
+        raw["findings"].remove(finding)
+    else:
+        finding["severity"] = "warning"
+
+
+def _pad_child_field(raw: dict[str, Any], validation: SkillPackageValidation, field: str) -> SkillPackageValidation:
+    if field == "sha256":
+        record = raw["files"][0]
+        record[field] = " " + record[field] + "\t"
+        first, *remaining = validation.files
+        first = first.model_copy(update={field: record[field]})
+        return validation.model_copy(update={"files": (first, *remaining)})
+    raw["identity"][field] = " " + raw["identity"][field] + "\t"
+    assert validation.identity is not None
+    identity = validation.identity.model_copy(update={field: raw["identity"][field]})
+    return validation.model_copy(update={"identity": identity})
+
+
+def _assert_malformed_overlay_has_no_capture(root: Path) -> None:
+    overlay = root / ".codex-plugin" / "plugin.json"
+    overlay.parent.mkdir()
+    overlay.write_text("malformed selected overlay", encoding="utf-8")
+    blocked = validate_plugin_package(
+        root, source_revision=REVISION, policy=PluginValidationPolicy(require_version=True)
+    )
+    assert blocked.status == "blocked" and blocked.candidate is None and not blocked.files
+    assert PluginPackageValidation.model_validate(blocked) == blocked
+    SchemaRegistry().validate("plugin-package-validation.v1", blocked.model_dump(mode="json"))
+
+
+def _assert_rejected_finding_copy(good: PluginPackageValidation, code: str, padded: str) -> None:
+    copied = tuple(item.model_copy(update={"code": padded}) if item.code == code else item for item in good.findings)
     with pytest.raises(ValueError):
         PluginPackageValidation.model_validate(good.model_copy(update={"findings": copied}))

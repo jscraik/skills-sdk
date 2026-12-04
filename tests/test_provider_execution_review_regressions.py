@@ -21,20 +21,9 @@ def _fixture(name: str) -> dict[str, object]:
 
 
 def _not_reviewed_safety_receipt() -> PackageSafetyEvidenceReceipt:
-    request = _fixture("request-accepted.json")
     return PackageSafetyEvidenceReceipt.model_validate(
         {
-            "schema_version": "package-safety-evidence/v1",
-            "receipt_id": request["package_safety_receipt_id"],
-            "candidate": request["candidate"],
-            "lane": "safety_review",
-            "input_receipt_id": "package-receipt-1234",
-            "package_digest": "a" * 64,
-            "reviewer": {
-                "adapter_id": "review/manual",
-                "adapter_version_or_digest": "v1",
-                "method": "manual_review",
-            },
+            **_review_subject(_fixture("request-accepted.json")),
             "status": "not_reviewed",
             "observed_at": "2026-08-29T09:00:00Z",
             "evidence": [],
@@ -46,6 +35,22 @@ def _not_reviewed_safety_receipt() -> PackageSafetyEvidenceReceipt:
             "admission_performed": False,
         }
     )
+
+
+def _review_subject(request: dict[str, object]) -> dict[str, object]:
+    return {
+        "schema_version": "package-safety-evidence/v1",
+        "receipt_id": request["package_safety_receipt_id"],
+        "candidate": request["candidate"],
+        "lane": "safety_review",
+        "input_receipt_id": "package-receipt-1234",
+        "package_digest": "a" * 64,
+        "reviewer": {
+            "adapter_id": "review/manual",
+            "adapter_version_or_digest": "v1",
+            "method": "manual_review",
+        },
+    }
 
 
 def test_prepared_request_requires_reviewed_no_issue_safety_evidence() -> None:
@@ -118,12 +123,7 @@ def test_top_level_result_serialization_error_drops_secret_bearing_exception_cha
     with pytest.raises(ValidationError) as raised:
         ProviderExecutionResult.model_validate(result)
 
-    error = raised.value
-    assert secret not in str(error)
-    assert secret not in repr(error.errors(include_url=False))
-    assert error.__cause__ is None
-    assert error.__context__ is None
-    assert secret not in "".join(traceback.format_exception(error))
+    _assert_redacted_error(raised.value, secret)
 
 
 def test_nested_result_serialization_error_drops_secret_bearing_exception_chain() -> None:
@@ -140,7 +140,10 @@ def test_nested_result_serialization_error_drops_secret_bearing_exception_chain(
     with pytest.raises(ValidationError) as raised:
         ProviderExecutionResult.model_validate(payload)
 
-    error = raised.value
+    _assert_redacted_error(raised.value, secret)
+
+
+def _assert_redacted_error(error: ValidationError, secret: str) -> None:
     assert secret not in str(error)
     assert secret not in repr(error.errors(include_url=False))
     assert error.__cause__ is None

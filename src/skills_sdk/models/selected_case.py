@@ -38,44 +38,18 @@ class SelectedCaseJudgeEvidence(_ContractModel):
     def candidate_id_must_be_public(cls: type[SelectedCaseJudgeEvidence], value: object) -> object:
         """Revalidate the candidate and require a public package identifier."""
         if isinstance(value, PackageCandidateIdentity):
-            try:
-                value = value.model_dump(mode="json")
-            except PydanticSerializationError:
-                raise ValueError("selected-case judge candidate failed revalidation") from None
+            value = _dump_for_revalidation(value, "selected-case judge candidate failed revalidation")
         if isinstance(value, Mapping):
-            value = dict(value)
-            for field in ("package_id", "source_revision", "content_sha256"):
-                item = value.get(field)
-                if isinstance(item, str) and item != item.strip():
-                    raise ValueError("selected-case judge candidate fields must already be normalized")
-            package_id = value.get("package_id")
-            if isinstance(package_id, str) and not _public_text_is_redaction_safe(package_id):
-                raise ValueError("selected-case judge candidate id must not contain credential-shaped values")
-            candidate = PackageCandidateIdentity.model_validate(value)
-            if not _public_text_is_redaction_safe(candidate.package_id):
-                raise ValueError("selected-case judge candidate id must not contain credential-shaped values")
-            return candidate
+            return _public_candidate(dict(value))
         return value
 
     @field_validator("provider", "judge", mode="before")
     @classmethod
     def provider_identities_must_be_valid(cls: type[SelectedCaseJudgeEvidence], value: object) -> object:
         if isinstance(value, ProviderIdentityV2):
-            try:
-                value = value.model_dump(mode="json")
-            except PydanticSerializationError:
-                raise ValueError("selected-case judge provider identity failed revalidation") from None
+            value = _dump_for_revalidation(value, "selected-case judge provider identity failed revalidation")
         identity = ProviderIdentityV2.model_validate(value)
-        if not all(
-            _public_text_is_redaction_safe(item)
-            for item in (
-                identity.provider_id,
-                identity.model_id,
-                identity.version_or_digest,
-                identity.adapter_id,
-                identity.adapter_version_or_digest,
-            )
-        ):
+        if not _provider_identity_is_public(identity):
             raise ValueError("selected-case judge provider identity contains credential-shaped values")
         return identity
 
@@ -84,9 +58,9 @@ class SelectedCaseJudgeEvidence(_ContractModel):
     def identity_fields_must_already_be_normalized(cls, value: object) -> object:
         """Require selected-case identities to be normalized public strings."""
         values = value if isinstance(value, (list, tuple)) else (value,)
-        if any(isinstance(item, str) and item != item.strip() for item in values):
+        if any(map(_has_surrounding_space, values)):
             raise ValueError("selected-case judge identity fields must already be normalized")
-        if any(isinstance(item, str) and not _public_text_is_redaction_safe(item) for item in values):
+        if any(map(_unsafe_public_text, values)):
             raise ValueError("selected-case judge identity fields must not contain credential-shaped values")
         return value
 
@@ -94,7 +68,7 @@ class SelectedCaseJudgeEvidence(_ContractModel):
     @classmethod
     def digests_must_already_be_normalized(cls, value: object) -> object:
         """Require judge digests without surrounding whitespace."""
-        if isinstance(value, str) and value != value.strip():
+        if _has_surrounding_space(value):
             raise ValueError("selected-case judge digests must already be normalized")
         return value
 
@@ -123,10 +97,55 @@ class SelectedCaseJudgeEvidence(_ContractModel):
         if len(values) != len(set(values)):
             raise ValueError("selected-case judge evidence refs must be unique")
         for value in values:
-            require_portable_relative_path(value)
-            if not _public_text_is_redaction_safe(value):
-                raise ValueError("selected-case judge evidence refs must not contain credential-shaped values")
+            _require_public_evidence_ref(value)
         return values
+
+
+def _require_public_evidence_ref(value: str) -> None:
+    require_portable_relative_path(value)
+    if not _public_text_is_redaction_safe(value):
+        raise ValueError("selected-case judge evidence refs must not contain credential-shaped values")
+
+
+def _dump_for_revalidation(model: PackageCandidateIdentity | ProviderIdentityV2, message: str) -> dict[str, object]:
+    try:
+        return model.model_dump(mode="json")
+    except PydanticSerializationError:
+        raise ValueError(message) from None
+
+
+def _public_candidate(raw: dict[object, object]) -> PackageCandidateIdentity:
+    candidate_fields = ("package_id", "source_revision", "content_sha256")
+    if any(_has_surrounding_space(raw.get(field)) for field in candidate_fields):
+        raise ValueError("selected-case judge candidate fields must already be normalized")
+    _require_public_package_id(raw.get("package_id"))
+    candidate = PackageCandidateIdentity.model_validate(raw)
+    _require_public_package_id(candidate.package_id)
+    return candidate
+
+
+def _require_public_package_id(package_id: object) -> None:
+    if _unsafe_public_text(package_id):
+        raise ValueError("selected-case judge candidate id must not contain credential-shaped values")
+
+
+def _provider_identity_is_public(identity: ProviderIdentityV2) -> bool:
+    names = (
+        identity.provider_id,
+        identity.model_id,
+        identity.version_or_digest,
+        identity.adapter_id,
+        identity.adapter_version_or_digest,
+    )
+    return all(map(_public_text_is_redaction_safe, names))
+
+
+def _has_surrounding_space(value: object) -> bool:
+    return isinstance(value, str) and value != value.strip()
+
+
+def _unsafe_public_text(value: object) -> bool:
+    return isinstance(value, str) and not _public_text_is_redaction_safe(value)
 
 
 __all__ = ["SelectedCaseJudgeEvidence"]

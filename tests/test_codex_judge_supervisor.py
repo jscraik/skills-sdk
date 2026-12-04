@@ -8,8 +8,81 @@ from pathlib import Path
 import pytest
 
 from skills_sdk.core.errors import ContractError
-from skills_sdk.providers import _codex_judge_channel as channel
+from skills_sdk.providers import _codex_judge_supervisor as channel
 from skills_sdk.providers.codex_judge import _run
+
+
+def _fail_second_pipe(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    original = os.pipe
+    allocated: list[int] = []
+
+    def fail_after_first() -> tuple[int, int]:
+        if allocated:
+            raise OSError("controlled pipe allocation failure")
+        pair = original()
+        allocated.extend(pair)
+        return pair
+
+    monkeypatch.setattr(os, "pipe", fail_after_first)
+    return allocated
+
+
+def _write_supervisor_helper(path: Path, imports: str, patch: str) -> Path:
+    path.write_text(
+        f"{imports}\n"
+        f"namespace=runpy.run_path({str(channel._HELPER_PATH)!r})\n"
+        + patch
+        + "namespace['supervise'](int(sys.argv[1]),int(sys.argv[2]),sys.argv[3:])\n"
+    )
+    return path
+
+
+def _delayed_spawn(entered: Path, target_pid: Path) -> str:
+    return (
+        "original=namespace['subprocess'].Popen\n"
+        "def delayed(*args,**kwargs):\n"
+        f" pathlib.Path({str(entered)!r}).write_text('entered')\n"
+        " time.sleep(0.2)\n"
+        " child=original(*args,**kwargs)\n"
+        f" pathlib.Path({str(target_pid)!r}).write_text(str(child.pid))\n"
+        " return child\n"
+        "namespace['subprocess'].Popen=delayed\n"
+    )
+
+
+def _delayed_stop(stopping: Path) -> str:
+    return (
+        "original=namespace['os'].killpg\n"
+        "def delayed(*args):\n"
+        f" pathlib.Path({str(stopping)!r}).write_text('stopping')\n"
+        " time.sleep(0.3);original(*args)\n"
+        "namespace['os'].killpg=delayed\n"
+    )
+
+
+async def _assert_serialized_stop(root: Path, entered: Path, target_pid: Path, escaped: Path) -> None:
+    supervisor = channel.JudgeSupervisor()
+    script = f"import time,pathlib;time.sleep(0.5);pathlib.Path({str(escaped)!r}).write_text('escaped')"
+    process = await supervisor.launch((sys.executable, "-c", script), root)
+    try:
+        await _verify_stop_during_spawn(supervisor, process, entered)
+        assert target_pid.exists()
+        await asyncio.sleep(0.6)
+        assert not escaped.exists(), "target escaped the serialized group stop"
+    finally:
+        supervisor.stop()
+        supervisor.close()
+
+
+async def _verify_stop_during_spawn(
+    supervisor: channel.JudgeSupervisor, process: asyncio.subprocess.Process, entered: Path
+) -> None:
+    async with asyncio.timeout(3):
+        while not entered.exists():
+            await asyncio.sleep(0.01)
+        supervisor.stop()
+        assert await process.wait() == -9
+        await supervisor.verify_stop()
 
 
 def _forbid_parent_signal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,19 +155,10 @@ def test_missing_target_is_a_typed_start_failure(tmp_path: Path) -> None:
 
 
 def test_partial_descriptor_allocation_is_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original = os.pipe
-    allocated: list[int] = []
-
-    def fail_second_pipe() -> tuple[int, int]:
-        if allocated:
-            raise OSError("controlled pipe allocation failure")
-        pair = original()
-        allocated.extend(pair)
-        return pair
-
-    monkeypatch.setattr(os, "pipe", fail_second_pipe)
+    allocated = _fail_second_pipe(monkeypatch)
     with pytest.raises(ContractError) as raised:
         asyncio.run(_run((sys.executable, "-c", "pass"), tmp_path, b"", 3))
+
     assert raised.value.code == "codex_judge_start_failed"
     for descriptor in allocated:
         with pytest.raises(OSError):
@@ -115,81 +179,40 @@ def test_duplicate_trailing_or_truncated_status_cannot_clear(tail: bytes) -> Non
 
 
 def test_stop_during_spawn_is_serialized_with_group_creation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    helper = tmp_path / "slow-supervisor.py"
     entered = tmp_path / "spawn-entered"
     target_pid = tmp_path / "target.pid"
     escaped = tmp_path / "target-completed"
-    helper.write_text(
-        "import runpy,sys,time,pathlib\n"
-        f"namespace=runpy.run_path({str(channel._HELPER_PATH)!r})\n"
-        "original=namespace['subprocess'].Popen\n"
-        "def delayed(*args,**kwargs):\n"
-        f" pathlib.Path({str(entered)!r}).write_text('entered')\n"
-        " time.sleep(0.2)\n"
-        " child=original(*args,**kwargs)\n"
-        f" pathlib.Path({str(target_pid)!r}).write_text(str(child.pid))\n"
-        " return child\n"
-        "namespace['subprocess'].Popen=delayed\n"
-        "namespace['supervise'](int(sys.argv[1]),int(sys.argv[2]),sys.argv[3:])\n"
+    helper = _write_supervisor_helper(
+        tmp_path / "slow-supervisor.py", "import runpy,sys,time,pathlib", _delayed_spawn(entered, target_pid)
     )
     monkeypatch.setattr(channel, "_HELPER_PATH", helper)
     _forbid_parent_signal(monkeypatch)
 
-    async def invoke() -> None:
-        supervisor = channel.JudgeSupervisor()
-        script = f"import time,pathlib;time.sleep(0.5);pathlib.Path({str(escaped)!r}).write_text('escaped')"
-        process = await supervisor.launch((sys.executable, "-c", script), tmp_path)
-        try:
-            async with asyncio.timeout(3):
-                while not entered.exists():
-                    await asyncio.sleep(0.01)
-                supervisor.stop()
-                assert await process.wait() == -9
-                await supervisor.verify_stop()
-            assert target_pid.exists()
-            await asyncio.sleep(0.6)
-            assert not escaped.exists(), "target escaped the serialized group stop"
-        finally:
-            supervisor.stop()
-            supervisor.close()
-
-    asyncio.run(invoke())
+    asyncio.run(_assert_serialized_stop(tmp_path, entered, target_pid, escaped))
 
 
 def test_native_supervisor_denied_termination_is_a_cleanup_blocker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    helper = tmp_path / "denied-supervisor.py"
-    helper.write_text(
-        "import runpy,sys\n"
-        f"namespace=runpy.run_path({str(channel._HELPER_PATH)!r})\n"
-        "def denied(*args): raise PermissionError('controlled denial')\n"
-        "namespace['os'].killpg=denied\n"
-        "namespace['supervise'](int(sys.argv[1]),int(sys.argv[2]),sys.argv[3:])\n"
-    )
+    denial = "def denied(*args): raise PermissionError('controlled denial')\nnamespace['os'].killpg=denied\n"
+    helper = _write_supervisor_helper(tmp_path / "denied-supervisor.py", "import runpy,sys", denial)
     monkeypatch.setattr(channel, "_HELPER_PATH", helper)
     _forbid_parent_signal(monkeypatch)
     with pytest.raises(ContractError) as raised:
         asyncio.run(_run((sys.executable, "-c", "print('complete')"), tmp_path, b"", 3))
+
     assert raised.value.code == "codex_judge_cleanup_failed"
 
 
 def test_stop_frame_cannot_be_followed_by_racing_target_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    helper = tmp_path / "delayed-stop-supervisor.py"
     stopping = tmp_path / "stopping"
-    helper.write_text(
-        "import runpy,sys,time,pathlib\n"
-        f"namespace=runpy.run_path({str(channel._HELPER_PATH)!r})\n"
-        "original=namespace['os'].killpg\n"
-        "def delayed(*args):\n"
-        f" pathlib.Path({str(stopping)!r}).write_text('stopping')\n"
-        " time.sleep(0.3);original(*args)\n"
-        "namespace['os'].killpg=delayed\n"
-        "namespace['supervise'](int(sys.argv[1]),int(sys.argv[2]),sys.argv[3:])\n"
+    helper = _write_supervisor_helper(
+        tmp_path / "delayed-stop-supervisor.py", "import runpy,sys,time,pathlib", _delayed_stop(stopping)
     )
     monkeypatch.setattr(channel, "_HELPER_PATH", helper)
     target = f"import pathlib,time\nwhile not pathlib.Path({str(stopping)!r}).exists(): time.sleep(0.001)"
     with pytest.raises(ContractError) as raised:
         asyncio.run(_run((sys.executable, "-c", target), tmp_path, b"", 0.15))
+
     assert raised.value.code == "codex_judge_timeout"
     assert raised.value.details == ()

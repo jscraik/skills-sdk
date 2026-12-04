@@ -135,8 +135,11 @@ failure or cancellation; child tasks and threads cannot use a parent's cache.
 Both test routes write JUnit results under `test-results/`. CircleCI uploads
 these results to expose per-test timings and failures in its Tests tab. The XML
 includes test file names for timing-based splitting. Test uploads do not enable
-paid test selection or automatic retries. Static sharding retains every test;
-missing, failed, stale or inconsistent shard evidence fails validation.
+paid test selection or automatic retries. Static sharding retains every test.
+Missing, failed, stale or inconsistent shard evidence fails validation.
+The shard verifier permits platform skips only for the test IDs and reasons
+listed in [the shard runner](../scripts/ci_test_shards.py). Unexpected skips
+and expected failures fail validation.
 
 The documentation-only route is
 `bash scripts/validate-docs.sh --base <accepted-base> --head <current-head>`.
@@ -187,8 +190,9 @@ All accepted-main push runs remain full. Documentation proof does not establish
 full behavioural regression, build or installed-entrypoint proof, and must be reported
 as documentation-only rather than as a full aggregate result.
 
-The standards program scans all Python source and tests for public annotations,
-module and function bounds, broad exception handling, global declarations,
+The standards program scans Python source, scripts, tests, and examples for
+public annotations, file and function length, control-flow nesting, cyclomatic
+complexity, broad exception handling, global declarations,
 dependency-direction violations, suppressions, and machine-specific paths. It
 also parses repository TOML, JSON, and workflow YAML; checks exact tool pins,
 immutable full-commit references for third-party actions and reusable
