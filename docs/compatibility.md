@@ -1,65 +1,383 @@
 # Compatibility
 
-Native calibration rejects credential-shaped disabled MCP server names before
-retaining either a passing or blocked plan. The numeric-temperature family and
-provider-owned native parameter schema remain unchanged. The concrete
-`CodexCalibrationJudgeAdapter` fixes its delegate at construction and preserves
-the `delegate` keyword. Calibration admission identifies that delegate before
-dispatch, rejecting aliases through multiple wrappers or a bare delegate.
-Wrapper subclasses are rejected by calibration admission rather than invoking
-overridable ownership code before safety checks. Custom independent adapters
-continue through the existing guarded protocol.
+## At a glance
 
-## Local native calibration recovery candidate
+- **Runtime.** The SDK targets Python 3.12. See the [dependency and platform requirements](#runtime-and-dependency-floor).
+- **Versions.** Add optional fields without changing existing meaning. Changes to required fields, enum values or semantics need a [new schema version](#contract-policy).
+- **Validation.** Packaged JSON Schema checks wire shape. Registered contracts can apply further model checks through [SchemaRegistry](api.md#schema-validation).
+- **Evidence.** A local result proves its own check. Provider execution, publication and installation require [their own candidate-bound evidence](#separate-evidence-lanes).
 
-The proposed native calibration API has separate plan and receipt families.
-Existing `observed-calibration-plan/v1` and `observed-calibration/v1` retain
-numeric-temperature parameters and reject native plans. Native plans reject
-invented sampling controls and bind the rubric digest alongside requested
-settings to the current Codex judge identity. Neither family authenticates its
-provider or authorises promotion. The native family is a local recovery
-candidate pending normal delivery and hosted acceptance; it supplies no live
-generator or native matched integration.
+Use the [contract family details](#contract-family-details) for specific
+schemas and dispatch rules. For adoption, see the
+[managed release target](#plugin-first-and-registry-independent-migration-target)
+and [migration proof](#workflow-migration-proof). For provider work, see
+[calibration contracts](#observed-calibration-contracts),
+[matched evaluation](#matched-evaluation-integration), and the
+[local native calibration candidate](#local-native-calibration-recovery-candidate).
 
-The local [optional Apple FM advisory](fm-advisory.md) adds separate
-`fm-advisory-request/v1` and `fm-advisory/v1` families. These caller-bound
-diagnostics are not acceptance receipts or calibrated judge evidence. No
-existing validation, build, quality, calibration or release contract consumes
-them. Missing declared context skips before provider execution. The public
-model and `SchemaRegistry` enforce semantic state constraints beyond the
-structural wire schemas; existing receipt versions retain their meaning.
+## Runtime and dependency floor
 
-This reference describes accepted contracts and their evidence limits. Issue
-#92's whole-plugin quality additions merged via PR #93 at `93526d6`.
-The optional native judge/settings increment is a separately labelled delivery
-candidate until merged. Broader native calibration/matched additions remain
-preserved and are not accepted or published APIs.
+- Python `>=3.12,<3.13`.
+- Pydantic `>=2.11,<3` for typed contract models.
+- JSON Schema Draft 2020-12 for packaged schemas.
+- The repository's pinned `uv.lock` is the reproducible development toolchain.
+- Filesystem package validation requires descriptor-relative, no-follow
+  traversal support. Unsupported platforms return a typed blocker instead of
+  weakening the symlink and special-file boundary.
 
-The candidate adds `codex-native-judge-parameters/v1` without reinterpreting
-`ScorerJudgeParameters`, observed-calibration, matched or quality contracts.
-Native requested settings do not invent temperature or grant calibration,
-provider authenticity, installation or promotion clearance. Existing plugin
-quality exports remain intact. The optional executable adapter supports POSIX
-process-group ownership only and requires explicit host authority; the portable
-contracts remain independent of a Codex installation.
-Its packaged settings schema and semantic model belong to the integration
-layer and are not registered in portable core's `SchemaRegistry`.
+Filesystem validation hashes one descriptor-captured view and rejects observed
+file or directory changes during traversal. This is a best-effort quiescence
+check for locally controlled source, not a transactional snapshot against a
+privileged concurrent writer. Promotion callers must validate an immutable
+source revision or prepared snapshot when adversarial concurrent mutation is
+in scope.
 
-Contents:
+The host-facing `runtime-copy-comparison/v1` and
+`entrypoint-maintenance-result/v1` JSON families are versioned public result
+contracts with packaged Draft 2020-12 schemas. Additive optional fields require
+a compatible schema update; incompatible shape or meaning changes require a
+new schema version.
 
-- [Portable restore path hardening](#portable-restore-path-hardening)
-- [Plugin-first and registry-independent migration target](#plugin-first-and-registry-independent-migration-target)
-- [Accepted presentation assessment increment](#accepted-presentation-assessment-increment)
-- [Selected-case safety admission](#selected-case-safety-admission)
-- [Local quality composition v2](#local-quality-composition-v2)
-- [Observed calibration contracts](#observed-calibration-contracts)
-- [Matched evaluation integration](#matched-evaluation-integration)
-- [Supplied content-review contracts](#supplied-content-review-contracts)
-- [Runtime and dependency floor](#runtime-and-dependency-floor)
-- [Contract policy](#contract-policy)
-- [Workflow migration proof](#workflow-migration-proof)
-- [Separate evidence lanes](#separate-evidence-lanes)
-- [Tessl to Codex native-plugin compatibility question](#tessl-to-codex-native-plugin-compatibility-question)
+## Separate evidence lanes
+
+The SDK's local contract and schema checks do not prove provider execution,
+runtime installation, Tessl publication, or installed behavior. Those lanes
+must bind the same candidate identity and report their own evidence.
+
+The PR-sweep validators provide portable SDK API and CLI equivalents for two
+Agent-Skills local checks. Source assessment is pinned to Agent-Skills revision
+`532962c65ef0549d16168c0e899c9cb8dc032188`:
+`Skills/agent-ops/pr-green-sweep/scripts/validate_recurring_findings.py` and
+`Infrastructure/scripts/validation-and-linting/validate_pr_sweep_dirty_closeout.py`.
+The source recurring-finding test family
+`Infrastructure/tests/test_pr_green_sweep_recurring_findings.py` passed 12 cases
+using the SDK test interpreter with bytecode and pytest cache writes disabled.
+On one disposable Git fixture, the source and SDK dirty-closeout CLIs both
+returned pass for clean, fail with `primary_worktree_dirty` for a modified
+tracked file, then pass after restoration. SDK regression fixtures separately
+cover the recurring guardrail's accepted, rejected, and corrected forms.
+This is bounded source-parity evidence, not consumer cutover or full PR-sweep
+workflow equivalence.
+
+The recurring validator retains the source ledger's schema version and
+three-occurrence guardrail semantics. The dirty validator retains the
+distinction between ledgered dirt and a clean checkout. Deliberate differences:
+the SDK requires an explicit repository root, returns versioned portable
+results with exit `2` for rejected or blocked input instead of the source
+scripts' exit `1`, redacts host paths and untrusted values, and blocks unsafe
+Git status inspection rather than executing configured helpers. It does not
+run the source environment wrapper, hosted PR review, readiness receipt,
+thread resolution, merge, or cleanup. Installing and repointing the consumer
+skill remains separate cutover proof.
+
+## Contract policy
+
+Every versioned Pydantic model carries a `schema_version` where the contract
+defines one. The `package-identity.v1`, `package-source.v1`, and
+`package-owner.v1` JSON schemas intentionally accept the bare wire shape
+without that envelope field.
+`receipt-base.v1` requires `schema_version` and is not a bare-shape exception.
+Use the corresponding model dump when a versioned payload is required. Unknown
+model fields are rejected, portable paths are validated at the boundary, and
+candidate-bound evidence keeps source revision and content digest together. A
+validation failure is an explicit blocker; there is no waiver or suppression
+path.
+
+Within the `0.1.x` line, compatible additions may add optional data without
+changing the meaning of existing fields. Changing required fields, enum
+values, semantic invariants, or schema meaning requires a new schema version,
+updated fixtures, and a compatibility note. Tests and the generated schemas
+are the executable compatibility proof.
+
+### Contract family details
+
+`package-archive-verification/v1` is an additive, read-only verification
+result. It binds ZIP payloads to their manifest and candidate, with optional
+archive-digest and package-receipt/v2 comparisons; it does not establish
+installation or publication. Stored and DEFLATE entries are supported;
+BZIP2, LZMA, and other methods are rejected before payload reads to preserve
+bounded decompression. Malformed ZIP data returns typed blockers.
+Manifest bytes must match the advertised length and satisfy the packaged
+manifest schema before model conversion. Local and central compression headers
+must agree. Fixed-size reads support large integer policy limits without
+passing those limits directly to platform-sized read arguments.
+EOCD-like bytes in ZIP comments are handled after locating a unique nonempty
+central directory; competing nonempty directories fail closed. Only the
+in-memory parser view omits the comment; the archive digest
+still covers all original bytes, and the source archive is not changed.
+Validate this family with `PackageArchiveVerificationReceipt` or
+`SchemaRegistry` using `package-archive-verification.v1`. The generic
+`parse_receipt` dispatcher intentionally returns `unsupported_receipt_family`
+for it. Existing package-receipt/v1 and v2 parsing is unchanged.
+
+`skill-package-intake/v1` and `skill-package-intake-context/v1` are additive
+contracts for read-only normalization and its caller-supplied context. They
+do not reinterpret existing package, intake-decision, or receipt families.
+`SchemaRegistry` validates them using `skill-package-intake.v1` and
+`skill-package-intake-context.v1`, including their model-level invariants.
+Neither belongs to generic `parse_receipt` dispatch: context payloads and both
+normalized and blocked intake receipts fail with `unsupported_receipt_family`.
+Use the intake models or registry directly; normalization is not admission,
+installation, or publication evidence. Existing supported generic receipts
+retain their dispatch behavior.
+
+Intake rejects repository locators outside the documented `owner/repository`
+slug form and rejects non-boolean raw checks before coercion. Prevalidated
+shared check models retain their current values; intake cannot recover their
+original inputs. Blocked receipts with a retained validation identity must bind
+that identity to their candidate. These intake-local invariants do not change
+the shared package, check, or validation contracts.
+
+Intake receipt construction revalidates nested typed evidence, including
+models inside mappings or sequences, just as it validates raw payloads.
+Preconstructed shared models do not bypass their field constraints at this
+receipt boundary; shared model configuration remains unchanged.
+Evidence sequences use lists or tuples. Other iterable inputs, including
+iterators and deques, are rejected rather than passed to nested coercion.
+Cycles and nesting beyond the registry's 100-level JSON boundary fail validation;
+repeated references without cycles remain valid. Intake always requires a
+valid source revision, so even blocked intake retains its resolved candidate
+and decision. Shared validation may still return an unresolved candidate for
+an invalid revision; such a result cannot become an intake receipt.
+Top-level intake context and receipt instances are revalidated on entry too;
+passing a preconstructed instance does not bypass these intake constraints.
+The generated intake schemas enforce the same repository slug grammar,
+including rejection of trailing newlines. `build_intake_decision` revalidates
+typed candidate and check inputs before projecting a decision; forged shared
+instances cannot bypass the intake boundary or coerce non-boolean checks.
+Repository slugs are checked before whitespace stripping or byte decoding;
+direct model and service callers cannot normalize invalid raw locators.
+
+The local archive-source repair adds `archive-source-snapshot/v1`,
+`archive-source-provenance/v1`, `archive-package-source/v1`,
+`normalized-package/v3`, `skill-package-intake-context/v3`,
+`skill-package-intake/v3`, `local-check-request/v4`, `local-check/v4`,
+`plugin-quality-request/v3` and `plugin-quality/v3`. Unknown upstream release
+identity stays null; old saved-release and repository contracts reject these
+new shapes. The archive source reuses maintained read-only callers and does not
+grant admission, provider, registry or installation authority. The repair
+requires its own schema, focused, full-validation and delivery proof.
+
+The saved-release candidate preserves those v1 restrictions. It adds
+`saved-release-snapshot/v1`, `saved-release-provenance/v1`,
+`saved-release-package-source/v1`, `normalized-package/v2`,
+`skill-package-intake-context/v2` and `skill-package-intake/v2`. Nested quality
+contracts use `local-check-request/v3`, `local-check/v3`,
+`plugin-quality-request/v2` and `plugin-quality/v2`; older families reject the
+new shapes. No candidate identity or original repository-backed context is
+reinterpreted. Source locators remain locators, never fabricated repository
+slugs. A saved-source snapshot revision is not automatically a Git commit. A
+selected saved-release or recovery child path must equal
+`skills/<candidate.package_id>`; sibling-path claims never identify the selected
+candidate and fail semantic validation before normalized provenance is emitted.
+
+The maintained quality caller dispatches only explicit versions and preserves
+first-stop ordering, raw boolean checks, owner-text screening and read-only
+source recapture. Local descriptor fingerprints detect inconsistent changes;
+recomputing one does not authenticate a release or refresh external evidence.
+Callers still own independently obtained provenance, rights and remote
+freshness. A source or mode change invalidates the affected binding. New schemas
+advertise required `SchemaRegistry.validate` semantic checks; structural schema
+validation alone cannot establish those comparisons or any live acceptance.
+
+`package-inventory/v2` and `package-inventory-set/v2` add the explicit
+`needs_review` value decision for candidates whose value evidence is still
+blocked. The corresponding `v1` models and schemas remain unchanged and reject
+that value. Consumers may continue reading `v1`; producers that need the
+pending-review state must emit the matching `v2` record or set envelope.
+
+`package-receipt/v1` remains valid with its historical opaque
+`package_digest`: consumers may validate its shape and receipt invariants, but
+must not infer that the digest covers the embedded manifest. Builders now emit
+`package-receipt/v2`, which preserves the v1 fields and additionally requires
+`package_digest` to equal the SHA-256 digest of the canonical JSON manifest.
+Manifest file roles are validated against canonical paths for both receipt
+versions. Built v2 receipts also require literal `SKILL.md` and require each
+provenance source to identify a manifested file. These model-level checks reject
+contradictory evidence while preserving v1's historical provenance and digest
+semantics. Hardening independently checks literal included paths.
+The generic receipt parser accepts both versions. Producers that require
+manifest binding must emit v2; consumers may continue reading v1 while they
+migrate without changing v1 semantics.
+
+`scenario-observation/v1`, `scenario-case-result/v1`, and
+`evaluation-receipt/v1` add a deterministic local evaluation boundary without
+changing `scenario-set/v1` or `scorer-profile/v1`. The evaluator accepts only
+deterministic scorer profiles and currently decides only `expected_signal`
+oracles. Other scorer and oracle types remain valid declarations but require a
+separate adapter and produce a typed blocker in the local service.
+
+The explicit v2 evaluation family adds `scenario-set/v2`,
+`scenario-observation/v2`, `scenario-case-result/v2`, and
+`evaluation-receipt/v2`. V2 observations require the hardened, redaction-safe
+`provider-identity/v2`; completed receipts bind one provider across every case
+result. Provider identity v2 accepts provider-native slash-separated model IDs
+while rejecting URI-scheme-bearing model IDs, empty path segments, and the
+expanded credential-component set. `provider-identity/v1` retains its original
+field grammar, credential screening, model behavior, and schema bytes;
+provider-bearing v2 evaluation payloads reject a v1 identity instead of
+reinterpreting it. V2 exact-match cases compare only
+`expected_output_sha256` with the observation's `output_sha256`. A missing
+expected digest returns the typed `exact_match_digest_required` blocker,
+structured oracles remain blocked, and no raw output is accepted or retained.
+Generic receipt parsing dispatches both evaluation receipt versions without
+changing their payload meaning.
+
+Selected-case orchestration reuses the existing v2 scenario, observation,
+provider, and evaluation receipt families without changing their wire shape.
+The additive `execute_selected_case_with_judge` Python API preserves the
+existing supplied-evidence route while allowing a host-injected provider call
+to finish before a host-injected judge sees its actual output. Both routes
+produce the same v2 receipt family; neither turns a logical judge-result
+reference into verified persisted content or proves a live provider when a
+supplied-text adapter is injected.
+Package-local case categories `edge` and `negative` project to the existing v2
+`boundary` category only inside this loader. Requested modes must already be
+declared by the selected case. Semantic assertion results remain external judge
+evidence and require portable references plus matching candidate, scenario set,
+case, provider, output, full assertion-contract, judge-adapter, and judge-result
+digest identities; the SDK does not reinterpret textual keyword presence as
+semantic proof. Deterministic text assertions are evaluated locally over the
+private adapter output and are not retained as raw output.
+
+The v1 models, schemas, fixtures, registry names, parser dispatch, and
+`evaluate_scenario_set` semantics remain unchanged. In particular, v1
+`exact_match` remains an `unsupported_oracle` outcome; callers must opt into
+the v2 types and evaluator rather than placing v2 fields in a v1 payload.
+
+Generic receipt parsing is fail-closed by wire version. Only explicitly
+registered receipt families are accepted; a structurally base-compatible
+future or foreign family is not treated as `receipt-base/v1`. Unknown families
+return `unsupported_receipt_family`, while missing or non-string versions
+return `invalid_receipt_schema_version`. This routing rule does not change the
+payload meaning, candidate matching, or immutable generic representation of
+any supported v1 or v2 receipt.
+
+`scenario-quality/v1` is an additive registry-only receipt family. Validate it
+with `ScenarioQualityReceipt` or `SchemaRegistry`; generic `parse_receipt`
+intentionally returns `unsupported_receipt_family`. Version 1 fixes its portable
+release policy at five to ten total cases with a target of eight, one
+pressure-or-regression case, and one negative-or-edge case. The generated Draft
+2020-12 schema and Pydantic model enforce identical policy evidence. Existing
+generic receipt dispatch remains unchanged.
+
+`scenario-quality/v2` is an opt-in registry-only family with an explicit
+active release-set selector and exactly ten selected cases. It requires
+`effective_policy` on the wire, including in blocked receipts, so consumers
+can inspect the applied 10/10/10 budget rather than infer it from a model
+default. All five `effective_policy` fields are required on the wire.
+Additional YAML cases and nonselected historical release sets remain
+source material, not active cases; Markdown fixtures are not imported
+automatically. The v1 policy, schema, and default CLI behavior remain
+unchanged, and generic `parse_receipt` still rejects both scenario-quality
+versions as unsupported receipt families.
+
+`registry-identity/v1` and `registry-preparation/v1` are additive contracts.
+Registry identity fields reject credential-shaped values at component
+boundaries while permitting ordinary identifiers that merely contain similar
+text. A prepared receipt requires a built `package-receipt/v2`, a matching
+package-hardening receipt, matching package/version identity, immutable
+manifest and hardening digests, and portable unique evidence paths. The generic
+receipt parser dispatches the new receipt without changing package v1/v2 or
+evaluation v1/v2 semantics. Unknown receipt families continue to fail closed.
+Blocked preparation binds non-path or credential-shaped hardening evidence by
+SHA-256 separately from portable `evidence_refs`, so valid hardening inputs are
+neither silently discarded nor exposed or reinterpreted as filesystem paths.
+Registry public text shares lifecycle screening for generic secret assignments,
+private-key markers, JWTs, file URIs, machine paths, and control-whitespace
+assignment forms. Unsafe source blocker text is replaced by fixed metadata and
+retained only through `source_blocker_sha256`.
+This contract records local preparation only; a future publication adapter must
+produce separate registry evidence and bind the same candidate identity.
+
+`package-safety-evidence/v1` is additive and does not reinterpret
+`risk-classification/v1`, `security-screening/v1`, `package-hardening/v1`, or
+any existing receipt family. Its four states are explicit: `not_reviewed`,
+`reviewed_no_issue`, `issue_found`, and `metadata_insufficient`. Callers must
+not translate a scanner `pass`, an empty finding list, or a skipped review
+into `reviewed_no_issue` without the required digest-bound evidence. Generic
+receipt parsing exposes `reviewed_no_issue` as `pass` and the remaining states
+as `blocked`, while retaining the original state as `artifact_status`.
+Unknown future safety families fail closed. The contract contains no generic
+`safe` boolean and does not decide rights, admission, runtime behavior, or
+publication.
+
+`provider-execution-request/v1` and `provider-execution-result/v1` are
+additive, secret-free adapter-envelope contracts. They require
+`provider-identity/v2` and bind the exact candidate, scenario case, provider,
+and digest-only request or result evidence. A prepared request does not prove
+authorization or execution. A completed result is an adapter-supplied
+observation, not an evaluation pass, safety or quality decision, billing
+record, future availability claim, or general success statement. These
+families are deliberately absent from generic receipt dispatch, so older
+receipt payloads and unknown-family failure behavior remain unchanged.
+Optional non-null replay provenance requires the prior result ID and the
+SHA-256 of its complete canonical JSON envelope together; self-references fail semantic
+validation. Direct Draft validation enforces the all-or-none field shape, and
+`SchemaRegistry` applies the cross-field self-reference invariant.
+
+`provider-call-adapter/v1` and `provider-call-result/v1` are additive offline
+orchestration contracts in the `0.1.x` line. They do not change
+`provider-identity/v2` or either provider-execution `/v1` envelope. The public
+`skills_sdk.providers.execute_provider_call` service accepts only a prepared,
+digest-bound request and an injected descriptor matching that request. The
+selected pilot supports `response_generation` in complete or pull-driven
+stream mode, preserves complete output outside public model serialization, and
+performs zero automatic retries. Expected provider and adapter failures use
+typed terminal evidence; contract violations raise `ContractError`, and caller
+cancellation is not converted into a provider result. Passing offline
+conformance does not prove a real provider outcome, supported provider, billing
+accuracy, release, registry state, runtime state, or consumer compatibility.
+
+Provider-call resource hardening leaves both public `/v1` wire schemas
+unchanged. Stream batches now require an exact tuple whose configured length is
+checked without copying. Complete, stream-terminal, and typed-failure metadata
+is rejected before receipt construction when it exceeds 256 evidence
+references, 4,096 UTF-8 bytes for one metadata string, or 65,536 canonical JSON
+bytes in aggregate. Previously accepted oversized adapter metadata is an
+intentional contract violation; ordinary bounded evidence, usage, cost, and
+failure observations retain their existing result shapes and error semantics.
+
+`runtime-lock/v1` and `install-plan/v1` are additive schema families. They are
+registered for structural and Pydantic semantic validation but are not generic
+receipts: generic receipt parsing must not reinterpret intended runtime state
+or a non-mutating plan as evidence that installation occurred. Later host
+adapter apply, rollback, discovery, activation, and outcome families must use
+new explicit schema versions rather than changing these v1 meanings.
+
+The additive `installation-result/v1`, `rollback-journal/v1`,
+`rollback-outcome/v1`, `discovery-observation/v1`,
+`activation-observation/v1`, and `runtime-outcome/v1` families record distinct
+adapter observations without changing runtime-lock or install-plan semantics.
+Generic receipt parsing recognizes only the five receipt-shaped result and
+observation families; rollback journals remain typed supporting evidence.
+Draft 2020-12 enforces structural, state, public-text, and portable-path rules.
+Portable paths reject Unicode control and format characters (Cc and Cf),
+including terminal escapes and bidirectional formatting controls. Packaged
+schemas and Python validation enforce the same restriction except for the
+byte-frozen `scenario-observation/v1`, `scenario-case-result/v1` and
+`evaluation-receipt/v1` standalone schemas. Those three retain historical
+structural acceptance; current Python models and `SchemaRegistry` still reject
+control-bearing paths. A legacy schema pass alone does not establish runtime
+acceptance. Their v2 schemas enforce the stricter rule. Printable Unicode paths,
+receipt fields and candidate binding remain supported.
+Cross-object equality and digest binding require the named Pydantic
+`validate_against_*` method and are declared in schema semantic-validator
+metadata rather than being silently approximated.
+Optional provider-result and evaluation-receipt pairs in `runtime-outcome/v1`
+likewise require their dedicated `validate_against_*` methods; pair completeness
+is structural metadata, not proof that the referenced object was supplied.
+Installation results include the planned operation so standalone consumers
+cannot interpret a mutating `no_change` observation as successful evidence.
+Digest equality across sibling fields remains part of Pydantic and registry
+semantic validation because Draft 2020-12 cannot compare arbitrary values.
+The five generic-receipt families require their version-specific `lane` on the
+wire. Rollback outcome mutation state must match whether the bound journal has
+an applied mutation for every status. `rollback_failed` and `indeterminate`
+may therefore truthfully report either mutation state, but only when it agrees
+with the journal; `blocked` remains non-mutating and `rolled_back` requires an
+applied mutation with every journal entry applied. Generic parsing keeps a
+rolled-back outcome blocked because rollback is not an installed success.
 
 ## Portable restore path hardening
 
@@ -418,336 +736,6 @@ Foundry, Codex, Tessl, and any local runtime filesystem. Host adapters and
 providers consume the contracts through explicit boundaries; they are not
 implicit dependencies of the core package.
 
-## Runtime and dependency floor
-
-- Python `>=3.12,<3.13`.
-- Pydantic `>=2.11,<3` for typed contract models.
-- JSON Schema Draft 2020-12 for packaged schemas.
-- The repository's pinned `uv.lock` is the reproducible development toolchain.
-- Filesystem package validation requires descriptor-relative, no-follow
-  traversal support. Unsupported platforms return a typed blocker instead of
-  weakening the symlink and special-file boundary.
-
-Filesystem validation hashes one descriptor-captured view and rejects observed
-file or directory changes during traversal. This is a best-effort quiescence
-check for locally controlled source, not a transactional snapshot against a
-privileged concurrent writer. Promotion callers must validate an immutable
-source revision or prepared snapshot when adversarial concurrent mutation is
-in scope.
-
-The host-facing `runtime-copy-comparison/v1` and
-`entrypoint-maintenance-result/v1` JSON families are versioned public result
-contracts with packaged Draft 2020-12 schemas. Additive optional fields require
-a compatible schema update; incompatible shape or meaning changes require a
-new schema version.
-
-## Contract policy
-
-`package-archive-verification/v1` is an additive, read-only verification
-result. It binds ZIP payloads to their manifest and candidate, with optional
-archive-digest and package-receipt/v2 comparisons; it does not establish
-installation or publication. Stored and DEFLATE entries are supported;
-BZIP2, LZMA, and other methods are rejected before payload reads to preserve
-bounded decompression. Malformed ZIP data returns typed blockers.
-Manifest bytes must match the advertised length and satisfy the packaged
-manifest schema before model conversion. Local and central compression headers
-must agree. Fixed-size reads support large integer policy limits without
-passing those limits directly to platform-sized read arguments.
-EOCD-like bytes in ZIP comments are handled after locating a unique nonempty
-central directory; competing nonempty directories fail closed. Only the
-in-memory parser view omits the comment; the archive digest
-still covers all original bytes, and the source archive is not changed.
-Validate this family with `PackageArchiveVerificationReceipt` or
-`SchemaRegistry` using `package-archive-verification.v1`. The generic
-`parse_receipt` dispatcher intentionally returns `unsupported_receipt_family`
-for it. Existing package-receipt/v1 and v2 parsing is unchanged.
-
-Every versioned Pydantic model carries a `schema_version` where the contract
-defines one. The `package-identity.v1`, `package-source.v1`, and
-`package-owner.v1` JSON schemas intentionally accept the bare wire shape
-without that envelope field.
-`receipt-base.v1` requires `schema_version` and is not a bare-shape exception.
-Use the corresponding model dump when a versioned payload is required. Unknown
-model fields are rejected, portable paths are validated at the boundary, and
-candidate-bound evidence keeps source revision and content digest together. A
-validation failure is an explicit blocker; there is no waiver or suppression
-path.
-
-Within the `0.1.x` line, compatible additions may add optional data without
-changing the meaning of existing fields. Changing required fields, enum
-values, semantic invariants, or schema meaning requires a new schema version,
-updated fixtures, and a compatibility note. Tests and the generated schemas
-are the executable compatibility proof.
-
-`skill-package-intake/v1` and `skill-package-intake-context/v1` are additive
-contracts for read-only normalization and its caller-supplied context. They
-do not reinterpret existing package, intake-decision, or receipt families.
-`SchemaRegistry` validates them using `skill-package-intake.v1` and
-`skill-package-intake-context.v1`, including their model-level invariants.
-Neither belongs to generic `parse_receipt` dispatch: context payloads and both
-normalized and blocked intake receipts fail with `unsupported_receipt_family`.
-Use the intake models or registry directly; normalization is not admission,
-installation, or publication evidence. Existing supported generic receipts
-retain their dispatch behavior.
-
-Intake rejects repository locators outside the documented `owner/repository`
-slug form and rejects non-boolean raw checks before coercion. Prevalidated
-shared check models retain their current values; intake cannot recover their
-original inputs. Blocked receipts with a retained validation identity must bind
-that identity to their candidate. These intake-local invariants do not change
-the shared package, check, or validation contracts.
-
-Intake receipt construction revalidates nested typed evidence, including
-models inside mappings or sequences, just as it validates raw payloads.
-Preconstructed shared models do not bypass their field constraints at this
-receipt boundary; shared model configuration remains unchanged.
-Evidence sequences use lists or tuples. Other iterable inputs, including
-iterators and deques, are rejected rather than passed to nested coercion.
-Cycles and nesting beyond the registry's 100-level JSON boundary fail validation;
-repeated references without cycles remain valid. Intake always requires a
-valid source revision, so even blocked intake retains its resolved candidate
-and decision. Shared validation may still return an unresolved candidate for
-an invalid revision; such a result cannot become an intake receipt.
-Top-level intake context and receipt instances are revalidated on entry too;
-passing a preconstructed instance does not bypass these intake constraints.
-The generated intake schemas enforce the same repository slug grammar,
-including rejection of trailing newlines. `build_intake_decision` revalidates
-typed candidate and check inputs before projecting a decision; forged shared
-instances cannot bypass the intake boundary or coerce non-boolean checks.
-Repository slugs are checked before whitespace stripping or byte decoding;
-direct model and service callers cannot normalize invalid raw locators.
-
-The local archive-source repair adds `archive-source-snapshot/v1`,
-`archive-source-provenance/v1`, `archive-package-source/v1`,
-`normalized-package/v3`, `skill-package-intake-context/v3`,
-`skill-package-intake/v3`, `local-check-request/v4`, `local-check/v4`,
-`plugin-quality-request/v3` and `plugin-quality/v3`. Unknown upstream release
-identity stays null; old saved-release and repository contracts reject these
-new shapes. The archive source reuses maintained read-only callers and does not
-grant admission, provider, registry or installation authority. The repair
-requires its own schema, focused, full-validation and delivery proof.
-
-The saved-release candidate preserves those v1 restrictions. It adds
-`saved-release-snapshot/v1`, `saved-release-provenance/v1`,
-`saved-release-package-source/v1`, `normalized-package/v2`,
-`skill-package-intake-context/v2` and `skill-package-intake/v2`. Nested quality
-contracts use `local-check-request/v3`, `local-check/v3`,
-`plugin-quality-request/v2` and `plugin-quality/v2`; older families reject the
-new shapes. No candidate identity or original repository-backed context is
-reinterpreted. Source locators remain locators, never fabricated repository
-slugs. A saved-source snapshot revision is not automatically a Git commit. A
-selected saved-release or recovery child path must equal
-`skills/<candidate.package_id>`; sibling-path claims never identify the selected
-candidate and fail semantic validation before normalized provenance is emitted.
-
-The maintained quality caller dispatches only explicit versions and preserves
-first-stop ordering, raw boolean checks, owner-text screening and read-only
-source recapture. Local descriptor fingerprints detect inconsistent changes;
-recomputing one does not authenticate a release or refresh external evidence.
-Callers still own independently obtained provenance, rights and remote
-freshness. A source or mode change invalidates the affected binding. New schemas
-advertise required `SchemaRegistry.validate` semantic checks; structural schema
-validation alone cannot establish those comparisons or any live acceptance.
-
-`package-inventory/v2` and `package-inventory-set/v2` add the explicit
-`needs_review` value decision for candidates whose value evidence is still
-blocked. The corresponding `v1` models and schemas remain unchanged and reject
-that value. Consumers may continue reading `v1`; producers that need the
-pending-review state must emit the matching `v2` record or set envelope.
-
-`package-receipt/v1` remains valid with its historical opaque
-`package_digest`: consumers may validate its shape and receipt invariants, but
-must not infer that the digest covers the embedded manifest. Builders now emit
-`package-receipt/v2`, which preserves the v1 fields and additionally requires
-`package_digest` to equal the SHA-256 digest of the canonical JSON manifest.
-Manifest file roles are validated against canonical paths for both receipt
-versions. Built v2 receipts also require literal `SKILL.md` and require each
-provenance source to identify a manifested file. These model-level checks reject
-contradictory evidence while preserving v1's historical provenance and digest
-semantics. Hardening independently checks literal included paths.
-The generic receipt parser accepts both versions. Producers that require
-manifest binding must emit v2; consumers may continue reading v1 while they
-migrate without changing v1 semantics.
-
-`scenario-observation/v1`, `scenario-case-result/v1`, and
-`evaluation-receipt/v1` add a deterministic local evaluation boundary without
-changing `scenario-set/v1` or `scorer-profile/v1`. The evaluator accepts only
-deterministic scorer profiles and currently decides only `expected_signal`
-oracles. Other scorer and oracle types remain valid declarations but require a
-separate adapter and produce a typed blocker in the local service.
-
-The explicit v2 evaluation family adds `scenario-set/v2`,
-`scenario-observation/v2`, `scenario-case-result/v2`, and
-`evaluation-receipt/v2`. V2 observations require the hardened, redaction-safe
-`provider-identity/v2`; completed receipts bind one provider across every case
-result. Provider identity v2 accepts provider-native slash-separated model IDs
-while rejecting URI-scheme-bearing model IDs, empty path segments, and the
-expanded credential-component set. `provider-identity/v1` retains its original
-field grammar, credential screening, model behavior, and schema bytes;
-provider-bearing v2 evaluation payloads reject a v1 identity instead of
-reinterpreting it. V2 exact-match cases compare only
-`expected_output_sha256` with the observation's `output_sha256`. A missing
-expected digest returns the typed `exact_match_digest_required` blocker,
-structured oracles remain blocked, and no raw output is accepted or retained.
-Generic receipt parsing dispatches both evaluation receipt versions without
-changing their payload meaning.
-
-Selected-case orchestration reuses the existing v2 scenario, observation,
-provider, and evaluation receipt families without changing their wire shape.
-The additive `execute_selected_case_with_judge` Python API preserves the
-existing supplied-evidence route while allowing a host-injected provider call
-to finish before a host-injected judge sees its actual output. Both routes
-produce the same v2 receipt family; neither turns a logical judge-result
-reference into verified persisted content or proves a live provider when a
-supplied-text adapter is injected.
-Package-local case categories `edge` and `negative` project to the existing v2
-`boundary` category only inside this loader. Requested modes must already be
-declared by the selected case. Semantic assertion results remain external judge
-evidence and require portable references plus matching candidate, scenario set,
-case, provider, output, full assertion-contract, judge-adapter, and judge-result
-digest identities; the SDK does not reinterpret textual keyword presence as
-semantic proof. Deterministic text assertions are evaluated locally over the
-private adapter output and are not retained as raw output.
-
-The v1 models, schemas, fixtures, registry names, parser dispatch, and
-`evaluate_scenario_set` semantics remain unchanged. In particular, v1
-`exact_match` remains an `unsupported_oracle` outcome; callers must opt into
-the v2 types and evaluator rather than placing v2 fields in a v1 payload.
-
-Generic receipt parsing is fail-closed by wire version. Only explicitly
-registered receipt families are accepted; a structurally base-compatible
-future or foreign family is not treated as `receipt-base/v1`. Unknown families
-return `unsupported_receipt_family`, while missing or non-string versions
-return `invalid_receipt_schema_version`. This routing rule does not change the
-payload meaning, candidate matching, or immutable generic representation of
-any supported v1 or v2 receipt.
-
-`scenario-quality/v1` is an additive registry-only receipt family. Validate it
-with `ScenarioQualityReceipt` or `SchemaRegistry`; generic `parse_receipt`
-intentionally returns `unsupported_receipt_family`. Version 1 fixes its portable
-release policy at five to ten total cases with a target of eight, one
-pressure-or-regression case, and one negative-or-edge case. The generated Draft
-2020-12 schema and Pydantic model enforce identical policy evidence. Existing
-generic receipt dispatch remains unchanged.
-
-`scenario-quality/v2` is an opt-in registry-only family with an explicit
-active release-set selector and exactly ten selected cases. It requires
-`effective_policy` on the wire, including in blocked receipts, so consumers
-can inspect the applied 10/10/10 budget rather than infer it from a model
-default. All five `effective_policy` fields are required on the wire.
-Additional YAML cases and nonselected historical release sets remain
-source material, not active cases; Markdown fixtures are not imported
-automatically. The v1 policy, schema, and default CLI behavior remain
-unchanged, and generic `parse_receipt` still rejects both scenario-quality
-versions as unsupported receipt families.
-
-`registry-identity/v1` and `registry-preparation/v1` are additive contracts.
-Registry identity fields reject credential-shaped values at component
-boundaries while permitting ordinary identifiers that merely contain similar
-text. A prepared receipt requires a built `package-receipt/v2`, a matching
-package-hardening receipt, matching package/version identity, immutable
-manifest and hardening digests, and portable unique evidence paths. The generic
-receipt parser dispatches the new receipt without changing package v1/v2 or
-evaluation v1/v2 semantics. Unknown receipt families continue to fail closed.
-Blocked preparation binds non-path or credential-shaped hardening evidence by
-SHA-256 separately from portable `evidence_refs`, so valid hardening inputs are
-neither silently discarded nor exposed or reinterpreted as filesystem paths.
-Registry public text shares lifecycle screening for generic secret assignments,
-private-key markers, JWTs, file URIs, machine paths, and control-whitespace
-assignment forms. Unsafe source blocker text is replaced by fixed metadata and
-retained only through `source_blocker_sha256`.
-This contract records local preparation only; a future publication adapter must
-produce separate registry evidence and bind the same candidate identity.
-
-`package-safety-evidence/v1` is additive and does not reinterpret
-`risk-classification/v1`, `security-screening/v1`, `package-hardening/v1`, or
-any existing receipt family. Its four states are explicit: `not_reviewed`,
-`reviewed_no_issue`, `issue_found`, and `metadata_insufficient`. Callers must
-not translate a scanner `pass`, an empty finding list, or a skipped review
-into `reviewed_no_issue` without the required digest-bound evidence. Generic
-receipt parsing exposes `reviewed_no_issue` as `pass` and the remaining states
-as `blocked`, while retaining the original state as `artifact_status`.
-Unknown future safety families fail closed. The contract contains no generic
-`safe` boolean and does not decide rights, admission, runtime behavior, or
-publication.
-
-`provider-execution-request/v1` and `provider-execution-result/v1` are
-additive, secret-free adapter-envelope contracts. They require
-`provider-identity/v2` and bind the exact candidate, scenario case, provider,
-and digest-only request or result evidence. A prepared request does not prove
-authorization or execution. A completed result is an adapter-supplied
-observation, not an evaluation pass, safety or quality decision, billing
-record, future availability claim, or general success statement. These
-families are deliberately absent from generic receipt dispatch, so older
-receipt payloads and unknown-family failure behavior remain unchanged.
-Optional non-null replay provenance requires the prior result ID and the
-SHA-256 of its complete canonical JSON envelope together; self-references fail semantic
-validation. Direct Draft validation enforces the all-or-none field shape, and
-`SchemaRegistry` applies the cross-field self-reference invariant.
-
-`provider-call-adapter/v1` and `provider-call-result/v1` are additive offline
-orchestration contracts in the `0.1.x` line. They do not change
-`provider-identity/v2` or either provider-execution `/v1` envelope. The public
-`skills_sdk.providers.execute_provider_call` service accepts only a prepared,
-digest-bound request and an injected descriptor matching that request. The
-selected pilot supports `response_generation` in complete or pull-driven
-stream mode, preserves complete output outside public model serialization, and
-performs zero automatic retries. Expected provider and adapter failures use
-typed terminal evidence; contract violations raise `ContractError`, and caller
-cancellation is not converted into a provider result. Passing offline
-conformance does not prove a real provider outcome, supported provider, billing
-accuracy, release, registry state, runtime state, or consumer compatibility.
-
-Provider-call resource hardening leaves both public `/v1` wire schemas
-unchanged. Stream batches now require an exact tuple whose configured length is
-checked without copying. Complete, stream-terminal, and typed-failure metadata
-is rejected before receipt construction when it exceeds 256 evidence
-references, 4,096 UTF-8 bytes for one metadata string, or 65,536 canonical JSON
-bytes in aggregate. Previously accepted oversized adapter metadata is an
-intentional contract violation; ordinary bounded evidence, usage, cost, and
-failure observations retain their existing result shapes and error semantics.
-
-`runtime-lock/v1` and `install-plan/v1` are additive schema families. They are
-registered for structural and Pydantic semantic validation but are not generic
-receipts: generic receipt parsing must not reinterpret intended runtime state
-or a non-mutating plan as evidence that installation occurred. Later host
-adapter apply, rollback, discovery, activation, and outcome families must use
-new explicit schema versions rather than changing these v1 meanings.
-
-The additive `installation-result/v1`, `rollback-journal/v1`,
-`rollback-outcome/v1`, `discovery-observation/v1`,
-`activation-observation/v1`, and `runtime-outcome/v1` families record distinct
-adapter observations without changing runtime-lock or install-plan semantics.
-Generic receipt parsing recognizes only the five receipt-shaped result and
-observation families; rollback journals remain typed supporting evidence.
-Draft 2020-12 enforces structural, state, public-text, and portable-path rules.
-Portable paths reject Unicode control and format characters (Cc and Cf),
-including terminal escapes and bidirectional formatting controls. Packaged
-schemas and Python validation enforce the same restriction except for the
-byte-frozen `scenario-observation/v1`, `scenario-case-result/v1` and
-`evaluation-receipt/v1` standalone schemas. Those three retain historical
-structural acceptance; current Python models and `SchemaRegistry` still reject
-control-bearing paths. A legacy schema pass alone does not establish runtime
-acceptance. Their v2 schemas enforce the stricter rule. Printable Unicode paths,
-receipt fields and candidate binding remain supported.
-Cross-object equality and digest binding require the named Pydantic
-`validate_against_*` method and are declared in schema semantic-validator
-metadata rather than being silently approximated.
-Optional provider-result and evaluation-receipt pairs in `runtime-outcome/v1`
-likewise require their dedicated `validate_against_*` methods; pair completeness
-is structural metadata, not proof that the referenced object was supplied.
-Installation results include the planned operation so standalone consumers
-cannot interpret a mutating `no_change` observation as successful evidence.
-Digest equality across sibling fields remains part of Pydantic and registry
-semantic validation because Draft 2020-12 cannot compare arbitrary values.
-The five generic-receipt families require their version-specific `lane` on the
-wire. Rollback outcome mutation state must match whether the bound journal has
-an applied mutation for every status. `rollback_failed` and `indeterminate`
-may therefore truthfully report either mutation state, but only when it agrees
-with the journal; `blocked` remains non-mutating and `rolled_back` requires an
-applied mutation with every journal entry applied. Generic parsing keeps a
-rolled-back outcome blocked because rollback is not an installed success.
-
 ## Workflow migration proof
 
 ### Standalone normalization increment
@@ -1004,39 +992,6 @@ an `unsupported_context_read` typed blocker. The existing stage receipt
 versions and generic `parse_receipt` dispatch do not change. A local pass is
 not external admission, live execution, publication, or installation proof.
 
-## Separate evidence lanes
-
-The PR-sweep validators provide portable SDK API and CLI equivalents for two
-Agent-Skills local checks. Source assessment is pinned to Agent-Skills revision
-`532962c65ef0549d16168c0e899c9cb8dc032188`:
-`Skills/agent-ops/pr-green-sweep/scripts/validate_recurring_findings.py` and
-`Infrastructure/scripts/validation-and-linting/validate_pr_sweep_dirty_closeout.py`.
-The source recurring-finding test family
-`Infrastructure/tests/test_pr_green_sweep_recurring_findings.py` passed 12 cases
-using the SDK test interpreter with bytecode and pytest cache writes disabled.
-On one disposable Git fixture, the source and SDK dirty-closeout CLIs both
-returned pass for clean, fail with `primary_worktree_dirty` for a modified
-tracked file, then pass after restoration. SDK regression fixtures separately
-cover the recurring guardrail's accepted, rejected, and corrected forms.
-This is bounded source-parity evidence, not consumer cutover or full PR-sweep
-workflow equivalence.
-
-The recurring validator retains the source ledger's schema version and
-three-occurrence guardrail semantics. The dirty validator retains the
-distinction between ledgered dirt and a clean checkout. Deliberate differences:
-the SDK requires an explicit repository root, returns versioned portable
-results with exit `2` for rejected or blocked input instead of the source
-scripts' exit `1`, redacts host paths and untrusted values, and blocks unsafe
-Git status inspection rather than executing configured helpers. It does not
-run the source environment wrapper, hosted PR review, readiness receipt,
-thread resolution, merge, or cleanup. Installing and repointing the consumer
-skill remains separate cutover proof.
-
-
-The SDK's local contract and schema checks do not prove provider execution,
-runtime installation, Tessl publication, or installed behavior. Those lanes
-must bind the same candidate identity and report their own evidence.
-
 ## Tessl to Codex native-plugin compatibility question
 
 The following CLI 0.111.0 experiment concerns the older Codex compatibility
@@ -1144,3 +1099,48 @@ separate from these semantic joins and external authenticity.
 Rollback retains the existing numeric and native scalar routes unchanged.
 Removing the additive family would remove this new consumer capability; it
 would not make a native scalar receipt acceptable to a numeric matched route.
+
+## Local native calibration recovery candidate
+
+The proposed native calibration API has separate plan and receipt families.
+Existing `observed-calibration-plan/v1` and `observed-calibration/v1` retain
+numeric-temperature parameters and reject native plans. Native plans reject
+invented sampling controls and bind the rubric digest alongside requested
+settings to the current Codex judge identity. Neither family authenticates its
+provider or authorises promotion. The native family is a local recovery
+candidate pending normal delivery and hosted acceptance; it supplies no live
+generator or native matched integration.
+
+The local [optional Apple FM advisory](fm-advisory.md) adds separate
+`fm-advisory-request/v1` and `fm-advisory/v1` families. These caller-bound
+diagnostics are not acceptance receipts or calibrated judge evidence. No
+existing validation, build, quality, calibration or release contract consumes
+them. Missing declared context skips before provider execution. The public
+model and `SchemaRegistry` enforce semantic state constraints beyond the
+structural wire schemas; existing receipt versions retain their meaning.
+
+This reference describes accepted contracts and their evidence limits. Issue
+#92's whole-plugin quality additions merged via PR #93 at `93526d6`.
+The optional native judge/settings increment is a separately labelled delivery
+candidate until merged. Broader native calibration/matched additions remain
+preserved and are not accepted or published APIs.
+
+The candidate adds `codex-native-judge-parameters/v1` without reinterpreting
+`ScorerJudgeParameters`, observed-calibration, matched or quality contracts.
+Native requested settings do not invent temperature or grant calibration,
+provider authenticity, installation or promotion clearance. Existing plugin
+quality exports remain intact. The optional executable adapter supports POSIX
+process-group ownership only and requires explicit host authority; the portable
+contracts remain independent of a Codex installation.
+Its packaged settings schema and semantic model belong to the integration
+layer and are not registered in portable core's `SchemaRegistry`.
+
+Native calibration rejects credential-shaped disabled MCP server names before
+retaining either a passing or blocked plan. The numeric-temperature family and
+provider-owned native parameter schema remain unchanged. The concrete
+`CodexCalibrationJudgeAdapter` fixes its delegate at construction and preserves
+the `delegate` keyword. Calibration admission identifies that delegate before
+dispatch, rejecting aliases through multiple wrappers or a bare delegate.
+Wrapper subclasses are rejected by calibration admission rather than invoking
+overridable ownership code before safety checks. Custom independent adapters
+continue through the existing guarded protocol.

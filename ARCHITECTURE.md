@@ -1,215 +1,46 @@
 # Architecture
 
-The local optional [Apple FM advisory](docs/fm-advisory.md) lives in
-`providers/fm_advisory.py`, with separate portable diagnostic models and an
-explicit `advise-fm` CLI. It reuses the existing owned-process supervisor
-without adding FM to validation or acceptance. It consumes caller-supplied
-snapshots and identities; it does not discover host package paths or establish
-source authenticity, calibrated judging or release clearance.
-
-Skills SDK is a portable Python contract layer and local tooling surface for
-Agent Skills packages. It defines versioned contract models for caller-provided
-inventory, intake, evaluation, risk, and security data, and consumes package
-source only through read-only validation and, after a resolved identity and a
-passing validation, build candidate-bound manifest and receipt records.
-The package also defines secret-free provider execution envelopes and bounded
-offline orchestration through an injected adapter, prepares
-local private-registry receipts, and plans intended runtime-lock transitions.
-Real-provider transports and credentials, host apply or rollback, registry
-interaction, and publication remain outside the portable core. Supported
-real-provider, registry and host integrations and the complete workflow remain
-SDK-owned work, not responsibilities left to Agent-Skills or Foundry. Explicit
-profile adapters already bind supplied inputs and deliver compiled settings to
-controlled offline drivers; they do not establish those external integrations.
-The optional `providers/codex_judge.py` delivery candidate invokes an explicitly
-authorised, caller-selected Codex CLI through the selected-case judge seam.
-Its controlled process proof does not establish live model acceptance. It sits
-outside the portable core and inherits host configuration and authentication;
-see the [API limits](docs/api.md).
-Private provider-owned supervisor and channel modules preserve process-group
-ownership through teardown. Only the live isolated supervisor signals its own
-group; the parent uses bounded status and control pipes instead of cached
-numeric group identifiers. This does not supervise synchronous SDK filesystem
-work or establish hardened host containment.
-
-## brAInwav product family
-
-The owner-approved product structure has two separate repositories, not a
-combined runtime or a new SDK dependency:
-
-| Repository | Responsibilities |
-| --- | --- |
-| `skills-sdk` | Portable library, CLI and contracts; validation and evaluation; package preparation; registry and host adapters. |
-| `skills-registry` (future) | Website/API and search; publisher accounts; package/version catalogue; artifact storage and access; job scheduling and operations. Keep UI, API, administration and workers in this one registry repository initially. |
-
-Registry workers use an installed, pinned SDK package version for validation,
-evaluation and preparation through public APIs and versioned schemas. Production
-must not use neighbouring checkouts, editable installations, private SDK imports
-or duplicated validation rules. Record the package version with job evidence.
-The service owns worker scheduling and isolation; the SDK owns the reusable
-operation and its contracts. Shared repository custody does not grant untrusted
-evaluation workers the website's publishing credentials. Separate processes and
-permissions need not become separate repositories.
-
-SDK registry adapters may call supported APIs but must not import registry server
-code. Offline validation, preparation and applicable local evaluation require no
-registry account, database or running website. Neither project depends on
-Agent-Skills or Foundry at runtime. Prove both sides: isolated SDK operation and
-registry consumer tests against the installed SDK package actually deployed.
-Separate repositories alone do not prove independence or security.
-
-The SDK determines what candidate-bound evidence establishes; registry policy
-decides publication, storage, presentation and distribution. The target SDK icon
-gate validates approved artwork and binds packaged bytes; the registry displays
-that exact version's artwork and attributed evidence, never silently replaces
-released assets. Coordinate a boundary change through an SDK release or explicit
-candidate package and a tested registry dependency update, not shared source.
-Reconsider repository consolidation only if repeated cross-repository
-coordination becomes a demonstrated problem and Jamie approves that change.
-
-This is a responsibility boundary, not permission to create `skills-registry`
-now. The [registry start gate](docs/workflow.md#registry-transition) still
-requires completed SDK acceptance and verified private Tessl publication first.
-
-## Product ownership and migration
-
-Use [the canonical workflow](docs/workflow.md) for the owner-approved gate
-sequence and correction loops. The [migration map](docs/migration-map.md)
-records source capability disposition; the [task record](docs/projects/sdk-workflow/tasks.md)
-tracks bounded implementation and acceptance proof.
-
-Skills SDK owns the agent-facing `SKILL.md`, references, evaluation workflow,
-and executable tooling to create, update, check, and admit external skills and
-plugins, then orchestrate installation of selected checked versions through
-supported registry and host adapters, initially Tessl and Codex. This is target ownership, not a claim that
-all routes currently execute. Skills Foundry holds candidates awaiting SDK
-processing, including blocked candidates; its custody does not grant approval,
-distribution, or installation and need not be permanent after processing.
-Agent-Skills is only a migration source; new SDK lifecycle behavior must not
-be added there.
-
-The [managed release format](docs/workflow.md#managed-release-format) selects
-Agent Plugins as the release unit even for one skill, with root `plugin.json`
-canonical and client-specific settings behind extension/adapter boundaries.
-Whole-plugin identity precedes release-bound quality, security and evaluation
-evidence. Standalone skills remain intake and validation inputs, not a second
-managed release format. Accepted plugin inspection and bounded matched
-evaluation do not replace the remaining normalisation, presentation and release
-preparation work or change the standalone skill-level contracts below.
-
-The [mandatory icon policy](docs/workflow.md#icons-and-presentation) belongs to
-SDK release readiness. Bind approved artwork, its rights evidence and referenced
-presentation assets to the whole-plugin candidate. Portable capture belongs to
-the reusable core; destination image rules and observed display belong to the
-selected adapters. Asset generation, normalisation and repair are explicit
-preparation operations; validation and build remain read-only. Generic asset
-hashing is not image validation, approval or host-display proof.
-
-The target managed path is optional candidate holding/intake, whole-plugin
-SDK checking, a verified registry version and selected host installation.
-Tessl `jscraik` is the initial private distribution backend, not a permanent
-SDK dependency. Do not start or create the separate registry, even a catalogue
-or prototype, before completing the SDK workflow and verifying correct private
-Tessl publication. A separately operated registry becomes primary only after
-publication, readback, download and installation proof; see the
-[registry transition](docs/workflow.md#registry-transition). The SDK remains
-usable and testable while either registry service is unavailable. Registry
-services own storage, search, access control, presentation and distribution;
-they consume SDK validation/evaluation rather than duplicate it. Tessl-specific
-manifests are import/export adapter outputs over one canonical content source.
-Only Jamie decides public release. Verify origin before exempting OpenAI-provided plugins
-or OpenAI system skills; keep their provider-managed loading paths intact.
-None of these registry, installation, or exemption outcomes is proved by the
-current local SDK contracts.
-
-Moving a stage means moving its executable behavior, versioned contracts,
-tests, fixtures, schemas, documentation, and evidence production together. A
-wrapper that imports or shells into Agent-Skills is not a completed migration.
-The repository may preserve historical provenance, but normal development,
-validation, release, and consumer paths must work without an Agent-Skills
-checkout.
-
-Agent-Skills can be retired after all of these conditions are true:
-
-1. SDK-owned lifecycle stages run independently through documented public
-   entrypoints and return candidate-bound results or typed blockers.
-2. Model/provider execution remains behind explicit adapters while evaluation
-   and judging contracts, observations, receipts, and handoff evidence remain
-   portable SDK surfaces.
-3. Foundry candidate holding and intake consume SDK contracts without owning
-   or duplicating lifecycle logic or treating held status as SDK clearance.
-4. Repository-wide searches and clean-room tests show no active Agent-Skills
-   imports, subprocess calls, filesystem assumptions, or required fixtures.
-5. Every former Agent-Skills command and document has a verified SDK/Foundry
-   replacement or an explicit retirement decision.
-
-Use the public SDK entrypoints named in `docs/cli.md` and `docs/api.md`, then run
-`bash scripts/validate-repository.sh` as the canonical repository gate. Record
-each retirement condition as `pass` only when its required evidence exists and
-the relevant command exits zero, `fail` when an assertion or contract check
-exits non-zero, and `blocked` when the exact route cannot run; a blocked record
-must name the blocker and nearest meaningful fallback. A partial or fallback
-result never counts as a retirement pass.
-
-Retain candidate-bound receipts and results as external evidence references,
-not generated repository artifacts. Retain repository proof in the pull request
-and hosted check run for the exact commit:
-
-| Retirement condition | Required retained evidence |
-| --- | --- |
-| Independent SDK lifecycle entrypoints | Exact CLI/API commands, typed result or blocker families, focused tests, and the passing canonical repository-gate run. |
-| Portable evaluation and judging | Candidate and scenario identities, provider request/result references, observations, evaluation receipt, and handoff evidence with matching digests. |
-| Foundry separation | Candidate holding/intake consumer proof against released SDK contracts, including blocked-candidate preservation and no implied clearance, plus dependency inspection showing no duplicated lifecycle implementation. |
-| No active Agent-Skills dependency | Clean-room SDK and Foundry runs plus repository-search output covering imports, subprocess calls, filesystem paths, and fixtures. |
-| Replacement or retirement coverage | A reviewed inventory mapping every former command and document to its SDK/Foundry entrypoint and proof, or to an explicit retirement decision. |
-
-This is a map of the stable seams that help a contributor decide where a
-change belongs. It is intentionally shorter than the implementation
-documentation: use the [README](README.md) for the reader-facing route, the
-module and symbol names below for code search, and the linked detail docs for
-operational contracts.
+Skills SDK is a portable Python library and CLI for Agent Skills packages.
+The CLI calls local services for validation, intake, build and evaluation.
+Those services use shared models and core primitives. Provider, registry and
+host integrations belong to SDK adapters outside the portable core.
 
 ## Start here
 
-- New to the repository: read [README.md](README.md), then follow
-  `docs/agent-entrypoint.md` for the smallest first-run route.
-- Changing a public contract or schema: start in `src/skills_sdk/models/`,
-  inspect the matching resource under `src/skills_sdk/schemas/`, and read
-  `docs/api.md` and `docs/compatibility.md`.
-- Changing package validation: start with `SkillIR` in
-  `src/skills_sdk/validation/skill_ir.py`, then follow
-  `validate_skill_package` in `src/skills_sdk/validation/skill_package.py`.
-- Changing the receipt path: follow `build_skill_package` through
-  `src/skills_sdk/packaging/manifest.py` and the receipt models under
-  `src/skills_sdk/models/packaging.py`.
-- Changing private-registry preparation: follow
-  `prepare_private_registry_candidate` in
-  `src/skills_sdk/distribution/private_registry.py` and the versioned models
-  under `src/skills_sdk/models/registry.py`.
-- Changing package-safety evidence: start with
-  `PackageSafetyEvidenceReceipt` in `src/skills_sdk/models/safety.py`; it
-  validates adapter-supplied evidence and does not run a scanner or review.
-- Changing provider execution envelopes: start with
-  `ProviderExecutionRequest` and `ProviderExecutionResult` in
-  `src/skills_sdk/models/provider_execution.py`; injected transport adapters
-  supply credentials and provider-result truth, while supported integration
-  remains an SDK orchestration responsibility.
-- Changing offline provider-call orchestration: start with
-  `execute_provider_call` in `src/skills_sdk/providers/call.py`, then follow its
-  additive contracts in `src/skills_sdk/models/provider_call.py`. Injected
-  adapters own transport and external truth; the SDK owns only bounded local
-  orchestration and public evidence.
-- Changing runtime-lock planning: follow `plan_runtime_install` in
-  `src/skills_sdk/lifecycle/planning.py` and the versioned models in
-  `src/skills_sdk/models/lifecycle.py`; a future SDK-owned host integration
-  must coordinate apply, rollback, discovery, activation, and runtime-outcome
-  evidence through an explicit Codex adapter.
-- Changing command behavior: start at `main` and `build_parser` in
-  `src/skills_sdk/cli/main.py`, then read `docs/cli.md`.
-- Changing vocabulary or agent routing: read [GLOSSARY.md](GLOSSARY.md)
-  and [AGENTS.md](AGENTS.md) before editing prose or instructions.
+| If you need to | Start with |
+| --- | --- |
+| Run the SDK | [README quick start](README.md#quick-start) |
+| Follow package processing | [Standalone build flow](#standalone-build-flow) and the [detailed map](#package-schema-and-integration-paths) |
+| Find the owner of a change | [Code map](#code-map) and [common change paths](#common-change-paths) |
+| Check what a layer may import or do | [Dependency boundaries](#dependency-direction-and-boundaries) and [architectural invariants](#architectural-invariants) |
+| Understand product responsibilities and planned routes | [Product family](#brainwav-product-family), [ownership and migration](#product-ownership-and-migration), and the [workflow](docs/workflow.md) |
 
 ## Bird's-eye view
+
+### Standalone build flow
+
+The diagram follows the implemented standalone `build` route. Arrows show
+execution order within one invocation.
+
+```mermaid
+flowchart TD
+    Start([Start standalone build]) --> Input[/Package directory and source revision/]
+    Input --> Validate[Run package validation]
+    Validate --> Decision{Validation blocked?}
+    Decision -->|Yes| Blocked([Return blocked receipt])
+    Decision -->|No| Compose[Compose candidate-bound manifest]
+    Compose --> Built([Return built receipt])
+```
+
+[The CLI](src/skills_sdk/cli/main.py) calls
+[`build_skill_package`](src/skills_sdk/packaging/manifest.py), which uses
+[the standalone validator](src/skills_sdk/validation/skill_package.py)
+before composing a manifest. A blocked result ends the flow with the first
+validation finding. An invalid source revision can leave the candidate
+unresolved. A passing result binds the manifest and receipt to the captured
+candidate. Both paths leave package bytes unchanged.
+
+### Package, schema and integration paths
 
 There are three related package-processing paths. A package path captures a filesystem view
 and validates its entrypoint and files. Intake combines that validation with a
@@ -426,6 +257,137 @@ single module:
   journals, race handling, installation results, discovery, activation, and
   runtime-outcome evidence.
 
+## brAInwav product family
+
+The owner-approved product structure has two separate repositories, not a
+combined runtime or a new SDK dependency:
+
+| Repository | Responsibilities |
+| --- | --- |
+| `skills-sdk` | Portable library, CLI and contracts; validation and evaluation; package preparation; registry and host adapters. |
+| `skills-registry` (future) | Website/API and search; publisher accounts; package/version catalogue; artifact storage and access; job scheduling and operations. Keep UI, API, administration and workers in this one registry repository initially. |
+
+Registry workers use an installed, pinned SDK package version for validation,
+evaluation and preparation through public APIs and versioned schemas. Production
+must not use neighbouring checkouts, editable installations, private SDK imports
+or duplicated validation rules. Record the package version with job evidence.
+The service owns worker scheduling and isolation; the SDK owns the reusable
+operation and its contracts. Shared repository custody does not grant untrusted
+evaluation workers the website's publishing credentials. Separate processes and
+permissions need not become separate repositories.
+
+SDK registry adapters may call supported APIs but must not import registry server
+code. Offline validation, preparation and applicable local evaluation require no
+registry account, database or running website. Neither project depends on
+Agent-Skills or Foundry at runtime. Prove both sides: isolated SDK operation and
+registry consumer tests against the installed SDK package actually deployed.
+Separate repositories alone do not prove independence or security.
+
+The SDK determines what candidate-bound evidence establishes; registry policy
+decides publication, storage, presentation and distribution. The target SDK icon
+gate validates approved artwork and binds packaged bytes; the registry displays
+that exact version's artwork and attributed evidence, never silently replaces
+released assets. Coordinate a boundary change through an SDK release or explicit
+candidate package and a tested registry dependency update, not shared source.
+Reconsider repository consolidation only if repeated cross-repository
+coordination becomes a demonstrated problem and Jamie approves that change.
+
+This is a responsibility boundary, not permission to create `skills-registry`
+now. The [registry start gate](docs/workflow.md#registry-transition) still
+requires completed SDK acceptance and verified private Tessl publication first.
+
+## Product ownership and migration
+
+Use [the canonical workflow](docs/workflow.md) for the owner-approved gate
+sequence and correction loops. The [migration map](docs/migration-map.md)
+records source capability disposition; the [task record](docs/projects/sdk-workflow/tasks.md)
+tracks bounded implementation and acceptance proof.
+
+Skills SDK owns the agent-facing `SKILL.md`, references, evaluation workflow,
+and executable tooling to create, update, check, and admit external skills and
+plugins, then orchestrate installation of selected checked versions through
+supported registry and host adapters, initially Tessl and Codex. This is target ownership, not a claim that
+all routes currently execute. Skills Foundry holds candidates awaiting SDK
+processing, including blocked candidates; its custody does not grant approval,
+distribution, or installation and need not be permanent after processing.
+Agent-Skills is only a migration source; new SDK lifecycle behavior must not
+be added there.
+
+The [managed release format](docs/workflow.md#managed-release-format) selects
+Agent Plugins as the release unit even for one skill, with root `plugin.json`
+canonical and client-specific settings behind extension/adapter boundaries.
+Whole-plugin identity precedes release-bound quality, security and evaluation
+evidence. Standalone skills remain intake and validation inputs, not a second
+managed release format. Accepted plugin inspection and bounded matched
+evaluation do not replace the remaining normalisation, presentation and release
+preparation work or change the standalone skill-level contracts below.
+
+The [mandatory icon policy](docs/workflow.md#icons-and-presentation) belongs to
+SDK release readiness. Bind approved artwork, its rights evidence and referenced
+presentation assets to the whole-plugin candidate. Portable capture belongs to
+the reusable core; destination image rules and observed display belong to the
+selected adapters. Asset generation, normalisation and repair are explicit
+preparation operations; validation and build remain read-only. Generic asset
+hashing is not image validation, approval or host-display proof.
+
+The target managed path is optional candidate holding/intake, whole-plugin
+SDK checking, a verified registry version and selected host installation.
+Tessl `jscraik` is the initial private distribution backend, not a permanent
+SDK dependency. Do not start or create the separate registry, even a catalogue
+or prototype, before completing the SDK workflow and verifying correct private
+Tessl publication. A separately operated registry becomes primary only after
+publication, readback, download and installation proof; see the
+[registry transition](docs/workflow.md#registry-transition). The SDK remains
+usable and testable while either registry service is unavailable. Registry
+services own storage, search, access control, presentation and distribution;
+they consume SDK validation/evaluation rather than duplicate it. Tessl-specific
+manifests are import/export adapter outputs over one canonical content source.
+Only Jamie decides public release. Verify origin before exempting OpenAI-provided plugins
+or OpenAI system skills; keep their provider-managed loading paths intact.
+None of these registry, installation, or exemption outcomes is proved by the
+current local SDK contracts.
+
+Moving a stage means moving its executable behavior, versioned contracts,
+tests, fixtures, schemas, documentation, and evidence production together. A
+wrapper that imports or shells into Agent-Skills is not a completed migration.
+The repository may preserve historical provenance, but normal development,
+validation, release, and consumer paths must work without an Agent-Skills
+checkout.
+
+Agent-Skills can be retired after all of these conditions are true:
+
+1. SDK-owned lifecycle stages run independently through documented public
+   entrypoints and return candidate-bound results or typed blockers.
+2. Model/provider execution remains behind explicit adapters while evaluation
+   and judging contracts, observations, receipts, and handoff evidence remain
+   portable SDK surfaces.
+3. Foundry candidate holding and intake consume SDK contracts without owning
+   or duplicating lifecycle logic or treating held status as SDK clearance.
+4. Repository-wide searches and clean-room tests show no active Agent-Skills
+   imports, subprocess calls, filesystem assumptions, or required fixtures.
+5. Every former Agent-Skills command and document has a verified SDK/Foundry
+   replacement or an explicit retirement decision.
+
+Use the public SDK entrypoints named in `docs/cli.md` and `docs/api.md`, then run
+`bash scripts/validate-repository.sh` as the canonical repository gate. Record
+each retirement condition as `pass` only when its required evidence exists and
+the relevant command exits zero, `fail` when an assertion or contract check
+exits non-zero, and `blocked` when the exact route cannot run; a blocked record
+must name the blocker and nearest meaningful fallback. A partial or fallback
+result never counts as a retirement pass.
+
+Retain candidate-bound receipts and results as external evidence references,
+not generated repository artifacts. Retain repository proof in the pull request
+and hosted check run for the exact commit:
+
+| Retirement condition | Required retained evidence |
+| --- | --- |
+| Independent SDK lifecycle entrypoints | Exact CLI/API commands, typed result or blocker families, focused tests, and the passing canonical repository-gate run. |
+| Portable evaluation and judging | Candidate and scenario identities, provider request/result references, observations, evaluation receipt, and handoff evidence with matching digests. |
+| Foundry separation | Candidate holding/intake consumer proof against released SDK contracts, including blocked-candidate preservation and no implied clearance, plus dependency inspection showing no duplicated lifecycle implementation. |
+| No active Agent-Skills dependency | Clean-room SDK and Foundry runs plus repository-search output covering imports, subprocess calls, filesystem paths, and fixtures. |
+| Replacement or retirement coverage | A reviewed inventory mapping every former command and document to its SDK/Foundry entrypoint and proof, or to an explicit retirement decision. |
+
 ## Cross-cutting concerns
 
 ### Vocabulary and reader routing
@@ -475,6 +437,26 @@ JSON Schema contracts, safe package traversal and frontmatter, candidate and
 receipt binding, CLI output and exit codes, import isolation, and public-doc
 surfaces. The repository wrapper is the aggregate local proof for those lanes.
 
+### Optional provider adapters
+
+The local optional [Apple FM advisory](docs/fm-advisory.md) lives in
+`providers/fm_advisory.py`, with separate portable diagnostic models and an
+explicit `advise-fm` CLI. It reuses the existing owned-process supervisor
+without adding FM to validation or acceptance. It consumes caller-supplied
+snapshots and identities; it does not discover host package paths or establish
+source authenticity, calibrated judging or release clearance.
+
+The optional `providers/codex_judge.py` delivery candidate invokes an explicitly
+authorised, caller-selected Codex CLI through the selected-case judge seam.
+Its controlled process proof does not establish live model acceptance. It sits
+outside the portable core and inherits host configuration and authentication;
+see the [API limits](docs/api.md).
+Private provider-owned supervisor and channel modules preserve process-group
+ownership through teardown. Only the live isolated supervisor signals its own
+group; the parent uses bounded status and control pipes instead of cached
+numeric group identifiers. This does not supervise synchronous SDK filesystem
+work or establish hardened host containment.
+
 ## Common change paths
 
 1. **A new or changed contract:** edit the owning model in `models/`, regenerate
@@ -491,6 +473,46 @@ surfaces. The repository wrapper is the aggregate local proof for those lanes.
 5. **A terminology or instruction change:** update the canonical glossary and
    the nearest pointer in `AGENTS.md`, then check the reader-facing links in
    [README.md](README.md) and this architecture map.
+
+### Entry points by task
+
+- New to the repository: read [README.md](README.md), then follow
+  `docs/agent-entrypoint.md` for the smallest first-run route.
+- Changing a public contract or schema: start in `src/skills_sdk/models/`,
+  inspect the matching resource under `src/skills_sdk/schemas/`, and read
+  `docs/api.md` and `docs/compatibility.md`.
+- Changing package validation: start with `SkillIR` in
+  `src/skills_sdk/validation/skill_ir.py`, then follow
+  `validate_skill_package` in `src/skills_sdk/validation/skill_package.py`.
+- Changing the receipt path: follow `build_skill_package` through
+  `src/skills_sdk/packaging/manifest.py` and the receipt models under
+  `src/skills_sdk/models/packaging.py`.
+- Changing private-registry preparation: follow
+  `prepare_private_registry_candidate` in
+  `src/skills_sdk/distribution/private_registry.py` and the versioned models
+  under `src/skills_sdk/models/registry.py`.
+- Changing package-safety evidence: start with
+  `PackageSafetyEvidenceReceipt` in `src/skills_sdk/models/safety.py`; it
+  validates adapter-supplied evidence and does not run a scanner or review.
+- Changing provider execution envelopes: start with
+  `ProviderExecutionRequest` and `ProviderExecutionResult` in
+  `src/skills_sdk/models/provider_execution.py`; injected transport adapters
+  supply credentials and provider-result truth, while supported integration
+  remains an SDK orchestration responsibility.
+- Changing offline provider-call orchestration: start with
+  `execute_provider_call` in `src/skills_sdk/providers/call.py`, then follow its
+  additive contracts in `src/skills_sdk/models/provider_call.py`. Injected
+  adapters own transport and external truth; the SDK owns only bounded local
+  orchestration and public evidence.
+- Changing runtime-lock planning: follow `plan_runtime_install` in
+  `src/skills_sdk/lifecycle/planning.py` and the versioned models in
+  `src/skills_sdk/models/lifecycle.py`; a future SDK-owned host integration
+  must coordinate apply, rollback, discovery, activation, and runtime-outcome
+  evidence through an explicit Codex adapter.
+- Changing command behavior: start at `main` and `build_parser` in
+  `src/skills_sdk/cli/main.py`, then read `docs/cli.md`.
+- Changing vocabulary or agent routing: read [GLOSSARY.md](GLOSSARY.md)
+  and [AGENTS.md](AGENTS.md) before editing prose or instructions.
 
 ## Validation route
 
