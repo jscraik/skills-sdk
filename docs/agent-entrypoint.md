@@ -52,6 +52,8 @@ Generate fresh receipts for the corrected candidate.
 
 ## Choose the next route
 
+Browse the [documentation index](README.md) for the SDK guides and stage maps.
+
 - Check the [CLI reference](cli.md) for command options and which routes run
   today. Route help also covers names reserved for future operations.
 - Follow the [authoring contract](workflow.md#skill-authoring-contract) for the
