@@ -1,12 +1,69 @@
 # Contributing
 
-Use a dedicated branch and the pull-request template. Keep each change within
-one contract, lifecycle operation, provider, or compatibility boundary. Public
-contract changes require schema, behavior, and compatibility tests.
+## Contributor steps
 
-Use Python 3.12 and the exact `uv` environment. Follow [CODESTYLE.md](CODESTYLE.md)
-and keep generated schemas, public exports, parser registration, fixtures, and
-compatibility documentation synchronized with contract changes.
+1. Create a dedicated branch for one contract, lifecycle operation, provider
+   or compatibility boundary.
+2. Prepare the pinned Python 3.12 environment from the checkout root.
+3. Make the change using [CODESTYLE.md](CODESTYLE.md). For a public contract
+   change, update its schema, exports, parser registration, fixtures and
+   compatibility guidance together.
+4. Run the [required local checks](#before-commit-and-pr) and record each
+   command and outcome.
+5. Sign the commit using the configured Git signer. Fill in the
+   [PR template](.github/PULL_REQUEST_TEMPLATE.md) and run the
+   [create readiness gate](#pull-request-receipts).
+6. Check [the merge requirements](#before-merge) for the exact candidate.
+
+Use the repository's pinned tools:
+
+```bash
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
+```
+
+## Validation and delivery
+
+### Before commit and PR
+
+- Run focused checks for the affected behaviour, including relevant rejected
+  and boundary cases. Public contract changes need schema, behaviour and
+  compatibility proof.
+- Run `bash scripts/validate-codestyle.sh` and `git diff --check`. For
+  configuration changes, verify the affected triggers, permissions,
+  destinations, dependencies or spending controls.
+- Record the exact commands and their outcomes in the PR. If a local wrapper
+  is denied or unavailable, record the blocker and use the normal signed PR
+  route when authorised. Follow the
+  [validation order](docs/standards.md#validation-order-and-evidence).
+
+A full local aggregate is optional. Use the
+[scope and phase guide](docs/standards.md#validation-scope-and-phases) to
+choose the right validation route. `CONTRIBUTING.md`, `docs/standards.md`,
+and other policy or configuration changes require full hosted validation.
+
+### Before merge
+
+Require passing hosted validation on the exact candidate or verified merge
+result, qualifying independent review, zero unresolved findings, and a
+passing update readiness receipt. The
+[scope classifier](docs/standards.md#ordinary-prose-validation) decides
+whether hosted validation uses the full or ordinary-prose route.
+
+### Pull request receipts
+
+Use Conventional Commit subjects and native Git signing. Keep hooks enabled.
+
+- Before creating a PR, list its exact repository-relative paths in a scope
+  file and run
+  `python3 ~/.codex/scripts/pr-readiness.py --phase create --scope-file <scope-file> --write-receipt`.
+- Before updating a PR description or claiming merge readiness, run
+  `python3 ~/.codex/scripts/pr-readiness.py --phase update --scope-file <scope-file> --write-receipt`
+  against the current hosted head.
+- Refresh a PR description through the projected
+  `python3 ~/.codex/scripts/pr-body-refresh.py` helper. Follow the
+  [PR template and receipt guidance](docs/standards.md#pull-request-contract-provenance)
+  for the trusted-base template check and the bounded metadata-repair route.
 
 ## Contract acceptance and review
 
@@ -76,7 +133,7 @@ links, examples, and required structure; matching prose or historical commit
 identifiers does not prove runtime behaviour. Store dated validation outcomes
 in audit records rather than making their wording a permanent test contract.
 
-## Validation and delivery
+### Changes that affect capability status
 
 A capability-changing PR must update the affected status descriptions, or
 explain in its description why none change. Use the existing
@@ -87,90 +144,3 @@ for delivery state. Review code and those documentation changes together.
 After merge, reconcile the accepted revision in the task record before selecting
 the next slice. Unmerged work remains labelled separately. Link and entrypoint
 checks must not infer semantic completeness, live execution or migration parity.
-
-Prepare the pinned environment when needed, within the task's installation,
-network and cache authority:
-
-```bash
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
-```
-
-### Before commit and PR
-
-Run the smallest checks that prove the changed behaviour, its rejected and
-boundary cases, applicable schema/compatibility checks, and diff hygiene.
-Run applicable codestyle checks through permitted maintained entrypoints.
-Use `bash scripts/validate-codestyle.sh` when that route is available. Select
-configuration checks by their operational effect: validate structure and any
-changed triggers, permissions, destinations, dependencies or spending controls.
-Do not treat arbitrary configuration as ordinary prose.
-
-Record exact commands and outcomes in the PR. A missing local tool or denied
-wrapper is a blocked evidence lane, not a test failure or a passing result.
-Do not bypass the restriction or make manual terminal execution a delivery
-prerequisite. A reviewable PR may proceed through normal signing and create
-readiness gates, within its remote/CI authority, with blocked local checks
-stated and corresponding hosted checks required. This order needs no separate
-full-before-commit exception. Known in-scope defects still need correction;
-publishing a PR does not clear them or grant acceptance.
-
-### Before merge
-
-Require passing current hosted validation for the exact PR candidate or
-verified merge result, independent review, zero unresolved findings and the
-normal update/readiness receipt. Code, configuration, policy and unknown scopes
-retain full validation. Use the existing prose classifier only for its
-explicit ordinary-documentation scope. Accepted-main CI remains full.
-
-The full contract remains `bash scripts/validate-repository.sh`. A permitted
-local full run can provide extra diagnosis, but does not replace hosted proof.
-Do not routinely run the complete suite both locally and in CI just to open a
-PR, or repeat a successful unchanged aggregate without a relevant change,
-failure or unresolved concern. Source, dependencies, policy, test inputs or
-merge-base changes invalidate affected proof; retain prior results as history.
-Separate passing components do not turn a failed aggregate into a pass.
-
-Remote publication, CI runs, signing, review and merge retain their own
-authority requirements. This validation order grants no spending, guard
-changes, permission changes or merge authority. See
-[validation order and evidence](docs/standards.md#validation-order-and-evidence).
-
-The codestyle wrapper runs the pinned Vale release with the SDK-owned prose
-rules. Repair prose findings in the owning document; do not add inline
-suppression comments or exclusions.
-
-The full wrapper reports elapsed seconds and failure status for schemas,
-codestyle, tests, build, installed proof and diff hygiene. Local tests use four
-isolated pytest-xdist workers. Hosted CircleCI tests use two native shards with
-four workers each, complete collection accounting and a slow-test report.
-Use serial focused pytest when investigating a worker-sensitive failure;
-do not relabel that narrower result as full proof.
-
-For ordinary documentation-only changes, run
-`bash scripts/validate-docs.sh --base <accepted-base> --head <current-head>`.
-The classifier verifies Git identity, all committed changes, dirty tracked
-paths and untracked non-ignored paths. It accepts only regular non-executable
-prose in the documented allowlist. Other changes require the full wrapper.
-The reduced route retains the existing documentation-dependent contract tests;
-prose classification does not waive tests that consume those documents.
-Hosted PR classification uses the trusted base implementation; a base without
-that implementation defaults to full validation. Pushes to main remain full.
-See [validation scope and phases](docs/standards.md#validation-scope-and-phases).
-
-Commits use Conventional Commit subjects and native Git signing through the
-configured signer. Do not bypass hooks or use an unsigned fallback. Pull
-requests must follow the repository template; local checks do not establish
-hosted CI, review, mergeability, publication, or runtime readiness.
-
-Before creating a pull request, write the exact repository-relative scope file
-and run the projected `python3 ~/.codex/scripts/pr-readiness.py --phase create --scope-file <scope-file> --write-receipt`
-gate. Before updating the description or claiming merge readiness, run its
-`--phase update --scope-file <scope-file> --write-receipt` gate against the current hosted head. Refresh the description
-only through the projected `python3 ~/.codex/scripts/pr-body-refresh.py` helper
-so the update receipt, repository identity, pull request number, required
-sections, fields, command evidence, and checklist stay bound together. These
-are user-level projected workflow controls, not repository-owned SDK scripts.
-The hosted `validate` job checks the body against the trusted base template;
-the first validator-bearing pull request uses the candidate only for the
-explicit bootstrap case where the base has no validator yet.
