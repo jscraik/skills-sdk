@@ -56,7 +56,7 @@ def candidate_content_sha256(files: Iterable[_ContentDigestFile]) -> str:
     return digest.hexdigest()
 
 
-type JsonValue = str | int | float | bool | None | dict[str, "JsonValue"] | list["JsonValue"]
+type JsonValue = str | int | float | bool | dict[str, "JsonValue"] | list["JsonValue"] | None
 MAX_JSON_NESTING_DEPTH = 100
 
 

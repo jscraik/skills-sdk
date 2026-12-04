@@ -1,5 +1,5 @@
 [build-system]
-requires = ["uv_build==0.11.3"]
+requires = ["uv_build==0.13.13"]
 build-backend = "uv_build"
 
 [project]
@@ -23,15 +23,15 @@ skills-sdk = "skills_sdk.cli.main:main"
 
 [dependency-groups]
 dev = [
-  "markdown-it-py==4.2.0",
-  "mypy==1.18.1",
-  "pytest==9.1.1",
+  "markdown-it-py==4.3.0",
+  "mypy==2.4.1",
+  "pytest==9.2.0",
   "pytest-xdist==3.8.0",
-  "ruff==0.15.22",
-  "types-jsonschema==4.26.0.20260518",
-  "types-pyyaml==6.0.12.20250822",
+  "ruff==0.17.6",
+  "types-jsonschema==4.26.0.20261006",
+  "types-pyyaml==6.0.12.20261122",
 ]
-readiness-integration = ["markdown-it-py==4.2.0"]
+readiness-integration = ["markdown-it-py==4.3.0"]
 
 [tool.uv]
 default-groups = ["dev"]

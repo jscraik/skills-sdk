@@ -20,7 +20,7 @@ from pathlib import Path
 
 _MAX_INPUT_BYTES = 2_000_000
 _PROBE_TIMEOUT_SECONDS = 30
-_DEPENDENCIES = {"PyYAML": "6.0.3", "pydantic": "2.13.4", "markdown-it-py": "4.2.0", "mdurl": "0.1.2"}
+_DEPENDENCIES = {"PyYAML": "6.0.4", "pydantic": "2.14.4", "markdown-it-py": "4.3.0", "mdurl": "0.1.2"}
 _IMPORTS = ("yaml", "pydantic", "markdown_it", "mdurl")
 
 

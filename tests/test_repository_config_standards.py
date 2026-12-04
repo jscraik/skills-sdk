@@ -49,28 +49,28 @@ def test_tooling_suppression_configuration_is_rejected() -> None:
 
 
 DRIFTED_PYPROJECT = {
-    "build-system": {"requires": ["uv_build==0.11.3"]},
+    "build-system": {"requires": ["uv_build==0.13.13"]},
     "project": {"requires-python": ">=3.12,<3.13"},
     "dependency-groups": {
         "dev": [
-            "mypy==1.18.1",
-            "pytest==9.1.1",
+            "mypy==2.4.1",
+            "pytest==9.2.0",
             "ruff==0.15.21",
-            "types-jsonschema==4.26.0.20260518",
-            "types-pyyaml==6.0.12.20250822",
+            "types-jsonschema==4.26.0.20261006",
+            "types-pyyaml==6.0.12.20261122",
         ]
     },
 }
 
-DRIFTED_MISE = {"tools": {"python": "3.12", "uv": "0.13.5", "ruff": "0.15.22", "vale": "3.18.0"}}
+DRIFTED_MISE = {"tools": {"python": "3.12", "uv": "0.13.13", "ruff": "0.17.6", "vale": "3.18.0"}}
 
 DRIFTED_LOCK = {
     "package": [
-        {"name": "mypy", "version": "1.18.1"},
-        {"name": "pytest", "version": "9.1.1"},
+        {"name": "mypy", "version": "2.4.1"},
+        {"name": "pytest", "version": "9.2.0"},
         {"name": "ruff", "version": "0.15.21"},
-        {"name": "types-jsonschema", "version": "4.26.0.20260518"},
-        {"name": "types-pyyaml", "version": "6.0.12.20250822"},
+        {"name": "types-jsonschema", "version": "4.26.0.20261006"},
+        {"name": "types-pyyaml", "version": "6.0.12.20261122"},
     ]
 }
 
@@ -84,7 +84,7 @@ def test_tool_pin_drift_is_rejected() -> None:
     assert any(finding.code == "lock-pin" for finding in findings)
 
 
-@pytest.mark.parametrize(("uv_version", "rejected"), [("0.13.5", False), ("0.13.4", True), ("0.11.3", True)])
+@pytest.mark.parametrize(("uv_version", "rejected"), [("0.13.13", False), ("0.13.4", True), ("0.11.3", True)])
 def test_uv_cli_security_pin_is_enforced(uv_version: str, rejected: bool) -> None:
     pyproject = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     mise = tomllib.loads((REPOSITORY_ROOT / ".mise.toml").read_text(encoding="utf-8"))
@@ -93,8 +93,8 @@ def test_uv_cli_security_pin_is_enforced(uv_version: str, rejected: bool) -> Non
 
     findings = _tool_pin_findings(pyproject, mise, lock)
 
-    assert any(finding.message == "uv must be pinned to 0.13.5" for finding in findings) is rejected
-    assert pyproject["build-system"]["requires"] == ["uv_build==0.11.3"]
+    assert any(finding.message == "uv must be pinned to 0.13.13" for finding in findings) is rejected
+    assert pyproject["build-system"]["requires"] == ["uv_build==0.13.13"]
 
 
 WORKFLOW_WITHOUT_MISE = (

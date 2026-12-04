@@ -17,15 +17,15 @@ from scripts.repository_python_standards import Finding, _iter_files, _relative
 
 REQUIRED_IGNORES = (".venv/", ".pytest_cache/", ".ruff_cache/", "__pycache__/", "dist/", "build/")
 PINNED_TOOLS = {
-    "uv": "0.13.5",
-    "ruff": "0.15.22",
-    "pytest": "9.1.1",
+    "uv": "0.13.13",
+    "ruff": "0.17.6",
+    "pytest": "9.2.0",
     "pytest_xdist": "3.8.0",
-    "mypy": "1.18.1",
-    "types_jsonschema": "4.26.0.20260518",
-    "types_pyyaml": "6.0.12.20250822",
-    "uv_build": "0.11.3",
-    "vale": "3.19.0",
+    "mypy": "2.4.1",
+    "types_jsonschema": "4.26.0.20261006",
+    "types_pyyaml": "6.0.12.20261122",
+    "uv_build": "0.13.13",
+    "vale": "3.29.0",
 }
 MISE_ACTION = "jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c"
 ACTION_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
