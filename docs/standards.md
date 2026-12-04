@@ -1,7 +1,22 @@
 # Repository standards
 
-`CODESTYLE.md` is the policy front door. This document describes the executable
-SDK implementation of that policy.
+[CODESTYLE.md](../CODESTYLE.md) defines policy. This guide explains how the
+repository checks it. See [CONTRIBUTING.md](../CONTRIBUTING.md#contributor-steps)
+for the contributor steps.
+
+## Required checks
+
+| When | Required evidence |
+| --- | --- |
+| Before committing or opening a PR | Focused proof for the change, applicable schema and compatibility checks, codestyle, and diff hygiene. Record the command outcomes. |
+| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, qualifying independent review, zero unresolved findings, and an update readiness receipt. |
+| After a change lands on `main` | Full CI validation. |
+
+The [scope classifier](#ordinary-prose-validation) permits the shorter route
+only for allowlisted ordinary prose. Source, configuration, contributor
+instructions and validation policy require the full hosted route. A full
+local run is optional. See [validation order and evidence](#validation-order-and-evidence)
+for blocked checks and when to rerun.
 
 ## Validation entrypoints
 
@@ -21,48 +36,6 @@ structural standards program, where local execution is permitted.
 codestyle, the full test suite, package builds, installed-package proof and
 diff hygiene. A full local run is optional, not required before every commit
 or pull request. Required hosted validation and review remain merge gates.
-
-### Optional external readiness-parser probe
-
-The `readiness-integration` dependency group supports a caller-authorised
-synthetic parser probe against an external readiness helper. The default
-developer group also includes this dependency so the normal test suite can
-exercise its controls. Prepare the explicit group in
-the checkout with
-`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen --group readiness-integration`.
-Then run the probe without resolving or downloading dependencies:
-
-```sh
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" \
-  mise exec -- uv run --frozen --no-sync --offline --no-python-downloads \
-  --group readiness-integration python -I scripts/verify_external_readiness.py \
-  --probe <authorised-probe> --probe-sha256 <probe-sha256> \
-  --helper <authorised-helper> --helper-sha256 <helper-sha256>
-```
-
-The caller must independently inspect and authorise both Python inputs, trust
-the selected Python environment, and obtain expected digests from its own
-trusted source. The command checks parser package versions and imports,
-snapshots matching regular-file bytes, then runs
-the probe with Python isolated mode, a limited environment and a 30-second
-direct-child timeout. Probe output is suppressed; the JSON result records its
-exit status and reports missing prerequisites, rejected inputs, failure or
-timeout separately. Its result records verified input digests as byte identity,
-not trust or environment-file attestation. `probe_attempted` is conservative:
-a storage or cleanup error after an attempt can return a blocker after code
-may already have run, so inspect before any retry. Exit zero means only that
-the supplied probe exited zero.
-The caller remains responsible for the probe's actual coverage. Digest matching
-does not authenticate its author or prevent the authorised probe from changing
-its own behaviour.
-
-This command executes external code and is not a security sandbox. Filesystem
-and network access remain subject to the host's effective controls; Python's
-isolated mode does not provide containment. The timeout does not guarantee
-cleanup of descendants created by a probe. Use only inputs that do not spawn
-uncontrolled children. The external readiness policy stays with its owner;
-this test cannot establish a hosted review, current-head receipt or merge
-readiness, and does not change the default SDK runtime dependencies.
 
 ## Validation order and evidence
 
@@ -141,6 +114,8 @@ The shard verifier permits platform skips only for the test IDs and reasons
 listed in [the shard runner](../scripts/ci_test_shards.py). Unexpected skips
 and expected failures fail validation.
 
+### Ordinary prose validation
+
 The documentation-only route is
 `bash scripts/validate-docs.sh --base <accepted-base> --head <current-head>`.
 It runs schema drift, all codestyle/structural/link/prose checks, documentation-dependent
@@ -150,7 +125,8 @@ only after an exact-change classifier accepts ordinary prose. The allowlist is
 root `README.md`, `ARCHITECTURE.md`, `UBIQUITOUS.md`, `CHANGELOG.md` and
 `SUPPORT.md`. Instructions, validation policy, templates, executable examples,
 source, fixtures, configuration and dependencies are outside that exception.
-Any nested `AGENTS.md` and this validation-policy document are excluded.
+Both `CONTRIBUTING.md` and `docs/standards.md` require full scope, as
+does any nested `AGENTS.md`.
 Symlink and executable-mode changes, empty comparisons, stale or unknown heads
 and non-prose dirty paths cannot select documentation-only proof.
 The base must be an ancestor of the locally fetched `origin/main`; refresh that
@@ -189,6 +165,8 @@ suite; the full aggregate does not repeat the separate documentation phase.
 All accepted-main push runs remain full. Documentation proof does not establish
 full behavioural regression, build or installed-entrypoint proof, and must be reported
 as documentation-only rather than as a full aggregate result.
+
+### Repository-wide checks
 
 The standards program scans Python source, scripts, tests, and examples for
 public annotations, file and function length, control-flow nesting, cyclomatic
@@ -257,3 +235,45 @@ unclassified.
 These checks prove repository source consistency for the exact candidate. They
 do not prove hosted checks or reviews, provider execution, registry state,
 publication, installation, discovery, activation, runtime behavior, or rights.
+
+## Optional external readiness-parser probe
+
+The `readiness-integration` dependency group supports a caller-authorised
+synthetic parser probe against an external readiness helper. The default
+developer group also includes this dependency so the normal test suite can
+exercise its controls. Prepare the explicit group in
+the checkout with
+`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen --group readiness-integration`.
+Then run the probe without resolving or downloading dependencies:
+
+```sh
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" \
+  mise exec -- uv run --frozen --no-sync --offline --no-python-downloads \
+  --group readiness-integration python -I scripts/verify_external_readiness.py \
+  --probe <authorised-probe> --probe-sha256 <probe-sha256> \
+  --helper <authorised-helper> --helper-sha256 <helper-sha256>
+```
+
+The caller must independently inspect and authorise both Python inputs, trust
+the selected Python environment, and obtain expected digests from its own
+trusted source. The command checks parser package versions and imports,
+snapshots matching regular-file bytes, then runs
+the probe with Python isolated mode, a limited environment and a 30-second
+direct-child timeout. Probe output is suppressed; the JSON result records its
+exit status and reports missing prerequisites, rejected inputs, failure or
+timeout separately. Its result records verified input digests as byte identity,
+not trust or environment-file attestation. `probe_attempted` is conservative:
+a storage or cleanup error after an attempt can return a blocker after code
+may already have run, so inspect before any retry. Exit zero means only that
+the supplied probe exited zero.
+The caller remains responsible for the probe's actual coverage. Digest matching
+does not authenticate its author or prevent the authorised probe from changing
+its own behaviour.
+
+This command executes external code and is not a security sandbox. Filesystem
+and network access remain subject to the host's effective controls; Python's
+isolated mode does not provide containment. The timeout does not guarantee
+cleanup of descendants created by a probe. Use only inputs that do not spawn
+uncontrolled children. The external readiness policy stays with its owner;
+this test cannot establish a hosted review, current-head receipt or merge
+readiness, and does not change the default SDK runtime dependencies.
