@@ -133,9 +133,32 @@ project work. A worker with the key can sign commits as that identity.
 
 For a rollout check, use this signed environment and the same repository,
 project, checkout and agent family as the publication loop. Verify the setup
-log reports a successful native signer probe and profile admission. Confirm
-the launcher rejects a sibling checkout and a receipt outside the admitted
-path. A live setup check requires its own paid-run approval. Preserve the
+log reports a successful native signer probe and profile admission. From the
+root of the admitted checkout, use the installed launcher to check both
+boundaries:
+
+```bash
+helper="$HOME/.codex/scripts/pr-readiness.py"
+outside="$(mktemp -d "${TMPDIR:-/tmp}/sdk-unbound.XXXXXXXX")"
+
+/usr/bin/python3 -I -B "$helper" --check-installation
+/usr/bin/python3 -I -B "$helper" --phase create --check-receipt --repo-root "$outside"
+/usr/bin/python3 -I -B "$helper" --phase create --check-receipt --receipt "$outside/receipt.json"
+rmdir "$outside"
+```
+
+The first command should exit 0 and report that the checkout, receipt path,
+and protected tools were admitted. The next two commands should each exit 2
+and report that the path is outside the bound checkout. The third command
+checks a receipt path and does not write a receipt. Record each outcome as
+`pass`, `fail`, or `blocked` against the exact SDK and Dots revisions.
+
+For local containment proof, run
+`python3 -m unittest discover -s tests -p test_worker_readiness.py` from a
+Dots checkout at the revision pinned in the installer. Record that result
+separately from the installed Linux worker checks.
+
+A live setup check requires its own paid-run approval. Preserve the
 20,000-credit reserve and apply the issue label only after setup is verified.
 
 After preparation, retain the image dependencies. If a sync is necessary,
