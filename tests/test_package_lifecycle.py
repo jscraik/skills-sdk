@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from skills_sdk.core.errors import ContractError
+from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.package import (
     IntakeChecks,
     IntakeDecision,
@@ -19,8 +21,10 @@ from skills_sdk.models.package import (
     PluginIdentity,
     SkillIdentity,
 )
+from skills_sdk.models.packaging import PackageReceipt
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "package-lifecycle"
+RECEIPT_FIXTURES = FIXTURE_ROOT.with_name("package-receipts")
 
 
 def _candidate() -> PackageCandidateIdentity:
@@ -121,3 +125,31 @@ def test_plugin_identity_is_distinct_from_skill_identity() -> None:
             name="example.plugin",
             version="1.0.0",
         )
+
+
+def test_manifest_and_receipt_must_bind_same_candidate() -> None:
+    payload = json.loads((RECEIPT_FIXTURES / "accepted.json").read_text(encoding="utf-8"))
+    payload["manifest"]["candidate"]["source_revision"] = "2" * 40
+    with pytest.raises(ValidationError, match="same candidate"):
+        PackageReceipt.model_validate(payload)
+
+
+def test_package_candidate_is_not_a_machine_path() -> None:
+    candidate = _candidate()
+    assert candidate.package_id == "synthetic-skill"
+
+
+def test_schema_registry_rejects_receipt_candidate_mismatch() -> None:
+    payload = json.loads((RECEIPT_FIXTURES / "accepted.json").read_text(encoding="utf-8"))
+    payload["manifest"]["candidate"]["source_revision"] = "2" * 40
+    with pytest.raises(ContractError) as error:
+        SchemaRegistry().validate("package-receipt.v1", payload)
+    assert any("same candidate" in detail for detail in error.value.details)
+
+
+def test_schema_registry_rejects_receipt_missing_manifest_path() -> None:
+    payload = json.loads((RECEIPT_FIXTURES / "accepted.json").read_text(encoding="utf-8"))
+    payload["included_files"] = ["SKILL.md"]
+    with pytest.raises(ContractError) as error:
+        SchemaRegistry().validate("package-receipt.v1", payload)
+    assert any("every manifest path" in detail for detail in error.value.details)

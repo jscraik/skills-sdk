@@ -40,23 +40,40 @@ def _paths(output: bytes) -> set[str]:
 
 def _ordinary_prose(root: Path, path: str, revisions: tuple[str, str]) -> bool:
     """Check the prose allowlist and reject unsafe revision, index, or filesystem modes."""
+    if not _is_prose_path(path):
+        return False
+    return _has_prose_modes(root, path, revisions) and _safe_worktree_path(root, path)
+
+
+def _is_prose_path(path: str) -> bool:
     relative = Path(path)
     if relative.name == "AGENTS.md" or path == "docs/standards.md":
         return False
-    if path not in _ROOT_PROSE and not (relative.parts[0] == "docs" and relative.suffix in _SUFFIXES):
-        return False
+    return path in _ROOT_PROSE or (relative.parts[0] == "docs" and relative.suffix in _SUFFIXES)
+
+
+def _has_prose_modes(root: Path, path: str, revisions: tuple[str, str]) -> bool:
     for revision in revisions:
         entry = _git(root, "ls-tree", "-z", revision, "--", path)
         if entry and not entry.startswith(b"100644 blob "):
             return False
     indexed = _git(root, "ls-files", "--stage", "-z", "--", path)
-    for entry in indexed.split(b"\0"):
-        if entry and (not entry.startswith(b"100644 ") or not entry.partition(b"\t")[0].endswith(b" 0")):
-            return False
+    return all(map(_ordinary_index_entry, indexed.split(b"\0")))
+
+
+def _ordinary_index_entry(entry: bytes) -> bool:
+    return not entry or (entry.startswith(b"100644 ") and entry.partition(b"\t")[0].endswith(b" 0"))
+
+
+def _safe_worktree_path(root: Path, path: str) -> bool:
     source = root / path
-    if any(parent.is_symlink() for parent in (source, *source.parents) if parent != root):
+    if _has_symlink(root, source):
         return False
     return not source.exists() or (source.is_file() and not source.stat().st_mode & 0o111)
+
+
+def _has_symlink(root: Path, source: Path) -> bool:
+    return any(parent.is_symlink() for parent in (source, *source.parents) if parent != root)
 
 
 def _tracked_executable_drift(root: Path) -> bool:
@@ -67,45 +84,76 @@ def _tracked_executable_drift(root: Path) -> bool:
         metadata, _, path = entry.partition(b"\t")
         if metadata.split()[0] != b"100644":
             continue
-        try:
-            mode = (root / path.decode("utf-8")).lstat().st_mode
-        except FileNotFoundError:
-            continue
-        if stat.S_ISREG(mode) and mode & 0o111:
+        if _is_executable_file(root / path.decode("utf-8")):
             return True
     return False
 
 
+def _is_executable_file(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+
 def validation_scope(root: Path, base: str, head: str) -> str:
     """Fail closed on unknown identity, non-prose bytes, modes and dirty paths."""
-    if Path(_git(root, "rev-parse", "--show-toplevel").decode().strip()).resolve() != root.resolve():
+    baseline, resolved, accepted = _validated_revisions(root, base, head)
+    if not _is_ancestor(root, accepted, resolved):
+        return "full"
+    if _has_unsafe_index_flags(root) or _tracked_executable_drift(root):
+        return "full"
+    paths = _changed_paths(root, baseline, resolved)
+    return "docs" if _only_prose(root, paths, (baseline, resolved)) else "full"
+
+
+def _only_prose(root: Path, paths: set[str], revisions: tuple[str, str]) -> bool:
+    return bool(paths) and all(_ordinary_prose(root, path, revisions) for path in paths)
+
+
+def _validated_revisions(root: Path, base: str, head: str) -> tuple[str, str, str]:
+    top = _git(root, "rev-parse", "--show-toplevel").decode().strip()
+    if Path(top).resolve() != root.resolve():
         raise ValueError("root must identify the checkout top level")
     actual = _git(root, "rev-parse", "HEAD").decode().strip()
-    resolved = _git(root, "rev-parse", "--verify", f"{head}^{{commit}}").decode().strip()
-    baseline = _git(root, "rev-parse", "--verify", f"{base}^{{commit}}").decode().strip()
+    resolved = _resolve_commit(root, head)
+    baseline = _resolve_commit(root, base)
     if actual != resolved:
         raise ValueError("head must identify the current checkout")
-    accepted = _git(root, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}").decode().strip()
+    accepted = _resolve_commit(root, "refs/remotes/origin/main")
     # An unmerged head cannot be declared as its own accepted base to hide code.
     _git(root, "merge-base", "--is-ancestor", baseline, accepted)
+    return baseline, resolved, accepted
+
+
+def _resolve_commit(root: Path, revision: str) -> str:
+    return _git(root, "rev-parse", "--verify", f"{revision}^{{commit}}").decode().strip()
+
+
+def _is_ancestor(root: Path, earlier: str, later: str) -> bool:
     try:
-        _git(root, "merge-base", "--is-ancestor", accepted, resolved)
+        _git(root, "merge-base", "--is-ancestor", earlier, later)
     except subprocess.CalledProcessError as error:
         if error.returncode != 1:
             raise
-        return "full"
+        return False
+    return True
+
+
+def _has_unsafe_index_flags(root: Path) -> bool:
     # Index flags can hide modified tracked files from every diff query.
     indexed = _git(root, "ls-files", "-v", "-z")
-    if any(entry and not entry.startswith(b"H ") for entry in indexed.split(b"\0")) or _tracked_executable_drift(root):
-        return "full"
+    return any(entry and not entry.startswith(b"H ") for entry in indexed.split(b"\0"))
+
+
+def _changed_paths(root: Path, baseline: str, resolved: str) -> set[str]:
     paths = _paths(_git(root, "diff", "--no-renames", "--name-only", "-z", baseline, resolved, "--"))
     paths |= _paths(_git(root, "diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD", "--"))
     worktree = _git(root, "status", "--porcelain=v1", "--untracked-files=no", "--no-renames", "-z")
     paths |= {entry[3:].decode("utf-8") for entry in worktree.split(b"\0") if entry}
     paths |= _paths(_git(root, "ls-files", "--others", "--exclude-standard", "-z"))
-    if not paths or not all(_ordinary_prose(root, path, (baseline, resolved)) for path in paths):
-        return "full"
-    return "docs"
+    return paths
 
 
 def main() -> int:

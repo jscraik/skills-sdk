@@ -30,7 +30,7 @@ from skills_sdk.models.package import (
     SavedReleaseProvenance,
 )
 from skills_sdk.models.packaging import PackageReceiptBlocker
-from skills_sdk.models.validation import SkillPackageValidation, ValidationSeverity
+from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
 
 _CHECK_BLOCKERS = {
     "identity": "identity_unconfirmed",
@@ -64,21 +64,37 @@ def _intake_evidence_data(value: object, active: set[int] | None = None, depth: 
     if depth > MAX_JSON_NESTING_DEPTH:
         raise ValueError("intake evidence exceeds the maximum JSON nesting depth")
     if isinstance(value, (_ContractModel, Mapping, list, tuple)):
-        active = active if active is not None else set()
-        identity = id(value)
-        if identity in active:
-            raise ValueError("intake evidence cannot contain cyclic containers")
-        active.add(identity)
-        try:
-            if isinstance(value, (_ContractModel, Mapping)):
-                items = dict(value) if isinstance(value, _ContractModel) else value
-                return {key: _intake_evidence_data(item, active, depth + 1) for key, item in items.items()}
-            return tuple(_intake_evidence_data(item, active, depth + 1) for item in value)
-        finally:
-            active.remove(identity)
+        return _intake_collection_data(value, active if active is not None else set(), depth + 1)
+    return _intake_scalar(value)
+
+
+def _intake_scalar(value: object) -> object:
     if isinstance(value, Iterable) and not isinstance(value, (str, bytes)):
         raise ValueError("intake evidence sequences must be lists or tuples")
     return value
+
+
+def _intake_collection_data(
+    value: _ContractModel | Mapping[object, object] | list[object] | tuple[object, ...], active: set[int], depth: int
+) -> object:
+    identity = id(value)
+    if identity in active:
+        raise ValueError("intake evidence cannot contain cyclic containers")
+    active.add(identity)
+    try:
+        return _copy_intake_collection(value, active, depth)
+    finally:
+        active.remove(identity)
+
+
+def _copy_intake_collection(
+    value: _ContractModel | Mapping[object, object] | list[object] | tuple[object, ...], active: set[int], depth: int
+) -> object:
+    if isinstance(value, _ContractModel):
+        value = dict(value)
+    if isinstance(value, Mapping):
+        return {key: _intake_evidence_data(item, active, depth) for key, item in value.items()}
+    return tuple(_intake_evidence_data(item, active, depth) for item in value)
 
 
 def build_intake_decision(
@@ -93,26 +109,47 @@ def build_intake_decision(
     checks = IntakeChecks.model_validate(_intake_evidence_data(checks), strict=True)
     check_blockers = tuple(code for field, code in _CHECK_BLOCKERS.items() if not getattr(checks, field))
     blocker_codes = tuple(dict.fromkeys((*additional_blocker_codes, *check_blockers)))
-    if additional_blocker_codes or not (checks.identity and checks.provenance and checks.rights):
-        status = IntakeDecisionStatus.BLOCK
-    elif not checks.owner_unchanged:
-        status = IntakeDecisionStatus.NEEDS_OWNER_DECISION
-    else:
-        status = IntakeDecisionStatus.ADMIT
+    status = _intake_status(checks, additional_blocker_codes)
     return IntakeDecision(candidate=candidate, decision=status, checks=checks, blocker_codes=blocker_codes)
+
+
+def _intake_status(checks: IntakeChecks, codes: tuple[str, ...]) -> IntakeDecisionStatus:
+    if codes or not _admission_checks_pass(checks):
+        return IntakeDecisionStatus.BLOCK
+    if not checks.owner_unchanged:
+        return IntakeDecisionStatus.NEEDS_OWNER_DECISION
+    return IntakeDecisionStatus.ADMIT
+
+
+def _admission_checks_pass(checks: IntakeChecks) -> bool:
+    return checks.identity and checks.provenance and checks.rights
 
 
 def _public_owner_metadata(value: object) -> object:
     value = _intake_evidence_data(value)
     if isinstance(value, Mapping):
-        fields = [value[key] for key in ("owner", "maintainer") if key in value]
-        rights = value.get("rights")
-        if isinstance(rights, Mapping) and "license" in rights:
-            fields.append(rights["license"])
-        for text in fields:
-            if not isinstance(text, str) or re.search(_OWNER_PRIVATE_PATTERN, text):
-                raise ValueError("intake owner metadata must be public text without machine paths or credential shapes")
+        for text in _owner_text_values(value):
+            _require_public_owner_text(text)
     return value
+
+
+def _owner_text_values(value: Mapping[object, object]) -> list[object]:
+    fields = [value[key] for key in ("owner", "maintainer") if key in value]
+    rights = value.get("rights")
+    if isinstance(rights, Mapping) and "license" in rights:
+        fields.append(rights["license"])
+    return fields
+
+
+def _require_public_owner_text(text: object) -> None:
+    if not isinstance(text, str) or re.search(_OWNER_PRIVATE_PATTERN, text):
+        raise ValueError("intake owner metadata must be public text without machine paths or credential shapes")
+
+
+def _require_boolean_check_values(value: Mapping[object, object]) -> None:
+    for field in _CHECK_BLOCKERS:
+        if field in value and type(value[field]) is not bool:
+            raise ValueError("intake checks must contain actual booleans")
 
 
 class SkillPackageIntakeContext(_ContractModel):
@@ -153,9 +190,7 @@ class SkillPackageIntakeContext(_ContractModel):
         if isinstance(value, IntakeChecks):
             value = value.model_dump(mode="python")
         if isinstance(value, Mapping):
-            for field in _CHECK_BLOCKERS:
-                if field in value and type(value[field]) is not bool:
-                    raise ValueError("intake checks must contain actual booleans")
+            _require_boolean_check_values(value)
         return value
 
     @field_validator("source_path")
@@ -211,89 +246,116 @@ class SkillPackageIntakeReceipt(_ContractModel):
 
     @model_validator(mode="after")
     def proof_is_candidate_bound(self) -> SkillPackageIntakeReceipt:
-        if self.candidate is None:
+        candidate = self.candidate
+        if candidate is None:
             raise ValueError("intake receipt must retain its resolved candidate")
+        self._require_validated_candidate(candidate)
+        if self.status == "normalized":
+            self._require_normalized_intake(candidate)
+        else:
+            self._require_blocked_intake(candidate)
+        return self
+
+    def _require_validated_candidate(self, candidate: PackageCandidateIdentity) -> None:
+        self._require_validation_identity(candidate)
+        if self.decision is None:
+            raise ValueError("resolved intake candidate requires a decision")
+        if candidate.content_sha256 != candidate_content_sha256(self.validation.files):
+            raise ValueError("intake candidate digest must match validation files")
+        if self.context.source_revision != candidate.source_revision:
+            raise ValueError("intake context revision must match the candidate")
+
+    def _require_validation_identity(self, candidate: PackageCandidateIdentity) -> None:
+        self._require_sorted_validation_paths()
+        if candidate != self.validation.candidate:
+            raise ValueError("intake receipt candidate must match validation")
+        identity = self.validation.identity
+        if identity is not None and identity.package_id != candidate.package_id:
+            raise ValueError("intake validation identity must match the candidate")
+
+    def _require_sorted_validation_paths(self) -> None:
         paths = tuple(item.path for item in self.validation.files)
         if paths != tuple(sorted(paths)):
             raise ValueError("intake validation files must be sorted by path")
-        if self.candidate != self.validation.candidate:
-            raise ValueError("intake receipt candidate must match validation")
-        if (
-            self.candidate is not None
-            and self.validation.identity is not None
-            and self.validation.identity.package_id != self.candidate.package_id
-        ):
-            raise ValueError("intake validation identity must match the candidate")
-        if self.candidate is not None and self.decision is None:
-            raise ValueError("resolved intake candidate requires a decision")
-        if self.candidate is not None and self.candidate.content_sha256 != candidate_content_sha256(
-            self.validation.files
-        ):
-            raise ValueError("intake candidate digest must match validation files")
-        if self.candidate is not None and self.context.source_revision != self.candidate.source_revision:
-            raise ValueError("intake context revision must match the candidate")
-        if self.status == "normalized":
-            if self.validation.status != "pass":
-                raise ValueError("normalized intake requires passing validation")
-            if None in (self.candidate, self.source, self.decision, self.normalized_package):
-                raise ValueError("normalized intake requires complete source, decision, and package proof")
-            if self.blocker is not None:
-                raise ValueError("normalized intake cannot contain a blocker")
-            assert self.candidate is not None
-            assert self.source is not None
-            assert self.decision is not None
-            assert self.normalized_package is not None
-            if self.normalized_package.lifecycle is not PackageLifecycleState.NORMALIZED:
-                raise ValueError("normalized intake requires the normalized package lifecycle")
-            if self.normalized_package.dependencies:
-                raise ValueError("normalized intake cannot assert dependency metadata")
-            if self.source.package_id != self.candidate.package_id:
-                raise ValueError("intake source must bind the candidate package")
-            self._require_source_binding()
-            if self.decision.candidate != self.candidate:
-                raise ValueError("intake decision must bind the candidate")
-            if self.decision.checks != self.context.checks:
-                raise ValueError("intake decision checks must match the context")
-            if self.decision != build_intake_decision(self.candidate, self.context.checks):
-                raise ValueError("intake decision must match its persisted checks")
-            if self.normalized_package.source != self.source:
-                raise ValueError("normalized package must retain the intake source")
-            if self.normalized_package.identity != self.validation.identity:
-                raise ValueError("normalized package identity must match validation")
-            if self.normalized_package.owner != self.context.owner:
-                raise ValueError("normalized package owner must match the context")
-        else:
-            primary = next(
-                (finding for finding in self.validation.findings if finding.severity is ValidationSeverity.BLOCKER),
-                None,
-            )
-            if primary is None:
-                raise ValueError("blocked intake requires a validation blocker")
-            expected_blocker = PackageReceiptBlocker(
-                code=primary.code,
-                message=primary.message,
-                evidence_refs=primary.evidence_refs,
-            )
-            if self.blocker != expected_blocker:
-                raise ValueError("intake blocker must match the primary validation blocker")
-            if self.normalized_package is not None or self.source is not None:
-                raise ValueError("blocked intake cannot claim normalized package proof")
-            if self.decision is not None and self.decision.decision is IntakeDecisionStatus.ADMIT:
-                raise ValueError("blocked intake cannot contain an admit decision")
-            if self.decision is not None:
-                if self.decision.candidate != self.candidate:
-                    raise ValueError("blocked intake decision must bind the candidate")
-                expected_checks = self.context.checks
-                if self.decision.checks != expected_checks:
-                    raise ValueError("blocked intake decision must preserve context checks")
-                expected_decision = build_intake_decision(
-                    self.candidate,
-                    expected_checks,
-                    additional_blocker_codes=(primary.code,),
-                )
-                if self.decision != expected_decision:
-                    raise ValueError("blocked intake decision must match its persisted evidence")
-        return self
+
+    def _require_normalized_intake(self, candidate: PackageCandidateIdentity) -> None:
+        if self.validation.status != "pass":
+            raise ValueError("normalized intake requires passing validation")
+        if None in (self.source, self.decision, self.normalized_package):
+            raise ValueError("normalized intake requires complete source, decision, and package proof")
+        if self.blocker is not None:
+            raise ValueError("normalized intake cannot contain a blocker")
+        self._require_normalized_source(candidate)
+        self._require_normalized_decision(candidate)
+        self._require_normalized_package()
+
+    def _require_normalized_source(self, candidate: PackageCandidateIdentity) -> None:
+        assert self.source is not None and self.normalized_package is not None
+        if self.normalized_package.lifecycle is not PackageLifecycleState.NORMALIZED:
+            raise ValueError("normalized intake requires the normalized package lifecycle")
+        if self.normalized_package.dependencies:
+            raise ValueError("normalized intake cannot assert dependency metadata")
+        if self.source.package_id != candidate.package_id:
+            raise ValueError("intake source must bind the candidate package")
+        self._require_source_binding()
+
+    def _require_normalized_decision(self, candidate: PackageCandidateIdentity) -> None:
+        assert self.decision is not None
+        if self.decision.candidate != candidate:
+            raise ValueError("intake decision must bind the candidate")
+        if self.decision.checks != self.context.checks:
+            raise ValueError("intake decision checks must match the context")
+        if self.decision != build_intake_decision(candidate, self.context.checks):
+            raise ValueError("intake decision must match its persisted checks")
+
+    def _require_normalized_package(self) -> None:
+        package = self.normalized_package
+        assert package is not None
+        if package.source != self.source:
+            raise ValueError("normalized package must retain the intake source")
+        if package.identity != self.validation.identity:
+            raise ValueError("normalized package identity must match validation")
+        if package.owner != self.context.owner:
+            raise ValueError("normalized package owner must match the context")
+
+    def _require_blocked_intake(self, candidate: PackageCandidateIdentity) -> None:
+        primary = self._primary_validation_blocker()
+        expected = PackageReceiptBlocker(
+            code=primary.code, message=primary.message, evidence_refs=primary.evidence_refs
+        )
+        if self.blocker != expected:
+            raise ValueError("intake blocker must match the primary validation blocker")
+        if self.normalized_package is not None or self.source is not None:
+            raise ValueError("blocked intake cannot claim normalized package proof")
+        self._require_blocked_decision(candidate, primary.code)
+
+    def _primary_validation_blocker(self) -> SkillPackageFinding:
+        primary = next(
+            (finding for finding in self.validation.findings if finding.severity is ValidationSeverity.BLOCKER), None
+        )
+        if primary is None:
+            raise ValueError("blocked intake requires a validation blocker")
+        return primary
+
+    def _require_blocked_decision(self, candidate: PackageCandidateIdentity, primary_code: str) -> None:
+        decision = self.decision
+        if decision is None:
+            return
+        if decision.decision is IntakeDecisionStatus.ADMIT:
+            raise ValueError("blocked intake cannot contain an admit decision")
+        if decision.candidate != candidate:
+            raise ValueError("blocked intake decision must bind the candidate")
+        self._require_blocked_decision_projection(decision, candidate, primary_code)
+
+    def _require_blocked_decision_projection(
+        self, decision: IntakeDecision, candidate: PackageCandidateIdentity, primary_code: str
+    ) -> None:
+        expected_checks = self.context.checks
+        if decision.checks != expected_checks:
+            raise ValueError("blocked intake decision must preserve context checks")
+        expected = build_intake_decision(candidate, expected_checks, additional_blocker_codes=(primary_code,))
+        if decision != expected:
+            raise ValueError("blocked intake decision must match its persisted evidence")
 
     def _require_source_binding(self) -> None:
         """Preserve the frozen repository-backed intake source comparisons."""
@@ -302,6 +364,10 @@ class SkillPackageIntakeReceipt(_ContractModel):
             raise ValueError("intake source revision must bind the candidate")
         if self.source.provenance.content_sha256 != self.candidate.content_sha256:
             raise ValueError("intake source digest must bind the candidate")
+        self._require_source_context()
+
+    def _require_source_context(self) -> None:
+        assert self.source is not None
         if self.source.provenance.repository != self.context.source_repository:
             raise ValueError("intake source repository must match the context")
         if self.source.provenance.path != self.context.source_path:

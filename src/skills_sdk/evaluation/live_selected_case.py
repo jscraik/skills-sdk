@@ -36,6 +36,7 @@ from skills_sdk.providers import (
     DEFAULT_PROVIDER_CALL_LIMITS,
     JsonValue,
     ProviderCallLimits,
+    ProviderCallOutcome,
     TextProviderAdapter,
     execute_provider_call,
 )
@@ -55,7 +56,8 @@ class SelectedCaseJudgeInput:
 class SelectedCaseJudgeAdapter(Protocol):
     """Host-owned judge that returns evidence for the actual provider output."""
 
-    identity: ProviderIdentityV2
+    @property
+    def identity(self) -> ProviderIdentityV2: ...
 
     async def judge(self, inputs: SelectedCaseJudgeInput) -> object: ...
 
@@ -94,34 +96,41 @@ async def _judge_bindings(judge: SelectedCaseJudgeAdapter | None) -> _JudgeBindi
     if judge is None:
         return None
 
-    async def read_bindings() -> _JudgeBindings | None:
-        raw_identity, raw_judge, raw_cleanup = judge.identity, judge.judge, judge.cleanup
-        if not isinstance(raw_identity, ProviderIdentityV2):
-            return None
-        identity = ProviderIdentityV2.model_validate(raw_identity.model_dump(mode="json"))
-        if not inspect.iscoroutinefunction(raw_judge) or not inspect.iscoroutinefunction(raw_cleanup):
-            return None
-        inspect.signature(raw_judge).bind(None)
-        inspect.signature(raw_cleanup).bind()
-        fields = (
-            identity.provider_id,
-            identity.model_id,
-            identity.version_or_digest,
-            identity.adapter_id,
-            identity.adapter_version_or_digest,
-        )
-        if not all(_public_text_is_redaction_safe(value) for value in fields):
-            return None
-        return _JudgeBindings(
-            identity=identity,
-            judge=cast(Callable[[SelectedCaseJudgeInput], Awaitable[object]], raw_judge),
-            cleanup=cast(Callable[[], Awaitable[None]], raw_cleanup),
-        )
-
-    observed = (await gather(read_bindings(), return_exceptions=True))[0]
+    observed = (await gather(_read_judge_bindings(judge), return_exceptions=True))[0]
     if isinstance(observed, BaseException):
         return None
     return observed
+
+
+async def _read_judge_bindings(judge: SelectedCaseJudgeAdapter) -> _JudgeBindings | None:
+    raw_identity, raw_judge, raw_cleanup = judge.identity, judge.judge, judge.cleanup
+    if not isinstance(raw_identity, ProviderIdentityV2):
+        return None
+    identity = ProviderIdentityV2.model_validate(raw_identity.model_dump(mode="json"))
+    if not _valid_async_hooks(raw_judge, raw_cleanup):
+        return None
+    if not _public_adapter_identity(identity):
+        return None
+    return _JudgeBindings(identity, raw_judge, raw_cleanup)
+
+
+def _valid_async_hooks(judge: Callable[..., object], cleanup: Callable[..., object]) -> bool:
+    if not inspect.iscoroutinefunction(judge) or not inspect.iscoroutinefunction(cleanup):
+        return False
+    inspect.signature(judge).bind(None)
+    inspect.signature(cleanup).bind()
+    return True
+
+
+def _public_adapter_identity(identity: ProviderIdentityV2) -> bool:
+    fields = (
+        identity.provider_id,
+        identity.model_id,
+        identity.version_or_digest,
+        identity.adapter_id,
+        identity.adapter_version_or_digest,
+    )
+    return all(map(_public_text_is_redaction_safe, fields))
 
 
 def _consume_detached_judge_result(task: asyncio.Task[object]) -> None:
@@ -150,58 +159,50 @@ async def _bounded_judge_wait(awaitable: Awaitable[object], seconds: float) -> o
 
 
 async def _judge_once(
-    judge: _JudgeBindings,
-    definition: SelectedCaseDefinition,
-    request: ProviderExecutionRequest,
-    output_text: str,
-    output_sha256: str,
-    limits: ProviderCallLimits,
+    judge: _JudgeBindings, inputs: SelectedCaseJudgeInput, limits: ProviderCallLimits
 ) -> tuple[object | None, str | None]:
     evidence: object | None = None
     failure: str | None = None
-    inputs = SelectedCaseJudgeInput(
-        request=request,
-        output_text=output_text,
-        output_sha256=output_sha256,
-        assertion_contract_sha256=definition.assertion_contract_sha256,
-        assertions=definition.semantic_assertions,
-    )
-
-    async def invoke_judge() -> object:
-        return await judge.judge(inputs)
-
-    async def invoke_cleanup() -> None:
-        return await judge.cleanup()
-
     try:
-        observed = (
-            await gather(
-                _bounded_judge_wait(invoke_judge(), limits.overall_seconds),
-                return_exceptions=True,
-            )
-        )[0]
-        if isinstance(observed, CancelledError):
-            failure = "judge_execution_failed"
-        elif isinstance(observed, TimeoutError):
-            failure = "judge_timeout"
-        elif isinstance(observed, BaseException):
-            failure = "judge_execution_failed"
-        else:
-            evidence = observed
+        evidence, failure = await _invoke_judge(judge, inputs, limits.overall_seconds)
     finally:
-        cleanup_result = (
-            await gather(
-                _bounded_judge_wait(invoke_cleanup(), limits.cleanup_seconds),
-                return_exceptions=True,
-            )
-        )[0]
-        if failure is None and isinstance(cleanup_result, CancelledError):
-            failure = "judge_cleanup_failed"
-        elif failure is None and isinstance(cleanup_result, TimeoutError):
-            failure = "judge_cleanup_timeout"
-        elif failure is None and (isinstance(cleanup_result, BaseException) or cleanup_result is not None):
-            failure = "judge_cleanup_failed"
+        cleanup_failure = await _cleanup_judge(judge, limits.cleanup_seconds)
+        if failure is None:
+            failure = cleanup_failure
     return evidence, failure
+
+
+async def _invoke_judge(
+    judge: _JudgeBindings, inputs: SelectedCaseJudgeInput, seconds: float
+) -> tuple[object | None, str | None]:
+    observed = (await gather(_bounded_judge_wait(_call_judge(judge, inputs), seconds), return_exceptions=True))[0]
+    if isinstance(observed, CancelledError):
+        return None, "judge_execution_failed"
+    if isinstance(observed, TimeoutError):
+        return None, "judge_timeout"
+    if isinstance(observed, BaseException):
+        return None, "judge_execution_failed"
+    return observed, None
+
+
+async def _call_judge(judge: _JudgeBindings, inputs: SelectedCaseJudgeInput) -> object:
+    return await judge.judge(inputs)
+
+
+async def _cleanup_judge(judge: _JudgeBindings, seconds: float) -> str | None:
+    result = (await gather(_bounded_judge_wait(_call_judge_cleanup(judge), seconds), return_exceptions=True))[0]
+    if isinstance(result, CancelledError):
+        return "judge_cleanup_failed"
+    if isinstance(result, TimeoutError):
+        return "judge_cleanup_timeout"
+    if result is not None:
+        return "judge_cleanup_failed"
+    return None
+
+
+async def _call_judge_cleanup(judge: _JudgeBindings) -> object:
+    cleanup = cast(Callable[[], Awaitable[object]], judge.cleanup)
+    return await cleanup()
 
 
 async def _convert_judge_evidence(value: object) -> SelectedCaseJudgeEvidence:
@@ -232,112 +233,225 @@ async def _execute_selected_case_with_judge(
 ) -> EvaluationReceiptV2:
     """Share the bounded lifecycle with an explicitly selected private binding check."""
 
-    safety_evidence = None
+    run = await _prepare_live_run(definition, request, input_payload)
+    blocked = _pre_execution_blocker(run, matches_request)
+    if blocked is not None:
+        return blocked
+    return await _execute_bound_judge(run, adapter, judge)
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveSelectedRun:
+    definition: SelectedCaseDefinition
+    request: ProviderExecutionRequest
+    payload: JsonValue
+    safety: object
+
+    def block(self, code: str, refs: tuple[str, ...] = ()) -> EvaluationReceiptV2:
+        return _blocked(self.definition, self.request, code, refs)
+
+
+async def _prepare_live_run(
+    definition: SelectedCaseDefinition,
+    request: ProviderExecutionRequest,
+    input_payload: JsonValue | SelectedCaseExecutionInput,
+) -> _LiveSelectedRun:
+    safety = None
     if isinstance(input_payload, SelectedCaseExecutionInput):
-        safety_evidence = input_payload.safety_evidence
+        safety = input_payload.safety_evidence
         input_payload = input_payload.payload
+    stable_definition = await _await_definition(definition)
+    validated_request = await _await_request(request)
+    payload = _canonical_input_payload(input_payload)
+    return _LiveSelectedRun(stable_definition, validated_request, payload, safety)
 
-    async def revalidate_definition() -> SelectedCaseDefinition:
-        return _revalidate_definition(definition)
 
-    observed_definition = (await gather(revalidate_definition(), return_exceptions=True))[0]
-    if isinstance(observed_definition, BaseException):
+async def _await_definition(definition: SelectedCaseDefinition) -> SelectedCaseDefinition:
+    observed = (await gather(_check_definition(definition), return_exceptions=True))[0]
+    if isinstance(observed, BaseException):
         raise ContractError(
             "invalid_selected_case_definition", "selected-case definition failed revalidation"
         ) from None
-    definition = observed_definition
+    return observed
 
-    async def revalidate_request() -> ProviderExecutionRequest:
-        return ProviderExecutionRequest.model_validate(request)
 
-    observed_request = (await gather(revalidate_request(), return_exceptions=True))[0]
-    if isinstance(observed_request, BaseException):
+async def _check_definition(definition: SelectedCaseDefinition) -> SelectedCaseDefinition:
+    return _revalidate_definition(definition)
+
+
+async def _await_request(request: ProviderExecutionRequest) -> ProviderExecutionRequest:
+    observed = (await gather(_check_request(request), return_exceptions=True))[0]
+    if isinstance(observed, BaseException):
         raise ContractError("invalid_provider_request", "provider request failed revalidation") from None
-    request = observed_request
-    provider_fields = (
-        request.provider.provider_id,
-        request.provider.model_id,
-        request.provider.version_or_digest,
-        request.provider.adapter_id,
-        request.provider.adapter_version_or_digest,
-    )
-    if not all(_public_text_is_redaction_safe(value) for value in provider_fields):
+    if not _public_adapter_identity(observed.provider):
         raise ContractError("invalid_provider_request", "provider identity contains private values")
-    payload = _canonical_input_payload(input_payload)
-    if not matches_request(definition, request, payload):
-        return _blocked(definition, request, "selected_case_request_mismatch")
-    if request.status != "prepared":
-        blocker = request.blocker
-        return _blocked(
-            definition,
-            request,
-            blocker.code if blocker is not None else "provider_request_blocked",
-            blocker.evidence_refs if blocker is not None else request.evidence_refs,
-        )
-    safety_blocker = assess_pre_execution_safety(request, safety_evidence, package_root=definition._package_root)
-    if safety_blocker is not None:
-        return _blocked(definition, request, safety_blocker.code, safety_blocker.evidence_refs)
+    return observed
+
+
+async def _check_request(request: ProviderExecutionRequest) -> ProviderExecutionRequest:
+    return ProviderExecutionRequest.model_validate(request)
+
+
+def _pre_execution_blocker(
+    run: _LiveSelectedRun,
+    matches_request: Callable[[SelectedCaseDefinition, ProviderExecutionRequest, JsonValue], bool],
+) -> EvaluationReceiptV2 | None:
+    if not matches_request(run.definition, run.request, run.payload):
+        return run.block("selected_case_request_mismatch")
+    if run.request.status != "prepared":
+        return _blocked_request(run)
+    safety = assess_pre_execution_safety(run.request, run.safety, package_root=run.definition._package_root)
+    if safety is not None:
+        return run.block(safety.code, safety.evidence_refs)
+    return None
+
+
+def _blocked_request(run: _LiveSelectedRun) -> EvaluationReceiptV2:
+    blocker = run.request.blocker
+    code = blocker.code if blocker is not None else "provider_request_blocked"
+    refs = blocker.evidence_refs if blocker is not None else run.request.evidence_refs
+    return run.block(code, refs)
+
+
+async def _execute_bound_judge(
+    run: _LiveSelectedRun, adapter: TextProviderAdapter | None, judge: SelectedCaseJudgeAdapter | None
+) -> EvaluationReceiptV2:
     if adapter is None:
-        return _blocked(definition, request, "provider_adapter_required")
-    judge_bindings = await _judge_bindings(judge)
-    if judge_bindings is None:
-        return _blocked(definition, request, "judge_adapter_required")
+        return run.block("provider_adapter_required")
+    bindings = await _judge_bindings(judge)
+    if bindings is None:
+        return run.block("judge_adapter_required")
     try:
-        judge_limits = replace(DEFAULT_PROVIDER_CALL_LIMITS)
+        limits = replace(DEFAULT_PROVIDER_CALL_LIMITS)
     except (AttributeError, TypeError, ValueError):
-        return _blocked(definition, request, "invalid_judge_limits")
-    request_payload = request.model_dump(mode="json")
-    stable_request = ProviderExecutionRequest.model_validate(request_payload)
+        return run.block("invalid_judge_limits")
+    return await _dispatch_with_bound_judge(run, adapter, bindings, limits)
+
+
+async def _dispatch_with_bound_judge(
+    run: _LiveSelectedRun, adapter: TextProviderAdapter, bindings: _JudgeBindings, limits: ProviderCallLimits
+) -> EvaluationReceiptV2:
+    dispatched = _snapshot_call(run)
+    output = await _run_provider(run, adapter, dispatched)
+    if isinstance(output, EvaluationReceiptV2):
+        return output
+    return await _evaluate_judged_output(run, dispatched, output, bindings, limits)
+
+
+@dataclass(frozen=True, slots=True)
+class _DispatchedCall:
+    definition: SelectedCaseDefinition
+    request_snapshot: dict[str, object]
+    stable_request: ProviderExecutionRequest
+
+    def block(
+        self, code: str, refs: tuple[str, ...] = (), *, runner: ProviderIdentityV2 | None = None
+    ) -> EvaluationReceiptV2:
+        return _blocked(self.definition, self.stable_request, code, refs, runner=runner)
+
+
+def _snapshot_call(run: _LiveSelectedRun) -> _DispatchedCall:
+    payload = run.request.model_dump(mode="json")
+    return _DispatchedCall(run.definition, payload, ProviderExecutionRequest.model_validate(payload))
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveOutput:
+    text: str
+    digest: str
+    refs: tuple[str, ...]
+
+
+async def _run_provider(
+    run: _LiveSelectedRun, adapter: TextProviderAdapter, dispatched: _DispatchedCall
+) -> _LiveOutput | EvaluationReceiptV2:
     try:
-        outcome = await execute_provider_call(request, payload, adapter)
+        outcome = await execute_provider_call(run.request, run.payload, adapter)
     except ContractError as exc:
-        return _blocked(definition, stable_request, exc.code)
-    if not _request_matches_snapshot(request, request_payload):
-        return _blocked(definition, stable_request, "selected_case_request_mutated")
+        return dispatched.block(exc.code)
+    if not _request_matches_snapshot(run.request, dispatched.request_snapshot):
+        return dispatched.block("selected_case_request_mutated")
+    return _verified_provider_outcome(dispatched, outcome)
+
+
+def _verified_provider_outcome(
+    dispatched: _DispatchedCall, outcome: ProviderCallOutcome
+) -> _LiveOutput | EvaluationReceiptV2:
+    execution = outcome.public_result.execution
     try:
-        outcome.public_result.execution.validate_against_request(stable_request)
+        execution.validate_against_request(dispatched.stable_request)
     except ValueError:
-        return _blocked(
-            definition, stable_request, "selected_case_request_mutated", outcome.public_result.execution.evidence_refs
-        )
-    failure = outcome.public_result.execution.blocker or outcome.public_result.execution.error
+        return dispatched.block("selected_case_request_mutated", execution.evidence_refs)
     if not outcome.public_result.cleanup_succeeded:
-        if failure is not None:
-            return _blocked(definition, stable_request, failure.code, failure.evidence_refs)
-        return _blocked(
-            definition, stable_request, "provider_cleanup_failed", outcome.public_result.execution.evidence_refs
-        )
-    output = outcome.complete_text
-    digest = outcome.public_result.output_sha256
-    if output is None or digest is None:
-        return _blocked(
-            definition,
-            stable_request,
-            failure.code if failure is not None else "provider_output_unavailable",
-            failure.evidence_refs if failure is not None else (),
-        )
-    if hashlib.sha256(output.encode("utf-8")).hexdigest() != digest:
-        return _blocked(definition, stable_request, "invalid_provider_output")
+        return _provider_failure(dispatched, outcome, "provider_cleanup_failed", execution.evidence_refs)
+    return _read_live_output(dispatched, outcome)
+
+
+def _provider_failure(
+    dispatched: _DispatchedCall, outcome: ProviderCallOutcome, code: str, refs: tuple[str, ...]
+) -> EvaluationReceiptV2:
+    execution = outcome.public_result.execution
+    failure = execution.blocker or execution.error
+    return (
+        dispatched.block(failure.code, failure.evidence_refs) if failure is not None else dispatched.block(code, refs)
+    )
+
+
+def _read_live_output(dispatched: _DispatchedCall, outcome: ProviderCallOutcome) -> _LiveOutput | EvaluationReceiptV2:
+    text, digest = outcome.complete_text, outcome.public_result.output_sha256
+    if text is None or digest is None:
+        return _provider_failure(dispatched, outcome, "provider_output_unavailable", ())
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
+        return dispatched.block("invalid_provider_output")
     refs = outcome.public_result.execution.evidence_refs
-    if any(not _public_text_is_redaction_safe(ref) for ref in refs):
-        return _blocked(definition, stable_request, "private_provider_evidence_ref")
-    judge_request = ProviderExecutionRequest.model_validate(request_payload)
-    raw_evidence, failure = await _judge_once(judge_bindings, definition, judge_request, output, digest, judge_limits)
-    if not _request_matches_snapshot(request, request_payload) or not _request_matches_snapshot(
-        judge_request, request_payload
-    ):
-        return _blocked(
-            definition, stable_request, "selected_case_request_mutated", refs, runner=judge_bindings.identity
-        )
+    if not all(map(_public_text_is_redaction_safe, refs)):
+        return dispatched.block("private_provider_evidence_ref")
+    return _LiveOutput(text, digest, refs)
+
+
+async def _evaluate_judged_output(
+    run: _LiveSelectedRun, call: _DispatchedCall, output: _LiveOutput, judge: _JudgeBindings, limits: ProviderCallLimits
+) -> EvaluationReceiptV2:
+    inputs = _judge_input(call.definition, call.request_snapshot, output)
+    judge_request = inputs.request
+    raw, failure = await _judge_once(judge, inputs, limits)
+    if not _judge_requests_match(run.request, judge_request, call.request_snapshot):
+        return call.block("selected_case_request_mutated", output.refs, runner=judge.identity)
     if failure is not None:
-        return _blocked(definition, stable_request, failure, refs, runner=judge_bindings.identity)
-    converted = (await gather(_convert_judge_evidence(raw_evidence), return_exceptions=True))[0]
-    if isinstance(converted, BaseException):
-        return _blocked(definition, stable_request, "invalid_judge_evidence", refs, runner=judge_bindings.identity)
-    evidence = converted
-    if evidence.judge != judge_bindings.identity:
-        return _blocked(definition, stable_request, "judge_identity_mismatch", refs, runner=judge_bindings.identity)
-    observation = _validated_observation(definition, stable_request, evidence, output, digest, refs)
+        return call.block(failure, output.refs, runner=judge.identity)
+    return await _evaluate_live_evidence(call, output, judge.identity, raw)
+
+
+def _judge_input(
+    definition: SelectedCaseDefinition, request_snapshot: dict[str, object], output: _LiveOutput
+) -> SelectedCaseJudgeInput:
+    return SelectedCaseJudgeInput(
+        request=ProviderExecutionRequest.model_validate(request_snapshot),
+        output_text=output.text,
+        output_sha256=output.digest,
+        assertion_contract_sha256=definition.assertion_contract_sha256,
+        assertions=definition.semantic_assertions,
+    )
+
+
+def _judge_requests_match(
+    provider: ProviderExecutionRequest, judge: ProviderExecutionRequest, snapshot: dict[str, object]
+) -> bool:
+    return _request_matches_snapshot(provider, snapshot) and _request_matches_snapshot(judge, snapshot)
+
+
+async def _evaluate_live_evidence(
+    call: _DispatchedCall, output: _LiveOutput, identity: ProviderIdentityV2, raw: object
+) -> EvaluationReceiptV2:
+    evidence = (await gather(_convert_judge_evidence(raw), return_exceptions=True))[0]
+    if isinstance(evidence, BaseException):
+        return call.block("invalid_judge_evidence", output.refs, runner=identity)
+    if evidence.judge != identity:
+        return call.block("judge_identity_mismatch", output.refs, runner=identity)
+    definition = call.definition
+    observation = _validated_observation(
+        definition, call.stable_request, evidence, output.text, output.digest, output.refs
+    )
     return evaluate_scenario_set_v2(definition.scenario_set, (observation,), scorer=definition.scorer)
 
 

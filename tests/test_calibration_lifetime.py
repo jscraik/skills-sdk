@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -11,33 +12,148 @@ from test_matched_calibration import _dimensions
 from test_matched_comparison import _plan
 from test_observed_calibration import _batch, _repeat_trials
 
-from skills_sdk.evaluation import CalibrationTrialAdapters, execute_matched_calibration, execute_scorer_calibration
-from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
+from skills_sdk.evaluation import (
+    CalibrationProbeExecution,
+    CalibrationTrialAdapters,
+    execute_matched_calibration,
+    execute_scorer_calibration,
+)
+from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
+from skills_sdk.models.observed_calibration import ObservedCalibrationPlan, ObservedCalibrationReceipt
+
+
+@dataclass
+class _CapabilityLifetime:
+    closed: bool = False
+
+
+def _tracked_cleanup(
+    original: Callable[[], Awaitable[None]], state: _CapabilityLifetime, events: list[str]
+) -> Callable[[], Awaitable[None]]:
+    async def close() -> None:
+        assert not state.closed
+        state.closed = True
+        events.append("close")
+        await original()
+
+    return close
+
+
+def _calibration_fixture(
+    root: Path, dimensional: bool
+) -> tuple[ObservedCalibrationPlan, tuple[CalibrationProbeExecution, ...], list[str]]:
+    if dimensional:
+        return _dimensions(root, trials=2)
+    plan, batch = _numeric(root)
+    return plan, batch, batch[0].judge.events
+
+
+def _run_calibration(
+    plan: ObservedCalibrationPlan, batch: tuple[CalibrationProbeExecution, ...], dimensional: bool
+) -> MatchedCalibrationReceipt | ObservedCalibrationReceipt:
+    if dimensional:
+        return asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
+    return asyncio.run(execute_scorer_calibration(plan, batch))
+
+
+def _observed_receipt(
+    result: MatchedCalibrationReceipt | ObservedCalibrationReceipt, dimensional: bool
+) -> ObservedCalibrationReceipt:
+    return result.calibration if dimensional else result
+
+
+def _record_trial_lifetimes(batch: tuple[CalibrationProbeExecution, ...]) -> list[str]:
+    events: list[str] = []
+    for item in batch:
+        for pair in (CalibrationTrialAdapters(item.provider, item.judge), *item.trial_adapters):
+            _close_after_use(pair.provider, "complete", events)
+            _close_after_use(pair.judge, "judge", events)
+    return events
+
+
+class _Unreadable:
+    """Fail on any capability access to detect premature metadata inspection."""
+
+    def __getattribute__(self, name: str) -> object:
+        """Raise whenever admission attempts to read a capability attribute."""
+        raise AssertionError(f"unexpected capability access: {name}")
+
+
+def _defective_trial_schedule(
+    batch: tuple[CalibrationProbeExecution, ...], problem: str
+) -> tuple[CalibrationProbeExecution, ...]:
+    first, last = batch[0], batch[-1]
+    changes = _trial_schedule_variants(first, last.trial_adapters[0])
+    broken = (*batch[:-1], replace(last, trial_adapters=changes[problem]))
+    # A separate unused capability proves that schedule admission precedes metadata reads.
+    return (replace(broken[0], judge=_Unreadable()), *broken[1:]) if problem != "judge_alias" else broken
+
+
+def _trial_schedule_variants(first: CalibrationProbeExecution, pair: CalibrationTrialAdapters) -> dict[str, object]:
+    return {
+        "missing": (),
+        "list": [pair],
+        "pair_type": (object(),),
+        "provider_alias": (replace(pair, provider=first.provider),),
+        "judge_alias": (replace(pair, judge=first.judge),),
+        "cross_role": (replace(pair, judge=first.provider),),
+        "missing_provider": (_partial_pair("judge", pair.judge),),
+        "missing_judge": (_partial_pair("provider", pair.provider),),
+    }
+
+
+def _partial_pair(field: str, capability: object) -> CalibrationTrialAdapters:
+    pair = object.__new__(CalibrationTrialAdapters)
+    object.__setattr__(pair, field, capability)
+    return pair
+
+
+def _fail_later_trial(judge: object, failure: str) -> None:
+    if failure == "settings":
+        judge.parameters = judge.parameters.model_copy(update={"temperature": 0.5})
+    elif failure == "identity":
+        judge.identity = judge.identity.model_copy(update={"model_id": "different-model"})
+    elif failure == "cancel":
+        judge.judge = _cancel_invocation
+    else:
+        judge.cleanup = _malformed_cleanup
+
+
+async def _cancel_invocation(inputs: object) -> object:
+    """Simulate cancellation during a later judge invocation."""
+    raise asyncio.CancelledError()
+
+
+async def _malformed_cleanup() -> object:
+    """Return an invalid cleanup result to exercise incomplete execution."""
+    return False
+
+
+def _assert_retained_prefix(
+    result: MatchedCalibrationReceipt | ObservedCalibrationReceipt, dimensional: bool, failure: str
+) -> None:
+    observed = _observed_receipt(result, dimensional)
+    assert result.status == "blocked"
+    assert len(observed.results) == 1
+    assert observed.judge_invocation_count == (1 if failure in {"settings", "identity"} else 2)
+    if dimensional:
+        assert len(result.judgments) == 1
 
 
 def _close_after_use(adapter: object, method: str, events: list[str]) -> None:
     """Wrap an adapter to reject invocation after cleanup and duplicate cleanup."""
     original = getattr(adapter, method)
     cleanup = adapter.cleanup
-    closed = False
+    state = _CapabilityLifetime()
 
     async def invoke(*args: object) -> object:
-        """Record and delegate an invocation only while the capability is open."""
-        if closed:
+        if state.closed:
             raise ValueError("capability was already closed")
         events.append(method)
         return await original(*args)
 
-    async def close() -> None:
-        """Mark the capability closed once before delegating its cleanup."""
-        nonlocal closed
-        assert not closed
-        closed = True
-        events.append("close")
-        await cleanup()
-
     setattr(adapter, method, invoke)
-    adapter.cleanup = close
+    adapter.cleanup = _tracked_cleanup(cleanup, state, events)
 
 
 def _numeric(root: Path) -> tuple[object, tuple[object, ...]]:
@@ -52,22 +168,12 @@ def _numeric(root: Path) -> tuple[object, tuple[object, ...]]:
 @pytest.mark.parametrize("dimensional", [False, True])
 def test_fresh_stateful_trials_close_once(tmp_path: Path, dimensional: bool) -> None:
     """Verify each fresh numeric or dimensional capability runs and closes once."""
-    if dimensional:
-        plan, batch, _ = _dimensions(tmp_path, trials=2)
-    else:
-        plan, batch = _numeric(tmp_path)
-    events: list[str] = []
-    for item in batch:
-        for pair in (CalibrationTrialAdapters(item.provider, item.judge), *item.trial_adapters):
-            _close_after_use(pair.provider, "complete", events)
-            _close_after_use(pair.judge, "judge", events)
-    result = asyncio.run(
-        execute_matched_calibration(plan, _plan().rubric, batch)
-        if dimensional
-        else execute_scorer_calibration(plan, batch)
-    )
+    plan, batch, _ = _calibration_fixture(tmp_path, dimensional)
+    events = _record_trial_lifetimes(batch)
+    result = _run_calibration(plan, batch, dimensional)
+
     assert result.status == "pass"
-    observed = result.calibration if dimensional else result
+    observed = _observed_receipt(result, dimensional)
     assert len(observed.results) == len(batch) * 2
     assert observed.judge_invocation_count == len(batch) * 2
     assert events.count("complete") == events.count("judge") == len(batch) * 2
@@ -92,95 +198,25 @@ def test_bad_schedule_rejects_without_capability_access_and_recovers(
     tmp_path: Path, dimensional: bool, problem: str
 ) -> None:
     """Reject malformed or aliased schedules before access, then accept corrected input."""
-    if dimensional:
-        plan, batch, events = _dimensions(tmp_path, trials=2)
-    else:
-        plan, batch = _numeric(tmp_path)
-        events = batch[0].judge.events
+    plan, batch, events = _calibration_fixture(tmp_path, dimensional)
+    broken = _defective_trial_schedule(batch, problem)
+    result = _run_calibration(plan, broken, dimensional)
 
-    class Unreadable:
-        """Fail on any capability access to detect premature metadata inspection."""
-
-        def __getattribute__(self, name: str) -> object:
-            """Raise whenever schedule admission attempts to read a capability attribute."""
-            raise AssertionError(f"unexpected capability access: {name}")
-
-    first, last = batch[0], batch[-1]
-    pair = last.trial_adapters[0]
-    missing_provider = object.__new__(CalibrationTrialAdapters)
-    object.__setattr__(missing_provider, "judge", pair.judge)
-    missing_judge = object.__new__(CalibrationTrialAdapters)
-    object.__setattr__(missing_judge, "provider", pair.provider)
-    changes = {
-        "missing": (),
-        "list": [pair],
-        "pair_type": (object(),),
-        "provider_alias": (replace(pair, provider=first.provider),),
-        "judge_alias": (replace(pair, judge=first.judge),),
-        "cross_role": (replace(pair, judge=first.provider),),
-        "missing_provider": (missing_provider,),
-        "missing_judge": (missing_judge,),
-    }
-    broken = (*batch[:-1], replace(last, trial_adapters=changes[problem]))
-    # A separate unused capability proves schedule admission precedes metadata.
-    broken = (replace(broken[0], judge=Unreadable()), *broken[1:]) if problem != "judge_alias" else broken
-    result = asyncio.run(
-        execute_matched_calibration(plan, _plan().rubric, broken)
-        if dimensional
-        else execute_scorer_calibration(plan, broken)
-    )
     assert result.status == "blocked"
     assert events == []
-    recovered = asyncio.run(
-        execute_matched_calibration(plan, _plan().rubric, batch)
-        if dimensional
-        else execute_scorer_calibration(plan, batch)
-    )
-    assert recovered.status == "pass"
+    assert _run_calibration(plan, batch, dimensional).status == "pass"
 
 
 @pytest.mark.parametrize("dimensional", [False, True])
 @pytest.mark.parametrize("failure", ["settings", "identity", "cancel", "cleanup"])
 def test_later_trial_failure_retains_prefix_and_recovers(tmp_path: Path, dimensional: bool, failure: str) -> None:
     """Retain completed trials and actual call counts after failure, then recover."""
-    if dimensional:
-        plan, batch, _ = _dimensions(tmp_path, trials=2)
-    else:
-        plan, batch = _numeric(tmp_path)
+    plan, batch, _ = _calibration_fixture(tmp_path, dimensional)
     judge = batch[0].trial_adapters[0].judge
     original = (judge.identity, judge.parameters, judge.judge, judge.cleanup)
+    _fail_later_trial(judge, failure)
+    result = _run_calibration(plan, batch, dimensional)
 
-    async def cancel(inputs: object) -> object:
-        """Simulate cancellation during a later judge invocation."""
-        raise asyncio.CancelledError()
-
-    async def malformed_cleanup() -> object:
-        """Return an invalid cleanup result to exercise incomplete-execution handling."""
-        return False
-
-    if failure == "settings":
-        judge.parameters = judge.parameters.model_copy(update={"temperature": 0.5})
-    elif failure == "identity":
-        judge.identity = judge.identity.model_copy(update={"model_id": "different-model"})
-    elif failure == "cancel":
-        judge.judge = cancel
-    else:
-        judge.cleanup = malformed_cleanup
-    result = asyncio.run(
-        execute_matched_calibration(plan, _plan().rubric, batch)
-        if dimensional
-        else execute_scorer_calibration(plan, batch)
-    )
-    observed = result.calibration if dimensional else result
-    assert result.status == "blocked"
-    assert len(observed.results) == 1
-    assert observed.judge_invocation_count == (1 if failure in {"settings", "identity"} else 2)
-    if dimensional:
-        assert len(result.judgments) == 1
+    _assert_retained_prefix(result, dimensional, failure)
     judge.identity, judge.parameters, judge.judge, judge.cleanup = original
-    recovered = asyncio.run(
-        execute_matched_calibration(plan, _plan().rubric, batch)
-        if dimensional
-        else execute_scorer_calibration(plan, batch)
-    )
-    assert recovered.status == "pass"
+    assert _run_calibration(plan, batch, dimensional).status == "pass"

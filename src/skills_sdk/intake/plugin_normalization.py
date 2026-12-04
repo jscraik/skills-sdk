@@ -4,16 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import os
-import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.intake.normalization import intake_skill_package
+from skills_sdk.intake.plugin_candidate_write import (
+    _CandidateWriteError,
+    _DestinationExistsError,
+    _directory_paths,
+    _same_created_directory,
+    _WrappedSkill,
+    _write_candidate,
+)
 from skills_sdk.models.intake import SkillPackageIntakeContext, SkillPackageIntakeReceipt
 from skills_sdk.models.inventory import PackageType, SourceProvenance
 from skills_sdk.models.package import (
     IntakeDecisionStatus,
     NormalizedPackage,
+    PackageCandidateIdentity,
     PackageLifecycleState,
     PackageSource,
     PluginIdentity,
@@ -23,6 +32,7 @@ from skills_sdk.models.plugin import (
     PluginCapturedFile,
     PluginPackageValidation,
     PluginValidationPolicy,
+    PortablePluginManifest,
 )
 from skills_sdk.models.plugin_normalization import (
     PluginNormalizationMetadata,
@@ -36,20 +46,6 @@ from skills_sdk.validation.plugin_manifest import parse_plugin_manifest
 from skills_sdk.validation.plugin_package import plugin_candidate_id, validate_plugin_package
 
 _PLUGIN_POLICY = PluginValidationPolicy(require_version=True, require_description=True)
-_DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-
-
-class _CandidateWriteError(OSError):
-    """Keep whether this invocation created a partial output candidate."""
-
-    def __init__(self, candidate_created: bool) -> None:
-        """Retain the partial-candidate signal alongside the write failure."""
-        super().__init__("safe candidate creation failed")
-        self.candidate_created = candidate_created
-
-
-class _DestinationExistsError(FileExistsError):
-    """Distinguish an already-existing target from a partial write failure."""
 
 
 def _block(
@@ -61,15 +57,23 @@ def _block(
     validation: PluginPackageValidation | None = None,
     refs: tuple[str, ...] = (),
 ) -> PluginNormalizationReceipt:
-    """Retain source proof while returning a typed non-clearance result."""
-    if not _retained_validation_matches_source(intake, validation):
-        validation = None
+    retained = validation if _retained_validation_matches_source(intake, validation) else None
+    blocker = PackageReceiptBlocker(code=code, message=message, evidence_refs=refs)
+    return _blocked_receipt(intake, blocker, candidate_created, retained)
+
+
+def _blocked_receipt(
+    intake: SkillPackageIntakeReceipt,
+    blocker: PackageReceiptBlocker,
+    created: bool,
+    validation: PluginPackageValidation | None,
+) -> PluginNormalizationReceipt:
     return PluginNormalizationReceipt(
         status="blocked",
         source_intake=intake,
         plugin_validation=validation,
-        blocker=PackageReceiptBlocker(code=code, message=message, evidence_refs=refs),
-        candidate_created=candidate_created,
+        blocker=blocker,
+        candidate_created=created,
     )
 
 
@@ -88,202 +92,13 @@ def _same_skill_capture(intake: SkillPackageIntakeReceipt, files: tuple[PluginCa
     return expected == observed
 
 
-def _directory_paths(
-    skill_name: str, source_directories: tuple[str, ...], files: tuple[PluginCapturedFile, ...]
-) -> tuple[str, ...]:
-    """Return unique plugin-relative directories in parent-before-child order."""
-    paths = {"skills", f"skills/{skill_name}"}
-    for item in (*source_directories, *(file.path.rpartition("/")[0] for file in files)):
-        if item:
-            parts = item.split("/")
-            paths.update(f"skills/{skill_name}/" + "/".join(parts[:index]) for index in range(1, len(parts) + 1))
-    return tuple(sorted(paths, key=lambda value: (value.count("/"), value)))
-
-
-def _open_child_directory(parent: int, name: str, *, create: bool) -> int:
-    """Open a directory relative to a trusted descriptor without following links."""
-    if create:
-        os.mkdir(name, 0o700, dir_fd=parent)
-    descriptor = os.open(name, _DIRECTORY_FLAGS, dir_fd=parent)
-    if create:
-        try:
-            os.fchmod(descriptor, 0o755)
-        except OSError:
-            os.close(descriptor)
-            raise
-    return descriptor
-
-
-def _create_directories(root: int, paths: tuple[str, ...]) -> None:
-    """Create each candidate directory exclusively through no-follow descriptors."""
-    for path in paths:
-        parent = os.dup(root)
-        try:
-            parts = path.split("/")
-            for component in parts[:-1]:
-                child = _open_child_directory(parent, component, create=False)
-                os.close(parent)
-                parent = child
-            child = _open_child_directory(parent, parts[-1], create=True)
-            os.close(child)
-        finally:
-            os.close(parent)
-
-
-def _write_file(root: int, path: str, payload: bytes, mode: int) -> None:
-    """Create a candidate file exclusively below the opened root and preserve mode bits."""
-    parent = os.dup(root)
-    try:
-        parts = path.split("/")
-        for component in parts[:-1]:
-            child = _open_child_directory(parent, component, create=False)
-            os.close(parent)
-            parent = child
-        descriptor = os.open(
-            parts[-1],
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-            0o600,
-            dir_fd=parent,
-        )
-        try:
-            with os.fdopen(os.dup(descriptor), "wb") as stream:
-                stream.write(payload)
-                stream.flush()
-            os.fchmod(descriptor, stat.S_IMODE(mode) & 0o777)
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    finally:
-        os.close(parent)
-
-
-def _destination_parent(source_root: Path, destination_root: Path) -> int:
-    """Open an existing safe parent and reject a destination nested in its source."""
-    if ".." in source_root.parts or ".." in destination_root.parts or not destination_root.name:
-        raise ValueError("candidate paths must not contain parent traversal")
-    requested_parent = destination_root.parent.absolute()
-    try:
-        source = source_root.resolve(strict=True)
-        parent = requested_parent.resolve(strict=True)
-    except RuntimeError as exc:
-        # Python 3.12 reports resolution loops as RuntimeError rather than OSError.
-        raise ValueError("candidate paths must resolve without symlink loops") from exc
-    if parent == source or source in parent.parents:
-        raise ValueError("candidate destination must be outside the standalone source")
-    descriptor = _open_existing_directory(requested_parent)
-    try:
-        value = os.fstat(descriptor)
-        if value.st_uid != os.geteuid() or value.st_mode & 0o022:
-            raise ValueError("candidate parent must be caller-owned without group or other write permission")
-        if value.st_mode & stat.S_ISGID:
-            raise ValueError("candidate parent must not propagate setgid directory modes")
-        _reject_source_ancestor(source_root, descriptor)
-        return os.dup(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _open_existing_directory(path: Path) -> int:
-    """Open an existing absolute directory without following any component."""
-    if not getattr(os, "O_DIRECTORY", 0) or not getattr(os, "O_NOFOLLOW", 0):
-        raise OSError("safe candidate writes are unavailable on this host")
-    from skills_sdk.validation.skill_package import _open_directory_tree
-
-    return _open_directory_tree(path)
-
-
-def _directory_identity(descriptor: int) -> tuple[int, int]:
-    """Identify the physical directory independently of pathname spelling or aliases."""
-    value = os.fstat(descriptor)
-    return value.st_dev, value.st_ino
-
-
-def _reject_source_ancestor(source_root: Path, parent: int) -> None:
-    """Reject actual source containment by walking no-follow parent descriptors before writing."""
-    source = _open_existing_directory(source_root.absolute())
-    try:
-        source_identity = _directory_identity(source)
-        ancestor = os.dup(parent)
-        try:
-            previous: tuple[int, int] | None = None
-            while True:
-                current = _directory_identity(ancestor)
-                if current == source_identity:
-                    raise ValueError("candidate destination must be physically outside the standalone source")
-                if current == previous:
-                    return
-                previous = current
-                outer = os.open("..", _DIRECTORY_FLAGS, dir_fd=ancestor)
-                os.close(ancestor)
-                ancestor = outer
-        finally:
-            os.close(ancestor)
-    finally:
-        os.close(source)
-
-
-def _write_candidate(
-    source_root: Path,
-    destination_root: Path,
-    manifest: bytes,
-    skill_name: str,
-    files: tuple[PluginCapturedFile, ...],
-    payloads: dict[str, bytes],
-    directories: tuple[str, ...],
-) -> int:
-    """Create below a caller-controlled exclusive-writer parent and retain the opened output."""
-    parent = _destination_parent(source_root, destination_root)
-    candidate_created = False
-    try:
-        try:
-            os.mkdir(destination_root.name, 0o700, dir_fd=parent)
-        except FileExistsError as exc:
-            raise _DestinationExistsError("candidate destination already exists") from exc
-        candidate_created = True
-        root = _open_child_directory(parent, destination_root.name, create=False)
-        try:
-            os.fchmod(root, 0o755)
-            _create_directories(root, _directory_paths(skill_name, directories, files))
-            _write_file(root, "plugin.json", manifest, 0o644)
-            for record in files:
-                _write_file(root, f"skills/{skill_name}/{record.path}", payloads[record.path], record.permission_mode)
-            os.fsync(root)
-            return os.dup(root)
-        finally:
-            os.close(root)
-    except _DestinationExistsError:
-        raise
-    except (OSError, TypeError, ValueError) as exc:
-        raise _CandidateWriteError(candidate_created) from exc
-    finally:
-        os.close(parent)
-
-
-def _same_created_directory(destination_root: Path, created_directory: int) -> bool:
-    """Compare the current no-follow destination with the retained opened output directory."""
-    descriptor = _open_existing_directory(destination_root.absolute())
-    try:
-        return _directory_identity(created_directory) == _directory_identity(descriptor)
-    finally:
-        os.close(descriptor)
-
-
 def _normalized_package(intake: SkillPackageIntakeReceipt, validation: PluginPackageValidation) -> NormalizedPackage:
     """Bind whole-plugin identity to the admitted source owner and provenance."""
     assert intake.context is not None and intake.normalized_package is not None
     assert validation.candidate is not None and validation.manifest is not None
     context, candidate, manifest = intake.context, validation.candidate, validation.manifest
     identity = PluginIdentity(package_id=candidate.package_id, name=manifest.name, version=manifest.version or "")
-    source = PackageSource(
-        package_id=candidate.package_id,
-        provenance=SourceProvenance(
-            repository=context.source_repository,
-            revision=context.source_revision,
-            path=context.source_path,
-            content_sha256=candidate.content_sha256,
-        ),
-        source_kind=context.source_kind,
-    )
+    source = _normalized_source(context, candidate)
     return NormalizedPackage(
         package_type=PackageType.PLUGIN,
         identity=identity,
@@ -293,47 +108,77 @@ def _normalized_package(intake: SkillPackageIntakeReceipt, validation: PluginPac
     )
 
 
-def _expected_plugin_files(
-    manifest_payload: bytes,
-    skill_name: str,
-    files: tuple[PluginCapturedFile, ...],
-) -> tuple[PluginCapturedFile, ...]:
-    """Bind validation to the complete manifest and child bytes this call wrote."""
-    expected = [
-        PluginCapturedFile(
-            path="plugin.json",
-            sha256=hashlib.sha256(manifest_payload).hexdigest(),
-            size_bytes=len(manifest_payload),
-            permission_mode=0o644,
-        )
-    ]
-    expected.extend(
-        PluginCapturedFile(
-            path=f"skills/{skill_name}/{item.path}",
-            sha256=item.sha256,
-            size_bytes=item.size_bytes,
-            permission_mode=item.permission_mode,
-        )
-        for item in files
+def _normalized_source(context: SkillPackageIntakeContext, candidate: PackageCandidateIdentity) -> PackageSource:
+    return PackageSource(
+        package_id=candidate.package_id,
+        provenance=SourceProvenance(
+            repository=context.source_repository,
+            revision=context.source_revision,
+            path=context.source_path,
+            content_sha256=candidate.content_sha256,
+        ),
+        source_kind=context.source_kind,
     )
+
+
+_SourceCapture = tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]
+
+
+def _expected_capture(wrapped: _WrappedSkill) -> _SourceCapture:
+    files = _expected_plugin_files(wrapped)
+    payloads = {"plugin.json": wrapped.manifest}
+    payloads.update((f"skills/{wrapped.name}/{path}", payload) for path, payload in wrapped.payloads.items())
+    directories = _directory_paths(wrapped.name, wrapped.directories, wrapped.files)
+    return files, payloads, tuple(sorted(directories))
+
+
+def _expected_plugin_files(wrapped: _WrappedSkill) -> tuple[PluginCapturedFile, ...]:
+    manifest = PluginCapturedFile(
+        path="plugin.json",
+        sha256=hashlib.sha256(wrapped.manifest).hexdigest(),
+        size_bytes=len(wrapped.manifest),
+        permission_mode=0o644,
+    )
+    expected = [manifest, *(_wrapped_file(wrapped.name, item) for item in wrapped.files)]
     return tuple(sorted(expected, key=lambda item: item.path))
 
 
-def _fits_wrapped_capture(
-    manifest: bytes,
-    skill_name: str,
-    files: tuple[PluginCapturedFile, ...],
-    directories: tuple[str, ...],
-) -> bool:
-    """Reserve the canonical manifest and wrapper's complete capture capacity before writing."""
-    output_directories = _directory_paths(skill_name, directories, files)
-    return (
-        len(manifest) <= plugin_capture.MAX_FILE_BYTES
-        and len(files) + 1 <= plugin_capture.MAX_FILES
-        and sum(item.size_bytes for item in files) + len(manifest) <= plugin_capture.MAX_TOTAL_BYTES
-        and len(files) + 1 + len(output_directories) <= plugin_capture.MAX_RESOURCES
-        and max(path.count("/") + 1 for path in output_directories) <= plugin_capture.MAX_DEPTH
+def _wrapped_file(skill_name: str, item: PluginCapturedFile) -> PluginCapturedFile:
+    return PluginCapturedFile(
+        path=f"skills/{skill_name}/{item.path}",
+        sha256=item.sha256,
+        size_bytes=item.size_bytes,
+        permission_mode=item.permission_mode,
     )
+
+
+def _fits_wrapped_capture(wrapped: _WrappedSkill) -> bool:
+    """Reserve the canonical manifest and wrapper's complete capture capacity before writing."""
+    directories = _directory_paths(wrapped.name, wrapped.directories, wrapped.files)
+    return _fits_byte_budget(wrapped) and _fits_resource_budget(wrapped.files, directories)
+
+
+def _fits_byte_budget(wrapped: _WrappedSkill) -> bool:
+    total = sum(item.size_bytes for item in wrapped.files) + len(wrapped.manifest)
+    return len(wrapped.manifest) <= plugin_capture.MAX_FILE_BYTES and total <= plugin_capture.MAX_TOTAL_BYTES
+
+
+def _fits_resource_budget(files: tuple[PluginCapturedFile, ...], directories: tuple[str, ...]) -> bool:
+    return (
+        len(files) + 1 <= plugin_capture.MAX_FILES
+        and len(files) + 1 + len(directories) <= plugin_capture.MAX_RESOURCES
+        and max(path.count("/") + 1 for path in directories) <= plugin_capture.MAX_DEPTH
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _NormalizationRun:
+    source: Path
+    destination: Path
+    revision: str
+    intake: SkillPackageIntakeReceipt
+    metadata: PluginNormalizationMetadata
+    wrapped: _WrappedSkill
 
 
 def normalize_standalone_skill_package(
@@ -344,173 +189,214 @@ def normalize_standalone_skill_package(
 ) -> PluginNormalizationReceipt:
     """Create and freshly validate a separate complete-plugin candidate from admitted standalone input."""
     intake = intake_skill_package(skill_root, context)
+    blocker = _intake_blocker(intake)
+    if blocker is not None:
+        return blocker
+    run = _prepare_normalization(skill_root, destination_root, context.source_revision, intake, metadata)
+    if isinstance(run, PluginNormalizationReceipt):
+        return run
+    return _create_and_validate(run)
+
+
+def _intake_blocker(intake: SkillPackageIntakeReceipt) -> PluginNormalizationReceipt | None:
     if intake.status != "normalized" or intake.decision is None:
-        code = intake.blocker.code if intake.blocker is not None else "standalone_skill_blocked"
-        refs = intake.blocker.evidence_refs if intake.blocker is not None else ()
-        return _block(intake, code, "standalone skill intake did not pass", refs=refs)
+        return _unsafe_intake(intake)
     if intake.decision.decision is not IntakeDecisionStatus.ADMIT:
         code = intake.decision.blocker_codes[0]
         return _block(intake, code, "provenance, rights, or ownership evidence requires correction")
+    return None
+
+
+def _unsafe_intake(intake: SkillPackageIntakeReceipt) -> PluginNormalizationReceipt:
+    blocker = intake.blocker
+    code = blocker.code if blocker is not None else "standalone_skill_blocked"
+    refs = blocker.evidence_refs if blocker is not None else ()
+    return _block(intake, code, "standalone skill intake did not pass", refs=refs)
+
+
+def _prepare_normalization(
+    source: Path,
+    destination: Path,
+    revision: str,
+    intake: SkillPackageIntakeReceipt,
+    metadata: PluginNormalizationMetadata,
+) -> _NormalizationRun | PluginNormalizationReceipt:
     try:
-        metadata = PluginNormalizationMetadata.model_validate(metadata)
-        manifest = _manifest_payload(metadata)
+        metadata, manifest = _confirmed_manifest(metadata)
     except (TypeError, ValueError):
         return _block(intake, "plugin_metadata_invalid", "plugin metadata is invalid; correct it before normalization")
+    wrapped = _capture_wrapped_source(source, intake, manifest)
+    if isinstance(wrapped, PluginNormalizationReceipt):
+        return wrapped
+    return _NormalizationRun(source, destination, revision, intake, metadata, wrapped)
+
+
+def _confirmed_manifest(metadata: PluginNormalizationMetadata) -> tuple[PluginNormalizationMetadata, bytes]:
+    validated = PluginNormalizationMetadata.model_validate(metadata)
+    return validated, _manifest_payload(validated)
+
+
+def _capture_wrapped_source(
+    root: Path, intake: SkillPackageIntakeReceipt, manifest: bytes
+) -> _WrappedSkill | PluginNormalizationReceipt:
     try:
-        files, payloads, directories = capture_plugin_source(skill_root)
+        captured = capture_plugin_source(root)
     except (TypeError, ValueError):
-        return _block(
-            intake,
-            "standalone_source_capture_blocked",
-            "standalone source cannot be captured within safe plugin bounds; inspect and correct it before retrying",
+        message = (
+            "standalone source cannot be captured within safe plugin bounds; inspect and correct it before retrying"
         )
+        return _block(intake, "standalone_source_capture_blocked", message)
     except OSError:
         return _block(intake, "standalone_source_unavailable", "standalone source cannot be safely captured")
+    return _bind_wrapped_source(captured, intake, manifest)
+
+
+def _bind_wrapped_source(
+    captured: _SourceCapture, intake: SkillPackageIntakeReceipt, manifest: bytes
+) -> _WrappedSkill | PluginNormalizationReceipt:
+    files, payloads, directories = captured
     if not _same_skill_capture(intake, files):
         return _block(intake, "source_changed", "standalone source differs from its admitted capture")
     assert intake.validation.identity is not None
-    if not _fits_wrapped_capture(manifest, intake.validation.identity.name, files, directories):
-        return _block(
-            intake,
-            "standalone_source_capacity_exceeded",
-            "source plus plugin manifest and wrapper exceeds capture bounds; reduce source resources before retrying",
+    wrapped = _WrappedSkill(manifest, intake.validation.identity.name, files, payloads, directories)
+    if not _fits_wrapped_capture(wrapped):
+        message = (
+            "source plus plugin manifest and wrapper exceeds capture bounds; reduce source resources before retrying"
         )
+        return _block(intake, "standalone_source_capacity_exceeded", message)
+    return wrapped
+
+
+def _create_and_validate(run: _NormalizationRun) -> PluginNormalizationReceipt:
+    descriptor = _create_candidate(run)
+    if isinstance(descriptor, PluginNormalizationReceipt):
+        return descriptor
     try:
-        created_directory = _write_candidate(
-            skill_root,
-            destination_root,
-            manifest,
-            intake.validation.identity.name,
-            files,
-            payloads,
-            directories,
-        )
-    except _DestinationExistsError:
-        return _block(
-            intake, "candidate_destination_exists", "candidate destination already exists; no files were replaced"
-        )
-    except _CandidateWriteError as exc:
-        return _block(
-            intake,
-            "candidate_normalization_failed",
-            "safe candidate normalization could not complete; inspect the requested destination",
-            candidate_created=exc.candidate_created,
-        )
-    except (OSError, TypeError, ValueError):
-        return _block(intake, "candidate_normalization_failed", "safe candidate normalization could not complete")
-    try:
-        return _validate_and_receipt(
-            intake,
-            skill_root,
-            destination_root,
-            context.source_revision,
-            metadata,
-            manifest,
-            intake.validation.identity.name,
-            files,
-            payloads,
-            directories,
-            created_directory,
-        )
+        return _validate_and_receipt(run, descriptor)
     finally:
-        os.close(created_directory)
+        os.close(descriptor)
 
 
-def _validate_and_receipt(
-    intake: SkillPackageIntakeReceipt,
-    skill_root: Path,
-    destination_root: Path,
-    source_revision: str,
-    metadata: PluginNormalizationMetadata,
-    manifest_payload: bytes,
-    skill_name: str,
-    files: tuple[PluginCapturedFile, ...],
-    payloads: dict[str, bytes],
-    directories: tuple[str, ...],
-    created_directory: int,
-) -> PluginNormalizationReceipt:
+def _create_candidate(run: _NormalizationRun) -> int | PluginNormalizationReceipt:
+    try:
+        return _write_candidate(run.source, run.destination, run.wrapped)
+    except _DestinationExistsError:
+        message = "candidate destination already exists; no files were replaced"
+        return _block(run.intake, "candidate_destination_exists", message)
+    except _CandidateWriteError as exc:
+        message = "safe candidate normalization could not complete; inspect the requested destination"
+        return _block(run.intake, "candidate_normalization_failed", message, candidate_created=exc.candidate_created)
+    except (OSError, TypeError, ValueError):
+        return _block(run.intake, "candidate_normalization_failed", "safe candidate normalization could not complete")
+
+
+@dataclass(frozen=True, slots=True)
+class _CreatedCandidate:
+    run: _NormalizationRun
+    validation: PluginPackageValidation
+
+    def block(self, code: str, message: str, refs: tuple[str, ...] = ()) -> PluginNormalizationReceipt:
+        return _block(self.run.intake, code, message, candidate_created=True, validation=self.validation, refs=refs)
+
+
+def _validate_and_receipt(run: _NormalizationRun, descriptor: int) -> PluginNormalizationReceipt:
     """Recheck source, destination content and retained directory identity before binding plugin proof."""
-    validation = validate_plugin_package(destination_root, source_revision=source_revision, policy=_PLUGIN_POLICY)
+    validation = validate_plugin_package(run.destination, source_revision=run.revision, policy=_PLUGIN_POLICY)
+    candidate = _CreatedCandidate(run, validation)
+    blocked = _source_recheck_blocker(candidate)
+    if blocked is not None:
+        return blocked
+    blocked = _destination_validation_blocker(candidate)
+    if blocked is not None:
+        return blocked
+    blocked = _destination_capture_blocker(candidate, descriptor)
+    return blocked if blocked is not None else _prepared_receipt(candidate)
+
+
+def _source_recheck_blocker(candidate: _CreatedCandidate) -> PluginNormalizationReceipt | None:
     try:
-        current = capture_plugin_source(skill_root)
+        current = capture_plugin_source(candidate.run.source)
     except (OSError, TypeError, ValueError):
-        return _block(
-            intake,
-            "source_recheck_failed",
-            "candidate was created but standalone source stability could not be confirmed",
-            candidate_created=True,
-            validation=validation,
+        message = "candidate was created but standalone source stability could not be confirmed"
+        return candidate.block("source_recheck_failed", message)
+    wrapped = candidate.run.wrapped
+    if (wrapped.files, wrapped.payloads, wrapped.directories) != current:
+        return candidate.block(
+            "source_changed", "candidate was created but standalone source changed during normalization"
         )
-    if (files, payloads, directories) != current:
-        return _block(
-            intake,
-            "source_changed",
-            "candidate was created but standalone source changed during normalization",
-            candidate_created=True,
-            validation=validation,
-        )
+    return None
+
+
+def _destination_validation_blocker(candidate: _CreatedCandidate) -> PluginNormalizationReceipt | None:
+    validation = candidate.validation
     if validation.status != "pass" or validation.candidate is None:
-        first = next(item for item in validation.findings if item.severity.value == "blocker")
-        return _block(
-            intake,
-            first.code,
-            "fresh whole-plugin validation blocked the normalized candidate",
-            candidate_created=True,
-            validation=validation,
-            refs=first.evidence_refs,
-        )
-    if len(validation.skills) != 1 or validation.skills[0].validation.candidate != intake.candidate:
-        return _block(
-            intake,
-            "standalone_candidate_binding_mismatch",
-            "whole-plugin validation did not retain the admitted standalone skill identity",
-            candidate_created=True,
-            validation=validation,
-        )
-    expected_files = _expected_plugin_files(manifest_payload, skill_name, files)
-    expected_payloads = {"plugin.json": manifest_payload}
-    expected_payloads.update((f"skills/{skill_name}/{path}", payload) for path, payload in payloads.items())
-    expected_directories = tuple(sorted(_directory_paths(skill_name, directories, files)))
+        return _fresh_validation_failure(candidate)
+    if not _retains_standalone_child(candidate):
+        message = "whole-plugin validation did not retain the admitted standalone skill identity"
+        return candidate.block("standalone_candidate_binding_mismatch", message)
+    return None
+
+
+def _fresh_validation_failure(candidate: _CreatedCandidate) -> PluginNormalizationReceipt:
+    first = next(item for item in candidate.validation.findings if item.severity.value == "blocker")
+    message = "fresh whole-plugin validation blocked the normalized candidate"
+    return candidate.block(first.code, message, first.evidence_refs)
+
+
+def _retains_standalone_child(candidate: _CreatedCandidate) -> bool:
+    children = candidate.validation.skills
+    return len(children) == 1 and children[0].validation.candidate == candidate.run.intake.candidate
+
+
+def _destination_capture_blocker(candidate: _CreatedCandidate, descriptor: int) -> PluginNormalizationReceipt | None:
+    expected = _expected_capture(candidate.run.wrapped)
     try:
-        destination_capture = _capture_plugin_descriptor(created_directory)
-        same_directory = _same_created_directory(destination_root, created_directory)
+        observed = _capture_plugin_descriptor(descriptor)
+        same_directory = _same_created_directory(candidate.run.destination, descriptor)
     except (OSError, TypeError, ValueError):
-        return _block(
-            intake,
-            "normalized_candidate_recheck_failed",
-            "candidate was created but destination stability could not be confirmed; inspect it before retrying",
-            candidate_created=True,
-            validation=validation,
-        )
-    manifest = validation.manifest
-    candidate = validation.candidate
-    if (
-        not same_directory
-        or destination_capture != (expected_files, expected_payloads, expected_directories)
-        or validation.files != expected_files
-        or manifest.name != metadata.name
-        or manifest.version != metadata.version
-        or manifest.description != metadata.description
-        or manifest.source_sha256 != hashlib.sha256(manifest_payload).hexdigest()
-        or candidate.source_revision != source_revision
-        or candidate.content_sha256 != candidate_content_sha256(expected_files)
-    ):
-        return _block(
-            intake,
-            "normalized_candidate_changed",
-            (
-                "destination no longer matches the manifest and source captured for this normalization; "
-                "inspect it before retrying"
-            ),
-            candidate_created=True,
-            validation=validation,
-        )
-    normalized = _normalized_package(intake, validation)
+        message = "candidate was created but destination stability could not be confirmed; inspect it before retrying"
+        return candidate.block("normalized_candidate_recheck_failed", message)
+    if same_directory and observed == expected and _matches_destination(candidate, expected[0]):
+        return None
+    message = (
+        "destination no longer matches the manifest and source captured for this normalization; "
+        "inspect it before retrying"
+    )
+    return candidate.block("normalized_candidate_changed", message)
+
+
+def _matches_destination(candidate: _CreatedCandidate, expected_files: tuple[PluginCapturedFile, ...]) -> bool:
+    validation = candidate.validation
+    if validation.files != expected_files:
+        return False
+    assert validation.manifest is not None and validation.candidate is not None
+    if not _matches_generated_manifest(validation.manifest, candidate.run):
+        return False
+    return _matches_generated_identity(validation.candidate, candidate.run.revision, expected_files)
+
+
+def _matches_generated_manifest(manifest: PortablePluginManifest, run: _NormalizationRun) -> bool:
+    metadata = run.metadata
+    return (
+        manifest.name == metadata.name
+        and manifest.version == metadata.version
+        and manifest.description == metadata.description
+        and manifest.source_sha256 == hashlib.sha256(run.wrapped.manifest).hexdigest()
+    )
+
+
+def _matches_generated_identity(
+    identity: PackageCandidateIdentity, revision: str, files: tuple[PluginCapturedFile, ...]
+) -> bool:
+    return identity.source_revision == revision and identity.content_sha256 == candidate_content_sha256(files)
+
+
+def _prepared_receipt(candidate: _CreatedCandidate) -> PluginNormalizationReceipt:
     return PluginNormalizationReceipt(
         status="prepared",
-        source_intake=intake,
-        plugin_validation=validation,
-        normalized_package=normalized,
+        source_intake=candidate.run.intake,
+        plugin_validation=candidate.validation,
+        normalized_package=_normalized_package(candidate.run.intake, candidate.validation),
         candidate_created=True,
     )
 

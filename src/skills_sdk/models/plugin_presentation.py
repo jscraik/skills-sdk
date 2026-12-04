@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
@@ -44,61 +46,92 @@ _BOOLEAN_FIELDS = frozenset(
 )
 
 
-def _normalise(
-    value: object,
-    budget: list[int],
-    active: set[int] | None = None,
-    depth: int = 0,
-) -> object:
-    """Copy bounded canonical JSON values before Pydantic can hide forged input."""
-    budget[0] -= 1
-    if budget[0] < 0 or depth > 40:
-        raise ValueError("presentation evidence exceeds its input budget")
-    if isinstance(value, BaseModel):
-        if type(value) not in _PRESENTATION_MODELS or value.__pydantic_extra__:
-            raise ValueError("presentation evidence requires canonical SDK model classes")
-        if set(value.__dict__) - set(type(value).model_fields):
-            raise ValueError("presentation evidence contains unknown copied members")
-        value = value.__dict__
-    if type(value) is dict:
-        containers = active if active is not None else set()
-        identity = id(value)
-        if identity in containers:
-            raise ValueError("presentation evidence cannot contain cycles")
-        containers.add(identity)
-        try:
-            if any(type(key) is not str for key in value):
-                raise ValueError("presentation evidence requires string keys")
-            for key in ("package_id", "source_revision", "content_sha256", "code"):
-                if key in value and (type(value[key]) is not str or value[key] != value[key].strip()):
-                    raise ValueError("presentation evidence requires canonical identifiers without padding")
-            for key in _BOOLEAN_FIELDS & value.keys():
-                if type(value[key]) is not bool and value[key] is not None:
-                    raise ValueError("presentation booleans must not be coerced")
-            return {key: _normalise(item, budget, containers, depth + 1) for key, item in value.items()}
-        finally:
-            containers.remove(identity)
-    if type(value) in (list, tuple):
-        containers = active if active is not None else set()
-        identity = id(value)
-        if identity in containers:
-            raise ValueError("presentation evidence cannot contain cycles")
-        containers.add(identity)
-        try:
-            return [_normalise(item, budget, containers, depth + 1) for item in value]
-        finally:
-            containers.remove(identity)
-    if type(value) is ValidationSeverity:
-        return value.value
+def _model_members(value: BaseModel) -> dict[str, object]:
+    if type(value) not in _PRESENTATION_MODELS or value.__pydantic_extra__:
+        raise ValueError("presentation evidence requires canonical SDK model classes")
+    if set(value.__dict__) - set(type(value).model_fields):
+        raise ValueError("presentation evidence contains unknown copied members")
+    return value.__dict__
+
+
+@contextmanager
+def _visit_container(value: object, active: set[int]) -> Iterator[None]:
+    identity = id(value)
+    if identity in active:
+        raise ValueError("presentation evidence cannot contain cycles")
+    active.add(identity)
+    try:
+        yield
+    finally:
+        active.remove(identity)
+
+
+def _canonical_identifier(value: object) -> bool:
+    return type(value) is str and value == value.strip()
+
+
+def _validate_identifiers(value: dict[str, object]) -> None:
+    for key in ("package_id", "source_revision", "content_sha256", "code"):
+        if key in value and not _canonical_identifier(value[key]):
+            raise ValueError("presentation evidence requires canonical identifiers without padding")
+
+
+def _validate_booleans(value: dict[str, object]) -> None:
+    for key in _BOOLEAN_FIELDS & value.keys():
+        if type(value[key]) is not bool and value[key] is not None:
+            raise ValueError("presentation booleans must not be coerced")
+
+
+def _normalise_mapping(value: dict[str, object], budget: list[int], active: set[int], depth: int) -> dict[str, object]:
+    with _visit_container(value, active):
+        if any(type(key) is not str for key in value):
+            raise ValueError("presentation evidence requires string keys")
+        _validate_identifiers(value)
+        _validate_booleans(value)
+        return {key: _normalise(item, budget, active, depth + 1) for key, item in value.items()}
+
+
+def _normalise_sequence(
+    value: list[object] | tuple[object, ...], budget: list[int], active: set[int], depth: int
+) -> list[object]:
+    with _visit_container(value, active):
+        return [_normalise(item, budget, active, depth + 1) for item in value]
+
+
+def _validate_scalar_bounds(value: object) -> None:
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("presentation evidence requires finite numbers")
     if type(value) is str:
         value.encode("utf-8")
         if len(value) > 8192:
             raise ValueError("presentation evidence strings exceed their input budget")
+
+
+def _normalise_scalar(value: object) -> object:
+    if type(value) is ValidationSeverity:
+        return value.value
+    _validate_scalar_bounds(value)
     if value is None or type(value) in (str, int, float, bool):
         return value
     raise ValueError("presentation evidence requires canonical JSON values")
+
+
+def _normalise(value: object, budget: list[int], active: set[int], depth: int = 0) -> object:
+    """Copy bounded canonical JSON values before Pydantic can hide forged input."""
+    budget[0] -= 1
+    if budget[0] < 0 or depth > 40:
+        raise ValueError("presentation evidence exceeds its input budget")
+    if isinstance(value, BaseModel):
+        value = _model_members(value)
+    return _normalise_value(value, budget, active, depth)
+
+
+def _normalise_value(value: object, budget: list[int], active: set[int], depth: int) -> object:
+    if type(value) is dict:
+        return _normalise_mapping(value, budget, active, depth)
+    if type(value) in (list, tuple):
+        return _normalise_sequence(value, budget, active, depth)
+    return _normalise_scalar(value)
 
 
 class _PresentationModel(_ContractModel):
@@ -107,7 +140,7 @@ class _PresentationModel(_ContractModel):
     @model_validator(mode="before")
     @classmethod
     def canonical_input(cls, value: object) -> object:
-        return _normalise(value, [131072])
+        return _normalise(value, [131072], set())
 
 
 class PluginImageApproval(_PresentationModel):
@@ -136,9 +169,9 @@ class PluginImageApproval(_PresentationModel):
     @model_validator(mode="after")
     def criteria_match_kind(self) -> Self:
         criteria = (self.recognisable, self.small_size, self.light_dark, self.distinctive)
-        if self.kind == "icon" and any(value is not True for value in criteria):
+        if self.kind == "icon" and criteria != (True, True, True, True):
             raise ValueError("icon approval requires every icon review criterion")
-        if self.kind == "screenshot" and any(value is not None for value in criteria):
+        if self.kind == "screenshot" and criteria != (None, None, None, None):
             raise ValueError("screenshot approval cannot assert icon-only review criteria")
         return self
 
@@ -154,6 +187,10 @@ class PluginPresentationCopyApproval(_PresentationModel):
     evidence_sha256: Sha256
 
 
+def _approval_path(approval: PluginImageApproval) -> str:
+    return approval.image_path
+
+
 class PluginPresentationRequest(_PresentationModel):
     """Caller expectations and approvals for one fresh presentation assessment."""
 
@@ -165,7 +202,7 @@ class PluginPresentationRequest(_PresentationModel):
 
     @model_validator(mode="after")
     def approvals_bind_candidate(self) -> Self:
-        paths = tuple(item.image_path for item in self.image_approvals)
+        paths = tuple(map(_approval_path, self.image_approvals))
         if len(paths) != len(set(paths)):
             raise ValueError("presentation image approval paths must be unique")
         if any(item.candidate != self.candidate for item in self.image_approvals):
@@ -204,20 +241,31 @@ class PluginPresentationImage(_PresentationModel):
     def bind_approval_and_dimensions(self) -> Self:
         if self.path != self.approval.image_path or self.sha256 != self.approval.image_sha256:
             raise ValueError("presentation image must bind its exact approval path and digest")
-        has_icon = any(role in _ICON_ROLES for role in self.roles)
+        has_icon = bool(_ICON_ROLES.intersection(self.roles))
         expected_kind = "icon" if has_icon else "screenshot"
         if self.approval.kind != expected_kind:
             raise ValueError("presentation image roles must match the approval kind")
+        self._validate_dimensions(has_icon)
+        self._validate_format()
+        return self
+
+    def _validate_dimensions(self, has_icon: bool) -> None:
         if has_icon:
             if self.width != self.height or self.width < 48:
                 raise ValueError("icon images must be square and at least 48 by 48")
-        elif self.width < 1 or self.height < 1:
+        elif min(self.width, self.height) < 1:
             raise ValueError("screenshots must have positive dimensions")
+
+    def _validate_format(self) -> None:
         if "screenshot" in self.roles and self.format == "svg":
             raise ValueError("this profile supports raster screenshots only")
-        if self.format != "svg" and (self.width > 4096 or self.height > 4096):
+        if self.format != "svg" and max(self.width, self.height) > 4096:
             raise ValueError("raster presentation dimensions cannot exceed 4096")
-        return self
+
+
+def _image_roles(images: tuple[PluginPresentationImage, ...]) -> Iterator[PresentationRole]:
+    for image in images:
+        yield from image.roles
 
 
 class PluginPresentationCheck(_PresentationModel):
@@ -250,6 +298,18 @@ class PluginPresentationCheck(_PresentationModel):
 
     @model_validator(mode="after")
     def bind_assessment(self) -> Self:
+        self._validate_assessment_header()
+        if self.candidate is None:
+            self._validate_unbound_assessment()
+            return self
+        self._validate_approvals(self.candidate)
+        roles = tuple(_image_roles(self.images))
+        if self.status == "pass":
+            self._validate_passing_assessment(roles)
+        _validate_unique_icon_roles(roles)
+        return self
+
+    def _validate_assessment_header(self) -> None:
         blockers = any(item.severity is ValidationSeverity.BLOCKER for item in self.findings)
         if (self.status == "blocked") != blockers:
             raise ValueError("presentation status must agree with blocker findings")
@@ -257,28 +317,38 @@ class PluginPresentationCheck(_PresentationModel):
             raise ValueError("presentation candidate and mode digest must be present together")
         if (self.openai_settings_source == "none") != (self.openai_settings_sha256 is None):
             raise ValueError("selected settings source must agree with its digest")
-        if self.candidate is None:
-            if self.status == "pass":
-                raise ValueError("passing presentation checks require an observed candidate")
-            if self.images or self.copy_approval is not None or self.openai_settings_source != "none":
-                raise ValueError("unbound presentation checks cannot retain candidate observations")
-            return self
-        if any(item.approval.candidate != self.candidate for item in self.images):
-            raise ValueError("every presentation image approval must bind the assessed candidate")
-        if self.copy_approval is not None and self.copy_approval.candidate != self.candidate:
-            raise ValueError("copy approval must bind the assessed candidate")
-        if self.copy_approval is not None and self.copy_approval.openai_settings_sha256 != self.openai_settings_sha256:
-            raise ValueError("copy approval must bind the selected settings digest")
+
+    def _validate_unbound_assessment(self) -> None:
         if self.status == "pass":
-            if self.openai_settings_source == "none" or self.copy_approval is None:
-                raise ValueError("passing presentation checks require selected settings and copy approval")
-            roles = {role for image in self.images for role in image.roles}
-            if not {"logo", "composerIcon"}.issubset(roles):
-                raise ValueError("passing presentation checks require logo and composerIcon")
-        icon_roles = [role for image in self.images for role in image.roles if role in _ICON_ROLES]
-        if len(icon_roles) != len(set(icon_roles)):
-            raise ValueError("each declared icon role must name exactly one image")
-        return self
+            raise ValueError("passing presentation checks require an observed candidate")
+        if self.images or self.copy_approval is not None or self.openai_settings_source != "none":
+            raise ValueError("unbound presentation checks cannot retain candidate observations")
+
+    def _validate_approvals(self, candidate: PackageCandidateIdentity) -> None:
+        if any(item.approval.candidate != candidate for item in self.images):
+            raise ValueError("every presentation image approval must bind the assessed candidate")
+        if self.copy_approval is not None:
+            self._validate_copy_approval(candidate, self.copy_approval)
+
+    def _validate_copy_approval(
+        self, candidate: PackageCandidateIdentity, approval: PluginPresentationCopyApproval
+    ) -> None:
+        if approval.candidate != candidate:
+            raise ValueError("copy approval must bind the assessed candidate")
+        if approval.openai_settings_sha256 != self.openai_settings_sha256:
+            raise ValueError("copy approval must bind the selected settings digest")
+
+    def _validate_passing_assessment(self, roles: tuple[PresentationRole, ...]) -> None:
+        if self.openai_settings_source == "none" or self.copy_approval is None:
+            raise ValueError("passing presentation checks require selected settings and copy approval")
+        if not {"logo", "composerIcon"}.issubset(roles):
+            raise ValueError("passing presentation checks require logo and composerIcon")
+
+
+def _validate_unique_icon_roles(roles: tuple[PresentationRole, ...]) -> None:
+    icons = [role for role in roles if role in _ICON_ROLES]
+    if len(icons) != len(set(icons)):
+        raise ValueError("each declared icon role must name exactly one image")
 
 
 _PRESENTATION_MODELS = frozenset(

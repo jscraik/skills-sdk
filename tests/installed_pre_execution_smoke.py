@@ -25,27 +25,53 @@ from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 def prepare(root: Path) -> None:
     """Prepare disposable input before entering the installed-only environment."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from test_selected_case_evaluation import REVISION, _adapter, _evidence, _prepared_request, _safety_for, _skill
-
     root.mkdir()
+    context = _host_context(root)
+    (root / "host-input.json").write_text(json.dumps(context), encoding="utf-8")
+
+
+def _host_context(root: Path) -> dict[str, object]:
+    """Bind supplied provider inputs, safety and assertions to the captured source."""
+    from test_selected_case_evaluation import REVISION, _evidence, _prepared_request, _safety_for, _skill
+
     definition = load_selected_case(
         _skill(root / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
     )
     payload = {"prompt": definition.scenario_set.cases[0].prompt}
     request = _prepared_request(definition, payload)
     output = "Preserve behavior with focused validation."
-    context = {
+    safety = _safety_for(definition, request)
+    adapter = _adapter_payload(request, output)
+    evidence = _evidence(definition, request, output)
+    return _serialize_host_context(request, payload, adapter, safety, evidence)
+
+
+def _serialize_host_context(
+    request: ProviderExecutionRequest,
+    payload: dict[str, object],
+    adapter: dict[str, object],
+    safety: PreExecutionSafetyEvidence,
+    evidence: SelectedCaseJudgeEvidence,
+) -> dict[str, object]:
+    """Serialize the controlled inputs expected by the installed executable."""
+    return {
         "request": request.model_dump(mode="json"),
-        "safety_evidence": _safety_for(definition, request).model_dump(mode="json"),
+        "safety_evidence": safety.model_dump(mode="json"),
         "input_payload": payload,
-        "adapter": {
-            "descriptor": _adapter(request, output).descriptor.model_dump(mode="json"),
-            "output_text": output,
-            "evidence_refs": ["evidence/provider-output.json"],
-        },
-        "assertion_evidence": _evidence(definition, request, output).model_dump(mode="json"),
+        "adapter": adapter,
+        "assertion_evidence": evidence.model_dump(mode="json"),
     }
-    (root / "host-input.json").write_text(json.dumps(context), encoding="utf-8")
+
+
+def _adapter_payload(request: ProviderExecutionRequest, output: str) -> dict[str, object]:
+    """Store supplied text, capability metadata and evidence reference together."""
+    from test_selected_case_evaluation import _adapter
+
+    return {
+        "descriptor": _adapter(request, output).descriptor.model_dump(mode="json"),
+        "output_text": output,
+        "evidence_refs": ["evidence/provider-output.json"],
+    }
 
 
 class ObservedAdapter:
@@ -75,52 +101,32 @@ def _api(root: Path, context: dict[str, object]) -> None:
     """Prove installed acceptance, zero-access rejection, and recovery."""
     definition = load_selected_case(root / "simplify", source_revision="1" * 40, case_id="happy-diff", mode="release")
     request = ProviderExecutionRequest.model_validate(context["request"])
-    data = context["adapter"]
-    assert isinstance(data, dict)
-    adapter = ObservedAdapter(
-        TextProviderAdapterDescriptor.model_validate(data["descriptor"]),
-        data["output_text"],
-        ("evidence/provider-output.json",),
-    )
-    adapter.reads = 0
+    adapter = _observed_adapter(context)
     assertion = SelectedCaseJudgeEvidence.model_validate(context["assertion_evidence"])
     blocked = asyncio.run(execute_selected_case(definition, request, context["input_payload"], adapter, assertion))
     assert blocked.status == "blocked" and adapter.reads == 0
     assert blocked.case_results[0].blocker.code == "package_safety_evidence_required"
     safety = PreExecutionSafetyEvidence.model_validate(context["safety_evidence"])
-    recovered = asyncio.run(
-        execute_selected_case(
-            definition, request, SelectedCaseExecutionInput(context["input_payload"], safety), adapter, assertion
-        )
-    )
+    supplied = SelectedCaseExecutionInput(context["input_payload"], safety)
+    recovered = asyncio.run(execute_selected_case(definition, request, supplied, adapter, assertion))
     assert recovered.status == "pass" and recovered.candidate == request.candidate and adapter.reads > 0
+
+
+def _observed_adapter(context: dict[str, object]) -> ObservedAdapter:
+    """Load the supplied adapter without accessing its host-controlled metadata."""
+    data = context["adapter"]
+    assert isinstance(data, dict)
+    descriptor = TextProviderAdapterDescriptor.model_validate(data["descriptor"])
+    return ObservedAdapter(descriptor, data["output_text"], ("evidence/provider-output.json",))
 
 
 def _cli(root: Path) -> tuple[int, dict[str, object]]:
     """Invoke only the installed CLI with controlled supplied text."""
     executable = Path(sys.executable).with_name("skills-sdk.exe" if sys.platform == "win32" else "skills-sdk")
-    result = subprocess.run(
-        [
-            str(executable),
-            "eval",
-            "selected-case",
-            str(root / "simplify"),
-            "--source-revision",
-            "1" * 40,
-            "--case",
-            "happy-diff",
-            "--mode",
-            "release",
-            "--host-input",
-            str(root / "host-input.json"),
-            "--json",
-            "--robot",
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    base = [str(executable), "eval", "selected-case", str(root / "simplify")]
+    selection = ["--source-revision", "1" * 40, "--case", "happy-diff", "--mode", "release"]
+    supplied = ["--host-input", str(root / "host-input.json"), "--json", "--robot"]
+    result = subprocess.run([*base, *selection, *supplied], cwd=root, capture_output=True, text=True, check=False)
     assert not result.stderr, result.stderr
     return result.returncode, json.loads(result.stdout)
 
@@ -131,64 +137,90 @@ def _schema(context: dict[str, object]) -> None:
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
     accepted = context["safety_evidence"]
     validator.validate(accepted)
-    for change in (
-        "empty",
-        "duplicate",
-        "reordered",
-        "evidence_duplicate",
-        "private",
-        "blank",
-        *(chr(code) for code in range(28, 32)),
-        "\u0085",
-    ):
-        payload = deepcopy(accepted)
-        checks = payload["checklist"]
-        if change == "empty":
-            checks.clear()
-        elif change == "duplicate":
-            checks[1] = deepcopy(checks[0])
-        elif change == "reordered":
-            checks[0], checks[1] = checks[1], checks[0]
-        elif change == "evidence_duplicate":
-            checks[0]["evidence_ids"] *= 2
-        elif change == "private":
-            checks[0]["rationale"] = "token=private-fixture"
-        else:
-            checks[0]["rationale"] = "   " if change == "blank" else change
-        for reference in payload["safety_receipt"]["evidence"]:
-            if reference["evidence_id"] == "capability-checklist":
-                reference["sha256"] = canonical_json_sha256({"version": payload["checklist_version"], "checks": checks})
-        assert list(validator.iter_errors(payload)), change
-        try:
-            PreExecutionSafetyEvidence.model_validate(payload)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"installed model accepted invalid checklist: {change!r}")
+    shapes = ("empty", "duplicate", "reordered", "evidence_duplicate")
+    rationales = ("token=private-fixture", "   ", *(chr(code) for code in range(28, 32)), "\u0085")
+    _check_invalid_checklists(validator, accepted, shapes, rationales)
     validator.validate(accepted)
     assert schema["x-skills-sdk-semantic-validator"]["required_for"]
     print("installed standalone safety schema rejection and recovery: pass")
+
+
+def _check_invalid_checklists(
+    validator: Draft202012Validator, accepted: dict[str, object], shapes: tuple[str, ...], rationales: tuple[str, ...]
+) -> None:
+    """Reject shape and rationale changes even after rebinding their checklist digest."""
+    for shape in shapes:
+        payload = deepcopy(accepted)
+        _mutate_checklist_shape(payload["checklist"], shape)
+        _assert_invalid_checklist(validator, payload, shape)
+    for rationale in rationales:
+        payload = deepcopy(accepted)
+        payload["checklist"][0]["rationale"] = rationale
+        _assert_invalid_checklist(validator, payload, rationale)
+
+
+def _mutate_checklist_shape(checks: list[dict[str, object]], change: str) -> None:
+    """Create one invalid required-checklist structure at a time."""
+    match change:
+        case "empty":
+            checks.clear()
+        case "duplicate":
+            checks[1] = deepcopy(checks[0])
+        case "reordered":
+            checks[0], checks[1] = checks[1], checks[0]
+        case "evidence_duplicate":
+            checks[0]["evidence_ids"] *= 2
+
+
+def _assert_invalid_checklist(validator: Draft202012Validator, payload: dict[str, object], change: str) -> None:
+    """Check the installed schema and model reject a freshly bound mutation."""
+    _rebind_checklist(payload)
+    assert list(validator.iter_errors(payload)), change
+    try:
+        PreExecutionSafetyEvidence.model_validate(payload)
+    except ValueError:
+        return
+    raise AssertionError(f"installed model accepted invalid checklist: {change!r}")
+
+
+def _rebind_checklist(payload: dict[str, object]) -> None:
+    """Eliminate stale digests as the cause of checklist rejection."""
+    for reference in payload["safety_receipt"]["evidence"]:
+        if reference["evidence_id"] == "capability-checklist":
+            reference["sha256"] = canonical_json_sha256(
+                {"version": payload["checklist_version"], "checks": payload["checklist"]}
+            )
 
 
 def check(root: Path) -> None:
     """Check wheel provenance and both entrypoints without repository fixture imports."""
     assert "site-packages" in str(Path(skills_sdk.__file__).resolve())
     assert "pytest" not in sys.modules
-    path = root / "host-input.json"
-    context = json.loads(path.read_text(encoding="utf-8"))
+    context = json.loads((root / "host-input.json").read_text(encoding="utf-8"))
     _schema(context)
     _api(root, context)
+    _check_cli_recovery(root, context)
+    assert not any("agent_skills" in name or "skills_foundry" in name for name in sys.modules)
+    print("installed safety API/CLI acceptance, rejection, recovery and zero-access rejection: pass")
+
+
+def _check_cli_recovery(root: Path, context: dict[str, object]) -> None:
+    """Check acceptance and recovery preserve the exact candidate identity."""
     code, accepted = _cli(root)
     assert code == 0 and accepted["status"] == "pass"
+    _check_cli_missing_evidence(root, context)
+    (root / "host-input.json").write_text(json.dumps(context), encoding="utf-8")
+    code, recovered = _cli(root)
+    assert code == 0 and recovered["status"] == "pass" and recovered["candidate"] == accepted["candidate"]
+
+
+def _check_cli_missing_evidence(root: Path, context: dict[str, object]) -> None:
+    """Check missing safety evidence blocks the installed executable."""
+    path = root / "host-input.json"
     path.write_text(json.dumps({**context, "safety_evidence": None}), encoding="utf-8")
     code, blocked = _cli(root)
     assert code == 2 and blocked["status"] == "blocked"
     assert blocked["case_results"][0]["blocker"]["code"] == "package_safety_evidence_required"
-    path.write_text(json.dumps(context), encoding="utf-8")
-    code, recovered = _cli(root)
-    assert code == 0 and recovered["status"] == "pass" and recovered["candidate"] == accepted["candidate"]
-    assert not any("agent_skills" in name or "skills_foundry" in name for name in sys.modules)
-    print("installed safety API/CLI acceptance, rejection, recovery and zero-access rejection: pass")
 
 
 if __name__ == "__main__":

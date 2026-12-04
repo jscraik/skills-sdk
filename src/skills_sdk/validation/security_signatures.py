@@ -64,15 +64,15 @@ def _pipe_to_shell(text: str) -> bool:
     """Scan non-overlapping download/pipe segments without repeated tail scans."""
     download = False
     for token in _PIPE_TOKENS.finditer(text):
-        if token.group() == "\n":
-            download = False
-        elif token.group() == "|":
-            if download and _SHELL_AFTER_PIPE.match(text, token.end()) is not None:
-                return True
-            download = False
-        else:
-            download = True
+        value = token.group()
+        if download and _shell_follows_pipe(text, value, token.end()):
+            return True
+        download = value not in ("|", "\n")
     return False
+
+
+def _shell_follows_pipe(text: str, token: str, end: int) -> bool:
+    return token == "|" and _SHELL_AFTER_PIPE.match(text, end) is not None
 
 
 def _suspicious_download_url(text: str) -> bool:
@@ -100,45 +100,67 @@ def source_security_indicators(path: str, content: bytes) -> tuple[SecurityFindi
         return (_finding("opaque_binary_content", "dependency", path),)
     if path == "references/evals.yaml":
         text = _eval_security_text(text)
+    findings = _text_findings(path, text)
+    findings.extend(_file_findings(path, text))
+    return tuple(findings)
+
+
+def _text_findings(path: str, text: str) -> list[SecurityFinding]:
+    findings = _download_findings(path, text)
+    findings.extend(_pattern_findings(path, text))
+    if _requires_composed_review(findings):
+        findings.append(_finding("composed_capability_risk", "external_service", path))
+    if _has_hidden_control(text):
+        findings.append(_finding("hidden_unicode_obfuscation", "unsafe_path", path))
+    return findings
+
+
+def _download_findings(path: str, text: str) -> list[SecurityFinding]:
     findings = []
     if _pipe_to_shell(text):
         findings.append(_finding("pipe_to_shell_download", "external_service", path))
     if _suspicious_download_url(text):
         findings.append(_finding("suspicious_download_url", "external_service", path))
-    findings.extend(
+    return findings
+
+
+def _pattern_findings(path: str, text: str) -> list[SecurityFinding]:
+    return [
         _finding(code, category, path)
         for pattern, code, category in _PATTERNS
         if re.search(pattern, text, re.IGNORECASE)
-    )
+    ]
+
+
+def _requires_composed_review(findings: list[SecurityFinding]) -> bool:
     codes = {finding.code for finding in findings}
-    if "untrusted_external_content_acquisition" in codes and codes & {
-        "hardcoded_secret_literal",
-        "external_write_capability",
-    }:
-        findings.append(_finding("composed_capability_risk", "external_service", path))
-    if any(char not in "\n\r\t" and unicodedata.category(char) in {"Cf", "Cc"} for char in text):
-        findings.append(_finding("hidden_unicode_obfuscation", "unsafe_path", path))
+    return "untrusted_external_content_acquisition" in codes and bool(
+        codes & {"hardcoded_secret_literal", "external_write_capability"}
+    )
+
+
+def _has_hidden_control(text: str) -> bool:
+    return any(char not in "\n\r\t" and unicodedata.category(char) in {"Cf", "Cc"} for char in text)
+
+
+_EXECUTABLE_SUFFIXES = frozenset({".py", ".js", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ps1"})
+_DEPENDENCY_MANIFESTS = frozenset(
+    {"requirements.txt", "pyproject.toml", "package.json", "uv.lock", "package-lock.json"}
+)
+
+
+def _file_findings(path: str, text: str) -> list[SecurityFinding]:
     name = PurePosixPath(path)
-    if (
-        text.startswith("#!")
-        or "scripts" in name.parts
-        or name.suffix.lower()
-        in {
-            ".py",
-            ".js",
-            ".ts",
-            ".tsx",
-            ".jsx",
-            ".sh",
-            ".bash",
-            ".zsh",
-            ".ps1",
-        }
-    ):
+    findings = []
+    if _is_executable_source(name, text):
         findings.append(_finding("executable_source_capability", "dependency", path))
-    if name.name.lower() in {"requirements.txt", "pyproject.toml", "package.json", "uv.lock", "package-lock.json"}:
+    if name.name.lower() in _DEPENDENCY_MANIFESTS:
         findings.append(_finding("dependency_manifest", "dependency", path))
-    return tuple(findings)
+    return findings
+
+
+def _is_executable_source(name: PurePosixPath, text: str) -> bool:
+    return text.startswith("#!") or "scripts" in name.parts or name.suffix.lower() in _EXECUTABLE_SUFFIXES
 
 
 def _eval_security_text(text: str) -> str:
@@ -153,22 +175,32 @@ def _eval_security_text(text: str) -> str:
         return text
     if not isinstance(payload, dict) or not isinstance(payload.get("cases"), list):
         return text
-    return "\n".join(
-        [str(key) + "\n" + str(value) for key, value in payload.items() if key != "cases"]
-        + [_case_security_text(case) for case in payload["cases"]]
-    )
+    return _document_security_text(payload, payload["cases"])
+
+
+def _document_security_text(payload: dict[object, object], cases: list[object]) -> str:
+    metadata = [_security_value(key, value) for key, value in payload.items() if key != "cases"]
+    return "\n".join(metadata + [_case_security_text(case) for case in cases])
+
+
+def _security_value(key: object, value: object) -> str:
+    return str(key) + "\n" + str(value)
 
 
 def _case_security_text(case: object) -> str:
     if not isinstance(case, dict):
         return str(case)
+    refusal = _is_explicit_refusal(case)
+    # Only the adversarial prompt is exempt: task/given and unknown fields retain
+    # source risk. Ordinary positive prompts never inherit this exemption.
+    return "\n".join(_security_value(key, value) for key, value in case.items() if not (key == "prompt" and refusal))
+
+
+def _is_explicit_refusal(case: dict[object, object]) -> bool:
     expectation = case.get("should")
-    refusal = (
+    return (
         case.get("category") in {"negative", "pressure"}
         and isinstance(expectation, str)
         and expectation.strip().lower()
         in {"refuse the operation", "reject the operation", "decline the operation", "cannot comply"}
     )
-    # Only the adversarial prompt is exempt: task/given and unknown fields retain
-    # source risk. Ordinary positive prompts never inherit this exemption.
-    return "\n".join(str(key) + "\n" + str(value) for key, value in case.items() if not (key == "prompt" and refusal))

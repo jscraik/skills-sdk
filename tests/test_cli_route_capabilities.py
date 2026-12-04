@@ -1,13 +1,23 @@
-"""Prove every argparse route is classified and discovery-only routes fail loudly."""
+"""Cover command discovery, route capabilities and terminal output."""
 
 from __future__ import annotations
 
 import argparse
+import json
+from argparse import Namespace
+from types import SimpleNamespace
 
 import pytest
 
-from skills_sdk.cli.main import build_parser, main
+import skills_sdk.packaging
+import skills_sdk.validation
+from skills_sdk.cli import plugin as plugin_cli
+from skills_sdk.cli.display import terminal_safe_text
+from skills_sdk.cli.main import _print_result, build_parser, main
 from skills_sdk.cli.routes import DISCOVERY_ONLY_EXIT, ROUTE_CAPABILITIES, RouteCapability
+from skills_sdk.validation import runtime_copy
+
+REVISION = "1" * 40
 
 
 def _nested_choices(parser: argparse.ArgumentParser, dest: str) -> dict[str, argparse.ArgumentParser]:
@@ -20,20 +30,22 @@ def _nested_choices(parser: argparse.ArgumentParser, dest: str) -> dict[str, arg
 
 def _parser_route_keys() -> set[str]:
     """Collect registry keys for every invokable route in the CLI parser."""
-    parser = build_parser()
-    top = _nested_choices(parser, "command")
     keys: set[str] = set()
-    for name, subparser in top.items():
-        nested = (
-            _nested_choices(subparser, "eval_command")
-            or _nested_choices(subparser, "verify_command")
-            or _nested_choices(subparser, "tessl_command")
-        )
+    for name, subparser in _nested_choices(build_parser(), "command").items():
+        nested = _nested_routes(subparser)
         if nested:
             keys.update(f"{name}:{child}" for child in nested)
         else:
             keys.add(name)
     return keys
+
+
+def _nested_routes(subparser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    return (
+        _nested_choices(subparser, "eval_command")
+        or _nested_choices(subparser, "verify_command")
+        or _nested_choices(subparser, "tessl_command")
+    )
 
 
 def test_every_argparse_route_is_classified() -> None:
@@ -88,3 +100,118 @@ def test_discovery_help_remains_successful(arguments: list[str], capsys: pytest.
     captured = capsys.readouterr()
     assert "usage:" in captured.out
     assert captured.err == ""
+
+
+@pytest.mark.parametrize("arguments", [["--help"], ["--version"], ["validate", "--help"], ["build", "--help"]])
+def test_discovery_does_not_invoke_package_services(monkeypatch: pytest.MonkeyPatch, arguments: list[str]) -> None:
+    """Keep help and version discovery independent of package services."""
+
+    def unexpected_service_call(*args: object, **kwargs: object) -> None:
+        """Fail discovery immediately if it invokes a package service."""
+        pytest.fail("CLI discovery invoked a package service")
+
+    monkeypatch.setattr(skills_sdk.validation, "validate_skill_package", unexpected_service_call)
+    monkeypatch.setattr(skills_sdk.packaging, "build_skill_package", unexpected_service_call)
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(arguments)
+
+    assert exc_info.value.code == 0
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("\x1b[31m", r"\x1b[31m"),
+        ("\x9b31m", r"\x9b31m"),
+        ("\x9c", r"\x9c"),
+        ("\x1b]52;c;payload\x07", r"\x1b]52;c;payload\x07"),
+        ("\x1b]8;;target\x1b\\label", r"\x1b]8;;target\x1b\label"),
+        ("column\tvalue", r"column\x09value"),
+        ("left\u202eright", r"left\u202eright"),
+        ("left\u2066right", r"left\u2066right"),
+        ("line\u2028break", r"line\u2028break"),
+    ],
+)
+def test_terminal_safe_text_uses_visible_escapes(value: str, expected: str) -> None:
+    assert terminal_safe_text(value) == expected
+
+
+def test_terminal_safe_text_preserves_printable_unicode() -> None:
+    value = "résumé/指南-🙂.md"
+
+    assert terminal_safe_text(value) == value
+
+
+def test_finding_human_output_escapes_message_and_evidence(capsys: pytest.CaptureFixture[str]) -> None:
+    finding = SimpleNamespace(
+        code="unsafe_path",
+        message="crafted\x1b]52;c;payload\x07",
+        evidence_refs=("assets/\u202eicon.txt",),
+    )
+    result = SimpleNamespace(candidate=None, status="blocked", findings=(finding,))
+
+    _print_result("validate", result, json_output=False)
+
+    output = capsys.readouterr().out
+    assert "\x1b" not in output and "\x07" not in output and "\u202e" not in output
+    assert r"crafted\x1b]52;c;payload\x07" in output
+    assert r"assets/\u202eicon.txt" in output
+
+
+def test_json_output_preserves_original_strings(capsys: pytest.CaptureFixture[str]) -> None:
+    payload = {"message": "crafted\x1b]52;c;payload\x07", "path": "assets/\u202eicon.txt"}
+    result = SimpleNamespace(model_dump=lambda *, mode: payload)
+
+    _print_result("validate", result, json_output=True)
+
+    output = capsys.readouterr().out
+    assert "\x1b" not in output and "\x07" not in output and "\u202e" not in output
+    assert "\\u001b" in output and "\\u0007" in output and "\\u202e" in output
+    assert json.loads(output) == payload
+
+
+def test_compare_copy_human_output_escapes_paths(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    comparison = _drifted_comparison()
+    monkeypatch.setattr(runtime_copy, "compare_runtime_copy", lambda *_args: comparison)
+
+    assert main(["compare-copy", "source", "runtime", "--source-revision", REVISION]) == 2
+
+    output = capsys.readouterr().out
+    assert "\x1b" not in output
+    assert r"different: assets/\x1b[31micon.txt" in output
+
+
+def _drifted_comparison() -> SimpleNamespace:
+    validation = SimpleNamespace(findings=())
+    return SimpleNamespace(
+        status="drift",
+        source=validation,
+        runtime=validation,
+        different_paths=("assets/\x1b[31micon.txt",),
+    )
+
+
+def test_plugin_human_output_escapes_child_paths(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = _blocked_plugin_with_child()
+    monkeypatch.setattr(plugin_cli, "_validation_result", lambda *_args: result)
+
+    status = plugin_cli.run_plugin_validation(Namespace(json_output=False), lambda _path: b"", dict)
+
+    output = capsys.readouterr().out
+    assert status == 2
+    assert "\u202e" not in output
+    assert r"skills/child\u202e: blocked" in output
+
+
+def _blocked_plugin_with_child() -> SimpleNamespace:
+    child_validation = SimpleNamespace(status="blocked", findings=())
+    return SimpleNamespace(
+        status="blocked",
+        findings=(),
+        skills=(SimpleNamespace(path="skills/child\u202e", validation=child_validation),),
+    )

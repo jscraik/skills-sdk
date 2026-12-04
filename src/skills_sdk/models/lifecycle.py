@@ -170,24 +170,39 @@ class InstallPlan(_ContractModel):
             if self.registry_input_receipt_id != self.package_receipt_id:
                 raise ValueError("planned install registry input must match the package receipt")
             self._validate_planned_state()
-        elif self.operation is not None or self.proposed_lock_sha256 is not None or self.proposed_entry is not None:
-            raise ValueError("blocked install plan cannot claim a proposed transition")
-        elif self.blocker is None:
-            raise ValueError("blocked install plan requires a blocker")
-        elif self.candidate is not None and self.package_name != self.candidate.package_id:
-            raise ValueError("blocked install plan package name must match candidate package_id")
-        elif (
-            not lifecycle_text_is_public_safe(self.blocker.code)
-            or not lifecycle_text_is_public_safe(self.blocker.message)
-            or any(not lifecycle_text_is_public_safe(ref) for ref in self.blocker.evidence_refs)
-        ):
-            raise ValueError("install plan blocker must not contain credential-shaped or machine-path values")
+        else:
+            self._validate_blocked_state()
         if self.plan_id != _plan_id(self._identity_payload()):
             raise ValueError("install plan id must bind the complete emitted plan identity")
         return self
 
+    def _validate_blocked_state(self) -> None:
+        if self._has_transition():
+            raise ValueError("blocked install plan cannot claim a proposed transition")
+        if self.blocker is None:
+            raise ValueError("blocked install plan requires a blocker")
+        if self.candidate is not None and self.package_name != self.candidate.package_id:
+            raise ValueError("blocked install plan package name must match candidate package_id")
+        _require_portable_blocker(self.blocker)
+
+    def _has_transition(self) -> bool:
+        return self.operation is not None or self.proposed_lock_sha256 is not None or self.proposed_entry is not None
+
     def _identity_payload(self) -> dict[str, object]:
-        payload: dict[str, object] = {
+        payload = self._common_identity()
+        payload["evidence"] = self.evidence
+        if self.status == "planned":
+            payload.update(
+                operation=self.operation,
+                proposed_lock_sha256=self.proposed_lock_sha256,
+                proposed_entry=self.proposed_entry.model_dump(mode="json") if self.proposed_entry else None,
+            )
+        else:
+            payload["blocker"] = self.blocker.model_dump(mode="json") if self.blocker else None
+        return payload
+
+    def _common_identity(self) -> dict[str, object]:
+        return {
             "candidate": self.candidate.model_dump(mode="json") if self.candidate else None,
             "package_name": self.package_name,
             "version": self.version,
@@ -200,43 +215,54 @@ class InstallPlan(_ContractModel):
             "rollback_lock_sha256": self.rollback_lock_sha256,
             "target": self.target.model_dump(mode="json"),
             "status": self.status,
-            "evidence": self.evidence,
         }
-        if self.status == "planned":
-            payload.update(
-                operation=self.operation,
-                proposed_lock_sha256=self.proposed_lock_sha256,
-                proposed_entry=self.proposed_entry.model_dump(mode="json") if self.proposed_entry else None,
-            )
-        else:
-            payload["blocker"] = self.blocker.model_dump(mode="json") if self.blocker else None
-        return payload
 
     def _validate_planned_state(self) -> None:
         if self.candidate is None or self.package_digest is None:
             raise ValueError("planned install requires candidate and package digest")
-        if self.operation is None or self.proposed_lock_sha256 is None or self.proposed_entry is None:
+        if not self._has_complete_transition():
             raise ValueError("planned install requires operation, proposed lock, and entry")
-        if self.proposed_entry.candidate != self.candidate or self.proposed_entry.target != self.target:
-            raise ValueError("install plan and runtime entry must bind the same candidate and target")
-        if self.proposed_entry.package_digest != self.package_digest:
-            raise ValueError("install plan and runtime entry must bind the same package digest")
-        if self.proposed_entry.package_name != self.package_name or self.package_name != self.candidate.package_id:
-            raise ValueError("install plan and runtime entry must bind the same package name")
-        if self.proposed_entry.version != self.version:
-            raise ValueError("install plan and runtime entry must bind the same version")
-        if self.proposed_entry.package_receipt_id != self.package_receipt_id:
-            raise ValueError("install plan and runtime entry must bind the same package receipt")
-        if self.proposed_entry.registry_preparation_receipt_id != self.registry_preparation_receipt_id:
-            raise ValueError("install plan and runtime entry must bind the same registry preparation receipt")
-        if self.proposed_entry.registry != self.registry:
-            raise ValueError("install plan and runtime entry must bind the same registry")
+        assert self.proposed_entry is not None
+        self._validate_entry_identity(self.proposed_entry, self.candidate)
+        self._validate_entry_provenance(self.proposed_entry)
         if self.blocker is not None:
             raise ValueError("planned install cannot contain a blocker")
-        if self.operation == "no_change" and self.current_lock_sha256 != self.proposed_lock_sha256:
+        self._validate_transition_digests()
+
+    def _has_complete_transition(self) -> bool:
+        return self.operation is not None and self.proposed_lock_sha256 is not None and self.proposed_entry is not None
+
+    def _validate_entry_identity(self, entry: RuntimeLockEntry, candidate: PackageCandidateIdentity) -> None:
+        if entry.candidate != candidate or entry.target != self.target:
+            raise ValueError("install plan and runtime entry must bind the same candidate and target")
+        if entry.package_digest != self.package_digest:
+            raise ValueError("install plan and runtime entry must bind the same package digest")
+        if not self.package_name == entry.package_name == candidate.package_id:
+            raise ValueError("install plan and runtime entry must bind the same package name")
+
+    def _validate_entry_provenance(self, entry: RuntimeLockEntry) -> None:
+        if entry.version != self.version:
+            raise ValueError("install plan and runtime entry must bind the same version")
+        if entry.package_receipt_id != self.package_receipt_id:
+            raise ValueError("install plan and runtime entry must bind the same package receipt")
+        if entry.registry_preparation_receipt_id != self.registry_preparation_receipt_id:
+            raise ValueError("install plan and runtime entry must bind the same registry preparation receipt")
+        if entry.registry != self.registry:
+            raise ValueError("install plan and runtime entry must bind the same registry")
+
+    def _validate_transition_digests(self) -> None:
+        unchanged = self.current_lock_sha256 == self.proposed_lock_sha256
+        if self.operation == "no_change" and not unchanged:
             raise ValueError("no-change install plan requires identical current and proposed lock identities")
-        if self.operation in {"install", "update"} and self.current_lock_sha256 == self.proposed_lock_sha256:
+        if self.operation in {"install", "update"} and unchanged:
             raise ValueError("install or update plan requires distinct current and proposed lock identities")
+
+
+def _require_portable_blocker(blocker: RegistryPreparationBlocker) -> None:
+    if not all(
+        lifecycle_text_is_public_safe(value) for value in (blocker.code, blocker.message, *blocker.evidence_refs)
+    ):
+        raise ValueError("install plan blocker must not contain credential-shaped or machine-path values")
 
 
 __all__ = [

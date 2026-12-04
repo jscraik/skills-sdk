@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from operator import attrgetter
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
@@ -144,33 +145,61 @@ class PackageReceipt(_ContractModel):
 
     @model_validator(mode="after")
     def receipt_matches_manifest(self) -> PackageReceipt:
+        self._validate_manifest_identity()
+        manifest_paths = _manifest_paths(self.manifest)
+        included_paths = set(self.included_files)
+        if self.status == "built":
+            self._validate_built_manifest(manifest_paths, included_paths)
+        else:
+            self._validate_blocked_manifest(manifest_paths, included_paths)
+        if included_paths & set(self.excluded_files):
+            raise ValueError("included and excluded package paths must be disjoint")
+        return self
+
+    def _validate_manifest_identity(self) -> None:
         if self.finished_at < self.started_at:
             raise ValueError("package receipt finished_at must not precede started_at")
         if self.manifest is not None and self.manifest.candidate != self.candidate:
             raise ValueError("package receipt and manifest must bind the same candidate")
-        manifest_paths = {item.path for item in self.manifest.files} if self.manifest is not None else set()
-        included_paths = set(self.included_files)
-        if self.status == "built":
-            if self.candidate is None or self.package_digest is None or self.manifest is None:
-                raise ValueError("built package receipt requires candidate, package_digest, and manifest")
-            if not included_paths or included_paths != manifest_paths:
-                raise ValueError("built package receipt must include every manifest path")
-            if self.blocker is not None:
-                raise ValueError("built package receipt cannot contain a blocker")
-        else:
-            if self.blocker is None:
-                raise ValueError("blocked package receipt requires a blocker")
-            if self.package_digest is not None:
-                raise ValueError("blocked package receipt cannot claim a package digest")
-            if self.manifest is None and (self.included_files or self.excluded_files):
-                raise ValueError("blocked receipt paths require a manifest")
-            if not included_paths <= manifest_paths:
-                raise ValueError("blocked package receipt included files must be manifested")
-            if set(self.excluded_files) & manifest_paths:
-                raise ValueError("blocked package receipt excluded files must not be manifested")
-        if included_paths & set(self.excluded_files):
-            raise ValueError("included and excluded package paths must be disjoint")
-        return self
+
+    def _validate_built_manifest(self, manifest_paths: set[str], included_paths: set[str]) -> None:
+        if _missing_built_metadata(self.candidate, self.package_digest, self.manifest):
+            raise ValueError("built package receipt requires candidate, package_digest, and manifest")
+        if not included_paths or included_paths != manifest_paths:
+            raise ValueError("built package receipt must include every manifest path")
+        if self.blocker is not None:
+            raise ValueError("built package receipt cannot contain a blocker")
+
+    def _validate_blocked_manifest(self, manifest_paths: set[str], included_paths: set[str]) -> None:
+        self._validate_blocker()
+        if not included_paths <= manifest_paths:
+            raise ValueError("blocked package receipt included files must be manifested")
+        if set(self.excluded_files) & manifest_paths:
+            raise ValueError("blocked package receipt excluded files must not be manifested")
+
+    def _validate_blocker(self) -> None:
+        if self.blocker is None:
+            raise ValueError("blocked package receipt requires a blocker")
+        if self.package_digest is not None:
+            raise ValueError("blocked package receipt cannot claim a package digest")
+        if self.manifest is None and _has_package_paths(self.included_files, self.excluded_files):
+            raise ValueError("blocked receipt paths require a manifest")
+
+
+def _has_package_paths(included: tuple[str, ...], excluded: tuple[str, ...]) -> bool:
+    return bool(included or excluded)
+
+
+def _manifest_paths(manifest: PackageManifest | None) -> set[str]:
+    if manifest is None:
+        return set()
+    return set(map(attrgetter("path"), manifest.files))
+
+
+def _missing_built_metadata(
+    candidate: PackageCandidateIdentity | None, digest: str | None, manifest: PackageManifest | None
+) -> bool:
+    return candidate is None or digest is None or manifest is None
 
 
 class PackageReceiptV2(PackageReceipt):
@@ -183,18 +212,23 @@ class PackageReceiptV2(PackageReceipt):
         if self.status == "built":
             assert self.manifest is not None
             assert self.candidate is not None
-            manifest_paths = {item.path for item in self.manifest.files}
-            if "SKILL.md" not in manifest_paths:
-                raise ValueError("built v2 package receipt manifest must include SKILL.md")
-            if not set(self.manifest.provenance.source) <= manifest_paths:
-                raise ValueError("built v2 package receipt provenance sources must be manifested")
-            expected_content_digest = candidate_content_sha256(self.manifest.files)
-            if self.candidate.content_sha256 != expected_content_digest:
-                raise ValueError("built package receipt candidate digest must match manifest files")
-            expected_digest = canonical_json_sha256(self.manifest.model_dump(mode="json"))
-            if self.package_digest != expected_digest:
-                raise ValueError("built package receipt digest must match the canonical manifest")
+            _check_manifest_provenance(self.manifest)
+            self._bind_built_digests(self.manifest, self.candidate)
         return self
+
+    def _bind_built_digests(self, manifest: PackageManifest, candidate: PackageCandidateIdentity) -> None:
+        if candidate.content_sha256 != candidate_content_sha256(manifest.files):
+            raise ValueError("built package receipt candidate digest must match manifest files")
+        if self.package_digest != canonical_json_sha256(manifest.model_dump(mode="json")):
+            raise ValueError("built package receipt digest must match the canonical manifest")
+
+
+def _check_manifest_provenance(manifest: PackageManifest) -> None:
+    paths = _manifest_paths(manifest)
+    if "SKILL.md" not in paths:
+        raise ValueError("built v2 package receipt manifest must include SKILL.md")
+    if not set(manifest.provenance.source) <= paths:
+        raise ValueError("built v2 package receipt provenance sources must be manifested")
 
 
 class PackageArchiveVerificationPolicy(_ContractModel):
@@ -232,25 +266,34 @@ class PackageArchiveVerificationReceipt(_ContractModel):
     @model_validator(mode="after")
     def status_matches_proof(self) -> PackageArchiveVerificationReceipt:
         if self.status == "pass":
-            if None in (self.archive_sha256, self.candidate, self.package_digest, self.manifest):
-                raise ValueError("passing archive verification requires complete digest and manifest proof")
-            if self.blocker is not None:
-                raise ValueError("passing archive verification cannot contain a blocker")
-            assert self.manifest is not None
-            if self.candidate != self.manifest.candidate:
-                raise ValueError("archive verification candidate must match the manifest")
-            if self.candidate.content_sha256 != candidate_content_sha256(self.manifest.files):
-                raise ValueError("archive verification candidate digest must match manifest files")
-            if self.package_digest != canonical_json_sha256(self.manifest.model_dump(mode="json")):
-                raise ValueError("archive verification package digest must match the canonical manifest")
-            if set(self.verified_files) != {item.path for item in self.manifest.files}:
-                raise ValueError("passing archive verification must verify every manifest file")
+            self._validate_verified_proof()
         else:
-            if self.blocker is None:
-                raise ValueError("blocked archive verification requires a blocker")
-            if any((self.archive_sha256, self.candidate, self.package_digest, self.manifest, self.verified_files)):
-                raise ValueError("blocked archive verification cannot claim package proof")
+            self._validate_verification_blocker()
         return self
+
+    def _validate_verified_proof(self) -> None:
+        if None in (self.archive_sha256, self.candidate, self.package_digest, self.manifest):
+            raise ValueError("passing archive verification requires complete digest and manifest proof")
+        if self.blocker is not None:
+            raise ValueError("passing archive verification cannot contain a blocker")
+        assert self.manifest is not None
+        self._validate_verified_digests(self.manifest)
+        if set(self.verified_files) != _manifest_paths(self.manifest):
+            raise ValueError("passing archive verification must verify every manifest file")
+
+    def _validate_verified_digests(self, manifest: PackageManifest) -> None:
+        if self.candidate != manifest.candidate:
+            raise ValueError("archive verification candidate must match the manifest")
+        if manifest.candidate.content_sha256 != candidate_content_sha256(manifest.files):
+            raise ValueError("archive verification candidate digest must match manifest files")
+        if self.package_digest != canonical_json_sha256(manifest.model_dump(mode="json")):
+            raise ValueError("archive verification package digest must match the canonical manifest")
+
+    def _validate_verification_blocker(self) -> None:
+        if self.blocker is None:
+            raise ValueError("blocked archive verification requires a blocker")
+        if any((self.archive_sha256, self.candidate, self.package_digest, self.manifest, self.verified_files)):
+            raise ValueError("blocked archive verification cannot claim package proof")
 
 
 class PackageHardeningPolicy(_ContractModel):
@@ -299,29 +342,48 @@ class PackageHardeningReceipt(_ContractModel):
 
     @model_validator(mode="after")
     def status_matches_checks(self) -> PackageHardeningReceipt:
-        check_ids = tuple(item.id for item in self.hardening_checks)
+        check_ids = tuple(map(attrgetter("id"), self.hardening_checks))
         if len(check_ids) != len(set(check_ids)):
             raise ValueError("hardening check ids must be unique")
-        expected_blockers = tuple(item for item in self.hardening_checks if item.status == "blocker")
-        expected_warnings = tuple(item for item in self.hardening_checks if item.status == "warning")
-        if self.blockers != expected_blockers or self.warnings != expected_warnings:
-            raise ValueError("hardening blocker and warning projections must match checks")
+        expected_blockers = self._validate_check_projections()
         if self.file_count != len(self.included_files):
             raise ValueError("hardening file_count must match included_files")
         if self.status == "pass":
-            if expected_blockers:
-                raise ValueError("passing hardening receipt cannot contain blockers")
-            if self.build_status != "built" or self.candidate is None or self.package_digest is None:
-                raise ValueError("passing hardening receipt requires a built candidate and package_digest")
+            self._validate_passing_hardening(expected_blockers)
         else:
-            if not expected_blockers:
-                raise ValueError("blocked hardening receipt requires a blocker")
-            if self.build_status == "built":
-                if self.candidate is None or self.package_digest is None:
-                    raise ValueError("hardening-blocked built package must preserve candidate and package_digest")
-            elif self.package_digest is not None:
-                raise ValueError("build-blocked hardening receipt cannot claim a package digest")
+            self._validate_blocked_hardening(expected_blockers)
         return self
+
+    def _validate_check_projections(self) -> tuple[PackageHardeningCheck, ...]:
+        expected_blockers = _checks_by_status(self.hardening_checks, "blocker")
+        expected_warnings = _checks_by_status(self.hardening_checks, "warning")
+        if self.blockers != expected_blockers or self.warnings != expected_warnings:
+            raise ValueError("hardening blocker and warning projections must match checks")
+        return expected_blockers
+
+    def _validate_passing_hardening(self, expected_blockers: tuple[PackageHardeningCheck, ...]) -> None:
+        if expected_blockers:
+            raise ValueError("passing hardening receipt cannot contain blockers")
+        if self.build_status != "built" or not self._has_built_binding():
+            raise ValueError("passing hardening receipt requires a built candidate and package_digest")
+
+    def _validate_blocked_hardening(self, expected_blockers: tuple[PackageHardeningCheck, ...]) -> None:
+        if not expected_blockers:
+            raise ValueError("blocked hardening receipt requires a blocker")
+        if self.build_status == "built":
+            if not self._has_built_binding():
+                raise ValueError("hardening-blocked built package must preserve candidate and package_digest")
+        elif self.package_digest is not None:
+            raise ValueError("build-blocked hardening receipt cannot claim a package digest")
+
+    def _has_built_binding(self) -> bool:
+        return self.candidate is not None and self.package_digest is not None
+
+
+def _checks_by_status(
+    checks: tuple[PackageHardeningCheck, ...], status: Literal["blocker", "warning"]
+) -> tuple[PackageHardeningCheck, ...]:
+    return tuple(item for item in checks if item.status == status)
 
 
 __all__ = [

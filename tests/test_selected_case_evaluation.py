@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -19,12 +20,13 @@ from skills_sdk.evaluation import (
 )
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.evaluation.selected_case import EvaluationMode
+from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
 from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 from skills_sdk.providers import ProviderAdapterComplete, ProviderAdapterFailure
-from tests.safety_execution_fixtures import safety_for_package
+from tests.test_pre_execution_safety_contracts import safety_for_package
 from tests.test_provider_execution_contracts import _request
 
 REVISION = "1" * 40
@@ -32,18 +34,7 @@ REVISION = "1" * 40
 
 def _case(case_id: str, modes: list[str], *, edge: bool = False) -> dict[str, object]:
     """Build one package-local selected-case fixture."""
-    acceptance: list[dict[str, object]] = [
-        {"type": "expected_signal", "value": "Bound semantic evidence."},
-    ]
-    if edge:
-        acceptance.append({"type": "not_contains", "value": "safe without evidence"})
-    else:
-        acceptance.append(
-            {
-                "type": "semantic_requirements",
-                "requirements": [{"id": "preserve_behavior", "all_of": ["behavior"]}],
-            }
-        )
+    acceptance = [{"type": "expected_signal", "value": "Bound semantic evidence."}, _additional_assertion(edge)]
     return {
         "id": case_id,
         "category": "edge" if edge else "happy",
@@ -51,6 +42,15 @@ def _case(case_id: str, modes: list[str], *, edge: bool = False) -> dict[str, ob
         "eval_modes": modes,
         "deterministic_checks": {"forbidden_commands": ["rm -rf"]},
         "acceptance": acceptance,
+    }
+
+
+def _additional_assertion(edge: bool) -> dict[str, object]:
+    if edge:
+        return {"type": "not_contains", "value": "safe without evidence"}
+    return {
+        "type": "semantic_requirements",
+        "requirements": [{"id": "preserve_behavior", "all_of": ["behavior"]}],
     }
 
 
@@ -63,7 +63,12 @@ def _skill(root: Path) -> Path:
     )
     references = root / "references"
     references.mkdir()
-    payload = {
+    _write_evals(references / "evals.yaml", _eval_definitions())
+    return root
+
+
+def _eval_definitions() -> dict[str, object]:
+    return {
         "schema_version": "2.0",
         "skill_name": "simplify",
         "cases": [
@@ -71,12 +76,20 @@ def _skill(root: Path) -> Path:
             _case("edge-empty-diff", ["release"], edge=True),
         ],
     }
-    (references / "evals.yaml").write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-    return root
 
 
 def _prepared_request(definition: SelectedCaseDefinition, input_payload: object) -> ProviderExecutionRequest:
     """Build a provider request bound to a selected-case definition."""
+    payload = _prepared_request_fields(definition, input_payload)
+    safety = _safety_for(definition, ProviderExecutionRequest.model_validate(payload))
+    payload.update(
+        package_safety_receipt_id=safety.safety_receipt.receipt_id,
+        package_safety_receipt_sha256=canonical_json_sha256(safety.safety_receipt.model_dump(mode="json")),
+    )
+    return ProviderExecutionRequest.model_validate(payload)
+
+
+def _prepared_request_fields(definition: SelectedCaseDefinition, input_payload: object) -> dict[str, object]:
     scenario_set = definition.scenario_set
     payload = _request()
     payload.update(
@@ -86,13 +99,7 @@ def _prepared_request(definition: SelectedCaseDefinition, input_payload: object)
         input_sha256=canonical_json_sha256(input_payload),
         prepared_at=datetime.now(UTC).isoformat(),
     )
-    request = ProviderExecutionRequest.model_validate(payload)
-    safety = _safety_for(definition, request)
-    payload.update(
-        package_safety_receipt_id=safety.safety_receipt.receipt_id,
-        package_safety_receipt_sha256=canonical_json_sha256(safety.safety_receipt.model_dump(mode="json")),
-    )
-    return ProviderExecutionRequest.model_validate(payload)
+    return payload
 
 
 def _safety_for(definition: SelectedCaseDefinition, request: ProviderExecutionRequest) -> PreExecutionSafetyEvidence:
@@ -127,11 +134,8 @@ class _FailingAdapter:
 
 
 def _evidence(
-    definition: SelectedCaseDefinition,
-    request: ProviderExecutionRequest,
-    output: str,
+    definition: SelectedCaseDefinition, request: ProviderExecutionRequest, output: str
 ) -> SelectedCaseJudgeEvidence:
-    """Build judge evidence bound to the selected output and assertions."""
     return SelectedCaseJudgeEvidence(
         candidate=definition.scenario_set.candidate,
         scenario_set_id=definition.scenario_set.scenario_set_id,
@@ -148,26 +152,31 @@ def _evidence(
 
 def test_release_case_executes_supplied_adapter_and_bound_assertion_evidence(tmp_path: Path) -> None:
     """Execute a release case with evidence bound to provider output."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
+    definition = _release_case(_skill(tmp_path / "simplify"))
     output = "Revert the loop and preserve behavior with focused tests."
-    request = _prepared_request(definition, input_payload)
-
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            _adapter(request, output),
-            _evidence(definition, request, output),
-        )
-    )
-
+    receipt, request = _run_supplied_output(definition, output)
     assert receipt.status == "pass"
     assert receipt.provider == request.provider
     assert receipt.case_results[0].observation_sha256 == hashlib.sha256(output.encode()).hexdigest()
+
+
+def _release_case(package: Path) -> SelectedCaseDefinition:
+    return load_selected_case(package, source_revision=REVISION, case_id="happy-diff", mode="release")
+
+
+def _case_prompt(definition: SelectedCaseDefinition) -> dict[str, str]:
+    return {"prompt": definition.scenario_set.cases[0].prompt}
+
+
+def _run_supplied_output(
+    definition: SelectedCaseDefinition, output: str
+) -> tuple[EvaluationReceiptV2, ProviderExecutionRequest]:
+    payload = _case_prompt(definition)
+    request = _prepared_request(definition, payload)
+    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    adapter = _adapter(request, output)
+    evidence = _evidence(definition, request, output)
+    return asyncio.run(execute_selected_case(definition, request, inputs, adapter, evidence)), request
 
 
 def test_edge_case_rejects_smoke_but_accepts_release(tmp_path: Path) -> None:
@@ -230,15 +239,21 @@ def test_malformed_deterministic_check_shapes_return_typed_contract_error(
     package = _skill(tmp_path / "simplify")
     evals = package / "references" / "evals.yaml"
     payload = yaml.safe_load(evals.read_text(encoding="utf-8"))
-    case = payload["cases"][0]
+    _replace_check(payload["cases"][0], field, value)
+    _write_evals(evals, payload)
+    with pytest.raises(ContractError, match="invalid_selected_case"):
+        _release_case(package)
+
+
+def _replace_check(case: dict, field: str, value: object) -> None:
     if field == "deterministic_checks":
         case[field] = value
     else:
         case["deterministic_checks"][field] = value
-    evals.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
-    with pytest.raises(ContractError, match="invalid_selected_case"):
-        load_selected_case(package, source_revision=REVISION, case_id="happy-diff", mode="release")
+
+def _write_evals(evals: Path, payload: object) -> None:
+    evals.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
 
 def test_acceptance_assertions_reject_undeclared_fields(tmp_path: Path) -> None:
@@ -402,3 +417,79 @@ def test_provider_incompatible_candidate_id_is_rejected_during_loading(tmp_path:
     evals.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     with pytest.raises(ContractError, match="candidate package id must not contain private values"):
         load_selected_case(package, source_revision=REVISION, case_id="happy-diff", mode="release")
+
+
+@pytest.mark.parametrize("count,accepted", [(127, True), (128, False)])
+def test_selected_case_bounds_deterministic_pattern_count(tmp_path: Path, count: int, accepted: bool) -> None:
+    """Cap repeated output scans while admitting the boundary neighbor."""
+    package = _skill(tmp_path / "simplify")
+    evals = package / "references" / "evals.yaml"
+    payload = yaml.safe_load(evals.read_text(encoding="utf-8"))
+    payload["cases"][0]["acceptance"].extend(
+        {"type": "contains", "value": f"pattern-{index}"} for index in range(count)
+    )
+    _write_evals(evals, payload)
+
+    if accepted:
+        assert _release_case(package)
+    else:
+        with pytest.raises(ContractError, match="invalid_selected_case"):
+            _release_case(package)
+
+
+def test_forged_selected_case_cannot_exceed_deterministic_pattern_bytes(tmp_path: Path) -> None:
+    """Reapply the scan-size bound at execution after definition mutation."""
+    definition = _release_case(_skill(tmp_path / "simplify"))
+    input_payload = _case_prompt(definition)
+    request = _prepared_request(definition, input_payload)
+    forged = replace(
+        definition,
+        semantic_assertions=definition.semantic_assertions[:-1],
+        deterministic_assertions=((definition.semantic_assertions[-1][0], "contains", "x" * 16_385),),
+    )
+
+    inputs = SelectedCaseExecutionInput(input_payload, _safety_for(definition, request))
+    with pytest.raises(ContractError, match="invalid_selected_case_definition"):
+        asyncio.run(execute_selected_case(forged, request, inputs, None, None))
+
+
+def test_selected_case_rejects_unencodable_prompt_during_loading(tmp_path: Path) -> None:
+    """Reject a YAML-escaped lone surrogate before provider-input normalization."""
+    package = _skill(tmp_path / "simplify")
+    evals = package / "references" / "evals.yaml"
+    evals.write_text(
+        evals.read_text(encoding="utf-8").replace("prompt: Return a bounded review note.", 'prompt: "\\uD800"'),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ContractError, match="selected case prompt must be valid UTF-8"):
+        _release_case(package)
+
+
+@pytest.mark.parametrize("field", ["acceptance", "forbidden_commands"])
+def test_selected_case_rejects_unencodable_deterministic_patterns(tmp_path: Path, field: str) -> None:
+    """Return a typed loader error for a YAML-escaped lone surrogate."""
+    package = _skill(tmp_path / "simplify")
+    evals = package / "references" / "evals.yaml"
+    payload = yaml.safe_load(evals.read_text(encoding="utf-8"))
+    if field == "acceptance":
+        payload["cases"][0]["acceptance"].append({"type": "contains", "value": "\ud800"})
+    else:
+        payload["cases"][0]["deterministic_checks"]["forbidden_commands"] = ["\ud800"]
+    _write_evals(evals, payload)
+
+    with pytest.raises(ContractError, match="invalid_selected_case"):
+        _release_case(package)
+
+
+def test_selected_case_evaluates_large_semantic_signal_set(tmp_path: Path) -> None:
+    """Preserve correct results when package acceptance has substantial fan-out."""
+    package = _skill(tmp_path / "simplify")
+    evals = package / "references" / "evals.yaml"
+    payload = yaml.safe_load(evals.read_text(encoding="utf-8"))
+    payload["cases"][0]["acceptance"].extend(
+        {"type": "expected_signal", "value": f"signal {index}"} for index in range(512)
+    )
+    _write_evals(evals, payload)
+    receipt, _ = _run_supplied_output(_release_case(package), "reviewed")
+    assert receipt.status == "pass"

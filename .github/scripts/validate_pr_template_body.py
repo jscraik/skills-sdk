@@ -41,33 +41,39 @@ class TemplateContract:
 
 
 def _visible(markdown: str) -> str:
+    return "".join(_visible_lines(markdown))
+
+
+def _visible_lines(markdown: str) -> list[str]:
     visible: list[str] = []
     inside_comment = False
-    fence_character: str | None = None
-    minimum_fence_length = 0
+    fence = ""
     for line in markdown.splitlines(keepends=True):
-        content = line.rstrip("\r\n")
-        line_ending = line[len(content) :]
-        if fence_character is not None:
-            closing = re.fullmatch(
-                rf"[ \t]*{re.escape(fence_character)}{{{minimum_fence_length},}}[ \t]*",
-                content,
-            )
-            if closing is not None:
-                fence_character = None
-                minimum_fence_length = 0
+        raw = line.rstrip("\r\n")
+        if fence:
+            fence = _open_fence(fence, raw)
             continue
-        content, inside_comment = _without_html_comments(content, inside_comment)
-        if INDENTED_CODE_RE.match(content):
-            continue
-        opening = FENCE_START_RE.fullmatch(content)
-        if opening is not None:
-            fence = opening.group("fence")
-            fence_character = fence[0]
-            minimum_fence_length = len(fence)
-            continue
-        visible.append(f"{content}{line_ending}")
-    return "".join(visible)
+        content, inside_comment = _without_html_comments(raw, inside_comment)
+        fence = _opening_fence(content)
+        if _is_visible_content(fence, content):
+            visible.append(content + line[len(raw) :])
+    return visible
+
+
+def _is_visible_content(fence: str, content: str) -> bool:
+    return not fence and not INDENTED_CODE_RE.match(content)
+
+
+def _open_fence(fence: str, content: str) -> str:
+    closing = re.fullmatch(rf"[ \t]*{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", content)
+    return "" if closing else fence
+
+
+def _opening_fence(content: str) -> str:
+    if INDENTED_CODE_RE.match(content):
+        return ""
+    opening = FENCE_START_RE.fullmatch(content)
+    return opening.group("fence") if opening else ""
 
 
 def _without_html_comments(content: str, inside_comment: bool) -> tuple[str, bool]:
@@ -78,17 +84,18 @@ def _without_html_comments(content: str, inside_comment: bool) -> tuple[str, boo
             comment_end = content.find("-->", cursor)
             if comment_end < 0:
                 return "".join(visible), True
-            cursor = comment_end + 3
-            inside_comment = False
-            continue
-        comment_start = content.find("<!--", cursor)
-        if comment_start < 0:
-            visible.append(content[cursor:])
-            break
-        visible.append(content[cursor:comment_start])
-        cursor = comment_start + 4
-        inside_comment = True
+            cursor, inside_comment = comment_end + 3, False
+        else:
+            text, cursor, inside_comment = _before_comment(content, cursor)
+            visible.append(text)
     return "".join(visible), inside_comment
+
+
+def _before_comment(content: str, cursor: int) -> tuple[str, int, bool]:
+    opening = content.find("<!--", cursor)
+    if opening < 0:
+        return content[cursor:], len(content), False
+    return content[cursor:opening], opening + 4, True
 
 
 def _section_blocks(markdown: str) -> dict[str, str]:
@@ -108,20 +115,21 @@ def _normalize_checklist_label(label: str) -> str:
 def _template_contract(template: str) -> TemplateContract:
     visible = _visible(template)
     blocks = _section_blocks(visible)
-    sections = tuple(match.group("title").strip() for match in SECTION_RE.finditer(visible))
-    checklist_items = tuple(
-        _normalize_checklist_label(match.group("label")) for match in CHECKBOX_RE.finditer(blocks.get("Checklist", ""))
-    )
-    fields_by_section = {
-        section: tuple(
-            match.group("label").strip()
-            for match in FIELD_LINE_RE.finditer(block)
-            if match.group("label").strip() != "Command"
-        )
-        for section, block in blocks.items()
-        if section != "Checklist"
-    }
-    return TemplateContract(sections, checklist_items, fields_by_section)
+    fields = {section: _declared_fields(block) for section, block in blocks.items() if section != "Checklist"}
+    return TemplateContract(_section_names(visible), _checklist_labels(blocks.get("Checklist", "")), fields)
+
+
+def _declared_fields(block: str) -> tuple[str, ...]:
+    labels = (match.group("label").strip() for match in FIELD_LINE_RE.finditer(block))
+    return tuple(label for label in labels if label != "Command")
+
+
+def _section_names(visible: str) -> tuple[str, ...]:
+    return tuple(match.group("title").strip() for match in SECTION_RE.finditer(visible))
+
+
+def _checklist_labels(block: str) -> tuple[str, ...]:
+    return tuple(_normalize_checklist_label(match.group("label")) for match in CHECKBOX_RE.finditer(block))
 
 
 def _field_values(block: str) -> tuple[dict[str, str], Counter[str]]:
@@ -141,67 +149,103 @@ def _field_values(block: str) -> tuple[dict[str, str], Counter[str]]:
 
 def _structure_errors(contract: TemplateContract, body: str) -> list[str]:
     visible = _visible(body)
-    actual_sections = tuple(match.group("title").strip() for match in SECTION_RE.finditer(visible))
+    actual = _section_names(visible)
     errors: list[str] = []
-    if actual_sections != contract.sections:
+    if actual != contract.sections:
         errors.append(
-            "PR body sections must match the template exactly: "
-            f"expected={contract.sections!r} actual={actual_sections!r}"
+            f"PR body sections must match the template exactly: expected={contract.sections!r} actual={actual!r}"
         )
     blocks = _section_blocks(visible)
-    for section, expected_fields in contract.fields_by_section.items():
-        values, counts = _field_values(blocks.get(section, ""))
-        errors.extend(
-            f"Missing required field in ## {section}: {field}:" for field in expected_fields if counts[field] == 0
-        )
-        errors.extend(f"Duplicate field in ## {section}: {field}:" for field in expected_fields if counts[field] > 1)
-        errors.extend(
-            f"Required field in ## {section} is empty: {field}:"
-            for field in expected_fields
-            if field in values and not values[field]
-        )
-        errors.extend(
-            f"Not-applicable field in ## {section} requires a concrete reason: {field}:"
-            for field in expected_fields
-            if field in values and BARE_NOT_APPLICABLE_RE.fullmatch(values[field])
-        )
-        errors.extend(f"Unexpected field in ## {section}: {field}:" for field in values if field not in expected_fields)
-    actual_checklist = tuple(
-        _normalize_checklist_label(match.group("label")) for match in CHECKBOX_RE.finditer(blocks.get("Checklist", ""))
-    )
-    if actual_checklist != contract.checklist_items:
+    for section, fields in contract.fields_by_section.items():
+        errors.extend(_section_field_errors(section, fields, blocks.get(section, "")))
+    errors.extend(_checklist_errors(blocks.get("Checklist", ""), contract.checklist_items))
+    return errors
+
+
+def _section_field_errors(section: str, expected: tuple[str, ...], block: str) -> list[str]:
+    values, counts = _field_values(block)
+    return [
+        *_field_count_errors(section, expected, counts),
+        *_empty_field_errors(section, expected, values),
+        *_unexplained_field_errors(section, expected, values),
+        *(f"Unexpected field in ## {section}: {field}:" for field in values if field not in expected),
+    ]
+
+
+def _field_count_errors(section: str, expected: tuple[str, ...], counts: Counter[str]) -> list[str]:
+    return [
+        *(f"Missing required field in ## {section}: {field}:" for field in expected if counts[field] == 0),
+        *(f"Duplicate field in ## {section}: {field}:" for field in expected if counts[field] > 1),
+    ]
+
+
+def _empty_field_errors(section: str, expected: tuple[str, ...], values: dict[str, str]) -> list[str]:
+    return [
+        f"Required field in ## {section} is empty: {field}:"
+        for field in expected
+        if field in values and not values[field]
+    ]
+
+
+def _unexplained_field_errors(section: str, expected: tuple[str, ...], values: dict[str, str]) -> list[str]:
+    return [
+        f"Not-applicable field in ## {section} requires a concrete reason: {field}:"
+        for field in expected
+        if field in values and BARE_NOT_APPLICABLE_RE.fullmatch(values[field])
+    ]
+
+
+def _checklist_errors(block: str, labels: tuple[str, ...]) -> list[str]:
+    errors: list[str] = []
+    if _checklist_labels(block) != labels:
         errors.append("Checklist item text and order must match the template exactly.")
     errors.extend(
-        f"Unchecked checklist item requires an explicit Pending or N/A marker: {match.group(0).strip()}"
-        for match in CHECKBOX_RE.finditer(blocks.get("Checklist", ""))
-        if match.group("state") == " " and not STATUS_RE.match(match.group("label").lstrip())
+        f"Unchecked checklist item requires an explicit Pending or N/A marker: {line}"
+        for line in _checklist_conflicts(block, checked=False)
     )
     errors.extend(
-        f"Checked checklist item cannot use a Pending or N/A marker: {match.group(0).strip()}"
-        for match in CHECKBOX_RE.finditer(blocks.get("Checklist", ""))
-        if match.group("state").casefold() == "x" and STATUS_RE.match(match.group("label").lstrip())
+        f"Checked checklist item cannot use a Pending or N/A marker: {line}"
+        for line in _checklist_conflicts(block, checked=True)
     )
     return errors
+
+
+def _checklist_conflicts(block: str, *, checked: bool) -> list[str]:
+    matches = (match for match in CHECKBOX_RE.finditer(block) if (match.group("state").casefold() == "x") == checked)
+    return [
+        match.group(0).strip() for match in matches if bool(STATUS_RE.match(match.group("label").lstrip())) == checked
+    ]
 
 
 def _command_errors(body: str) -> list[str]:
-    validation = _section_blocks(_visible(body)).get("Validation", "")
-    command_lines = [line.strip() for line in validation.splitlines() if line.strip().lower().startswith("- command:")]
-    if not command_lines:
+    commands = _command_lines(body)
+    if not commands:
         return ["Validation must include at least one Command evidence line."]
-    errors = [f"Invalid Command evidence: {line}" for line in command_lines if COMMAND_RE.fullmatch(line) is None]
-    errors.extend(
-        f"Passing Command evidence cannot contradict the execution result: {line}"
-        for line in command_lines
-        if _passing_command_contradicts_execution(line)
-    )
-    aggregate_command = re.compile(
-        r"^-\s*Command:\s*`?bash scripts/validate-repository\.sh`?\s*->",
-        re.IGNORECASE,
-    )
-    if not any(aggregate_command.match(line) for line in command_lines):
+    errors = _command_line_errors(commands)
+    if not _has_aggregate_command(commands):
         errors.append("Validation must include Command evidence for bash scripts/validate-repository.sh.")
     return errors
+
+
+def _command_lines(body: str) -> list[str]:
+    validation = _section_blocks(_visible(body)).get("Validation", "")
+    return [line.strip() for line in validation.splitlines() if line.strip().lower().startswith("- command:")]
+
+
+def _command_line_errors(commands: list[str]) -> list[str]:
+    return [
+        *(f"Invalid Command evidence: {line}" for line in commands if COMMAND_RE.fullmatch(line) is None),
+        *(
+            f"Passing Command evidence cannot contradict the execution result: {line}"
+            for line in commands
+            if _passing_command_contradicts_execution(line)
+        ),
+    ]
+
+
+def _has_aggregate_command(commands: list[str]) -> bool:
+    pattern = re.compile(r"^-\s*Command:\s*`?bash scripts/validate-repository\.sh`?\s*->", re.IGNORECASE)
+    return any(pattern.match(line) for line in commands)
 
 
 def _passing_command_contradicts_execution(line: str) -> bool:
@@ -209,18 +253,15 @@ def _passing_command_contradicts_execution(line: str) -> bool:
     if match is None:
         return False
     words = re.findall(r"[a-z]+", match.group("detail").casefold())
-    for index, word in enumerate(words):
-        previous = words[index - 1] if index else None
-        following = words[index + 1] if index + 1 < len(words) else None
-        if word in {"blocked", "error", "errors", "fail", "failed", "failure", "unexecuted"} and previous not in {
-            "no",
-            "not",
-            "zero",
-        }:
-            return True
-        if word == "not" and following in {"executed", "run"}:
-            return True
-    return False
+    return any(_contradictory_word(words, index, word) for index, word in enumerate(words))
+
+
+def _contradictory_word(words: list[str], index: int, word: str) -> bool:
+    previous = words[index - 1] if index else None
+    following = words[index + 1] if index + 1 < len(words) else None
+    if word in {"blocked", "error", "errors", "fail", "failed", "failure", "unexecuted"}:
+        return previous not in {"no", "not", "zero"}
+    return word == "not" and following in {"executed", "run"}
 
 
 def validate_pr_body(template: str, body: str) -> list[str]:
@@ -234,20 +275,26 @@ def validate_pr_body(template: str, body: str) -> list[str]:
     return errors
 
 
-def main() -> int:
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path, default=Path(".github/PULL_REQUEST_TEMPLATE.md"))
     body_group = parser.add_mutually_exclusive_group()
     body_group.add_argument("--body-file", type=Path)
     body_group.add_argument("--body-env")
-    args = parser.parse_args()
-    body = (
-        args.body_file.read_text(encoding="utf-8")
-        if args.body_file
-        else os.environ.get(args.body_env, "")
-        if args.body_env
-        else sys.stdin.read()
-    )
+    return parser.parse_args()
+
+
+def _read_body(args: argparse.Namespace) -> str:
+    if args.body_file:
+        return args.body_file.read_text(encoding="utf-8")
+    if args.body_env:
+        return os.environ.get(args.body_env, "")
+    return sys.stdin.read()
+
+
+def main() -> int:
+    args = _parse_args()
+    body = _read_body(args)
     errors = validate_pr_body(args.template.read_text(encoding="utf-8"), body)
     if errors:
         print("PR template validation failed:")

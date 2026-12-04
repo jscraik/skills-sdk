@@ -282,7 +282,7 @@ offline adapters. Acceptance requires all of the following:
 Run and record these exact commands on the completed candidate:
 
 ```bash
-MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest tests/test_provider_call.py tests/test_provider_call_review_regressions.py tests/test_provider_call_adapter_boundaries.py tests/test_provider_call_typing.py tests/test_provider_execution_contracts.py tests/test_provider_execution_review_regressions.py tests/test_public_repository_boundary.py
+MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest tests/test_provider_call.py tests/test_provider_call_review_regressions.py tests/test_provider_call_adapter_boundaries.py tests/test_provider_call_typing.py tests/test_provider_execution_contracts.py tests/test_provider_execution_public_fields.py tests/test_provider_execution_review_regressions.py tests/test_public_repository_boundary.py
 MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen python scripts/generate_schemas.py --check
 bash scripts/validate-repository.sh
 ```

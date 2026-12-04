@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict, cast
 
-from skills_sdk.evaluation.scorer_artifacts import index_candidate_files, read_candidate_artifact
+from skills_sdk.evaluation.calibration_artifacts import (
+    _finding,
+    _load_calibration_examples,
+    _number,
+    _read_manifest,
+    _text,
+)
 from skills_sdk.models.scenario_quality import ScenarioQualityFinding
 from skills_sdk.models.scorer_quality import (
     ScorerCalibrationAppliedPolicy,
@@ -15,12 +21,16 @@ from skills_sdk.models.scorer_quality import (
     ScorerCalibrationRates,
     ScorerCalibrationReceipt,
     ScorerJudgeParameters,
+    ScorerQualityReceipt,
 )
 from skills_sdk.models.validation import SkillPackageValidation
 from skills_sdk.validation import validate_skill_package
 
-_BUNDLE = "references/scorer-calibration/"
-_MANIFEST = _BUNDLE + "manifest.json"
+if TYPE_CHECKING:
+    from skills_sdk.models.native_quality import NativeLocalCheckRequest, NativeScorerCalibrationReceipt
+    from skills_sdk.models.observed_calibration import NativeCalibrationPlan, NativeCalibrationReceipt
+
+
 _LIMITS = {
     "minimum_examples": (1, 1),
     "minimum_true_positives": (1, 1),
@@ -43,56 +53,14 @@ _MANIFEST_FIELDS = {
 _PARAMETER_FIELDS = {"model", "temperature", "trial_count"}
 
 
-def _finding(code: str, message: str, path: str = _MANIFEST) -> ScenarioQualityFinding:
-    return ScenarioQualityFinding(code=code, message=message, evidence_refs=(path,))
-
-
-def _text(value: object) -> bool:
-    return isinstance(value, str) and bool(value.strip())
-
-
-def _number(value: object) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            number = float(value)
-        except OverflowError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
-def _json_object(payload: bytes) -> dict[str, object]:
-    def reject_constant(value: str) -> object:
-        raise ValueError(f"nonstandard_json_constant:{value}")
-
-    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate_json_member")
-            result[key] = value
-        return result
-
-    try:
-        loaded = json.loads(payload.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject_constant)
-    except RecursionError as exc:
-        raise ValueError("json_nesting_exceeded") from exc
-    if not isinstance(loaded, dict):
-        raise ValueError("json_root_not_object")
-    return loaded
-
-
-def _bundle_path(value: object, default: str) -> str:
-    raw = default if value is None else value
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("invalid_bundle_path")
-    path = Path(raw)
-    if path.is_absolute() or not path.parts or any(part in {".", ".."} for part in path.parts):
-        raise ValueError("invalid_bundle_path")
-    return _BUNDLE + path.as_posix()
-
-
 def _manifest_findings(manifest: Mapping[str, object]) -> list[ScenarioQualityFinding]:
+    findings = _manifest_header_findings(manifest)
+    findings.extend(_manifest_parameter_findings(manifest.get("parameters")))
+    findings.extend(_limit_findings(manifest))
+    return findings
+
+
+def _manifest_header_findings(manifest: Mapping[str, object]) -> list[ScenarioQualityFinding]:
     findings: list[ScenarioQualityFinding] = []
     if set(manifest) - _MANIFEST_FIELDS:
         findings.append(_finding("unknown_calibration_bundle_field", "calibration bundle has unsupported fields"))
@@ -100,93 +68,72 @@ def _manifest_findings(manifest: Mapping[str, object]) -> list[ScenarioQualityFi
         findings.append(_finding("calibration_bundle_schema_version", "unsupported calibration bundle schema"))
     if manifest.get("split") != "held_out":
         findings.append(_finding("calibration_split_held_out", "calibration examples must be held out"))
-    for field in ("scorer_id", "scorer_version_or_digest", "prompt_version"):
-        if not _text(manifest.get(field)):
-            findings.append(_finding(f"{field}_present", f"{field} must be non-empty text"))
-    threshold = _number(manifest.get("threshold"))
-    if threshold is None or not 0 < threshold <= 1:
+    findings.extend(_manifest_identity_findings(manifest))
+    if _valid_threshold(manifest) is None:
         findings.append(_finding("threshold_valid", "threshold must be a number in (0, 1]"))
-    parameters = manifest.get("parameters")
+    return findings
+
+
+def _manifest_identity_findings(manifest: Mapping[str, object]) -> list[ScenarioQualityFinding]:
+    return [
+        _finding(f"{field}_present", f"{field} must be non-empty text")
+        for field in ("scorer_id", "scorer_version_or_digest", "prompt_version")
+        if not _text(manifest.get(field))
+    ]
+
+
+def _valid_threshold(manifest: Mapping[str, object]) -> float | None:
+    threshold = _number(manifest.get("threshold"))
+    return threshold if threshold is not None and 0 < threshold <= 1 else None
+
+
+def _manifest_parameter_findings(parameters: object) -> list[ScenarioQualityFinding]:
+    findings = []
     if isinstance(parameters, Mapping) and set(parameters) != _PARAMETER_FIELDS:
-        findings.append(
-            _finding(
-                "judge_parameters_fields", "judge parameters must contain exactly model, temperature, and trial_count"
-            )
-        )
-    if (
-        not isinstance(parameters, Mapping)
-        or not _text(parameters.get("model"))
-        or (
-            _number(parameters.get("temperature")) is None
-            or not isinstance(parameters.get("trial_count"), int)
-            or isinstance(parameters.get("trial_count"), bool)
-            or parameters["trial_count"] < 1
-        )
-    ):
+        message = "judge parameters must contain exactly model, temperature, and trial_count"
+        findings.append(_finding("judge_parameters_fields", message))
+    if _valid_parameter_values(parameters) is None:
         findings.append(_finding("judge_parameters_present", "model, temperature, and trial_count are required"))
-    for field, (default, minimum) in _LIMITS.items():
-        raw = manifest.get(field, default)
-        if not isinstance(raw, int) or isinstance(raw, bool) or raw < minimum:
-            findings.append(_finding(field, f"{field} must be an integer at least {minimum}"))
     return findings
 
 
-def _read_examples(
-    root: Path, validation: SkillPackageValidation, path: str
-) -> tuple[list[dict[str, object]], list[ScenarioQualityFinding]]:
-    rows: list[dict[str, object]] = []
-    findings: list[ScenarioQualityFinding] = []
-    try:
-        payload = read_candidate_artifact(root, validation, path).decode("utf-8")
-        for line_number, line in enumerate(payload.splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                rows.append(_json_object(line.encode("utf-8")))
-            except (UnicodeError, ValueError) as exc:
-                findings.append(
-                    _finding("calibration_examples_parse", f"line {line_number}: {type(exc).__name__}", path)
-                )
-                break
-    except (OSError, UnicodeError, ValueError) as exc:
-        findings.append(_finding("calibration_examples_parse", f"cannot load examples: {type(exc).__name__}", path))
-    return rows, findings
+def _limit_findings(manifest: Mapping[str, object]) -> list[ScenarioQualityFinding]:
+    return [
+        _finding(field, f"{field} must be an integer at least {minimum}")
+        for field, (default, minimum) in _LIMITS.items()
+        if _integer_at_least(manifest.get(field, default), minimum) is None
+    ]
 
 
-def _row_findings(row: Mapping[str, object], path: str) -> list[ScenarioQualityFinding]:
-    findings: list[ScenarioQualityFinding] = []
-    if not _text(row.get("id")) or not _text(row.get("probe_type")) or not _text(row.get("raw_artifact")):
-        findings.append(_finding("calibration_example_shape", "example needs id, probe_type, and raw_artifact", path))
-    expected = row.get("expected_label")
-    predicted = row.get("predicted_label")
-    if (
-        not isinstance(expected, str)
-        or expected not in {"pass", "fail"}
-        or (not isinstance(predicted, str) or predicted not in {"pass", "fail"})
-    ):
-        findings.append(_finding("calibration_example_shape", "example labels must be pass or fail", path))
-    score = _number(row.get("score"))
-    if score is None or not 0 <= score <= 1:
-        findings.append(_finding("calibration_example_shape", "example score must be in [0, 1]", path))
-    return findings
+def _integer_at_least(value: object, minimum: int) -> int | None:
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        return None
+    return value
+
+
+_CONFUSION_KEYS = {
+    ("pass", "pass"): "tp",
+    ("fail", "fail"): "tn",
+    ("fail", "pass"): "fp",
+    ("pass", "fail"): "fn",
+}
 
 
 def _matrix(rows: list[dict[str, object]]) -> ScorerCalibrationMetrics:
     counts = {"tp": 0, "tn": 0, "fp": 0, "fn": 0}
     for row in rows:
-        expected = row.get("expected_label")
-        predicted = row.get("predicted_label")
-        if not isinstance(expected, str) or not isinstance(predicted, str):
-            continue
-        key = {
-            ("pass", "pass"): "tp",
-            ("fail", "fail"): "tn",
-            ("fail", "pass"): "fp",
-            ("pass", "fail"): "fn",
-        }.get((expected, predicted))
+        key = _confusion_key(row)
         if key is not None:
             counts[key] += 1
     return ScorerCalibrationMetrics(**counts)
+
+
+def _confusion_key(row: Mapping[str, object]) -> str | None:
+    expected = row.get("expected_label")
+    predicted = row.get("predicted_label")
+    if not isinstance(expected, str) or not isinstance(predicted, str):
+        return None
+    return _CONFUSION_KEYS.get((expected, predicted))
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -202,180 +149,263 @@ def _metrics(matrix: ScorerCalibrationMetrics) -> ScorerCalibrationRates:
     )
 
 
-def _duplicate_findings(rows: list[dict[str, object]], examples_path: str) -> list[ScenarioQualityFinding]:
-    identifiers = [value.strip() for row in rows if isinstance((value := row.get("id")), str) and value.strip()]
-    raw_paths: list[str] = []
-    for row in rows:
-        try:
-            raw_paths.append(_bundle_path(row.get("raw_artifact"), ""))
-        except ValueError:
-            continue
-    if len(identifiers) != len(set(identifiers)) or len(raw_paths) != len(set(raw_paths)):
-        return [
-            _finding("duplicate_calibration_example", "held-out ids and raw artifacts must be unique", examples_path)
-        ]
-    return []
-
-
-def _artifact_findings(
-    root: Path,
-    validation: SkillPackageValidation,
-    rows: list[dict[str, object]],
-    manifest: Mapping[str, object],
-    examples_path: str,
-    raw_dir: str,
-) -> list[ScenarioQualityFinding]:
-    findings: list[ScenarioQualityFinding] = []
-    file_index = index_candidate_files(validation)
-    threshold = _number(manifest.get("threshold"))
-    for row in rows:
-        findings.extend(_row_findings(row, examples_path))
-        score = _number(row.get("score"))
-        if (
-            threshold is not None
-            and score is not None
-            and (row.get("predicted_label") != ("pass" if score >= threshold else "fail"))
-        ):
-            findings.append(
-                _finding("score_threshold_consistent", "prediction conflicts with threshold", examples_path)
-            )
-        try:
-            path = _bundle_path(row.get("raw_artifact"), "")
-            if not path.startswith(raw_dir + "/"):
-                raise ValueError("raw_artifact_outside_declared_dir")
-            raw = _json_object(read_candidate_artifact(root, validation, path, file_index=file_index))
-        except (OSError, UnicodeError, ValueError) as exc:
-            findings.append(
-                _finding("raw_artifacts_present", f"raw artifact unavailable: {type(exc).__name__}", examples_path)
-            )
-            continue
-        if (
-            _number(raw.get("score")) is None
-            or any(raw.get(field) != row.get(field) for field in ("id", "predicted_label", "score"))
-            or (raw.get("scorer_id") != manifest.get("scorer_id"))
-        ):
-            findings.append(_finding("raw_artifacts_match_examples", "raw artifact does not match example", path))
-    return findings
+_COVERAGE_CODES = {
+    "minimum_examples": "held_out_example_count",
+    "minimum_true_positives": "true_positive_coverage",
+    "minimum_true_negatives": "true_negative_coverage",
+    "max_false_positives": "false_positive_limit",
+    "max_false_negatives": "false_negative_limit",
+}
 
 
 def _coverage_findings(
     manifest: Mapping[str, object], rows: list[dict[str, object]], matrix: ScorerCalibrationMetrics
 ) -> list[ScenarioQualityFinding]:
-    findings: list[ScenarioQualityFinding] = []
-    observed = {
-        "minimum_examples": len(rows),
+    observed = _observed_counts(len(rows), matrix)
+    findings = []
+    for key, (default, _) in _LIMITS.items():
+        if _limit_failed(key, observed[key], manifest.get(key, default)):
+            findings.append(_finding(_COVERAGE_CODES[key], f"{key} limit is not met"))
+    return findings
+
+
+def _observed_counts(example_count: int, matrix: ScorerCalibrationMetrics) -> dict[str, int]:
+    return {
+        "minimum_examples": example_count,
         "minimum_true_positives": matrix.tp,
         "minimum_true_negatives": matrix.tn,
         "max_false_positives": matrix.fp,
         "max_false_negatives": matrix.fn,
     }
-    codes = {
-        "minimum_examples": "held_out_example_count",
-        "minimum_true_positives": "true_positive_coverage",
-        "minimum_true_negatives": "true_negative_coverage",
-        "max_false_positives": "false_positive_limit",
-        "max_false_negatives": "false_negative_limit",
-    }
-    for key, (default, _) in _LIMITS.items():
-        limit = manifest.get(key, default)
-        if not isinstance(limit, int) or isinstance(limit, bool):
-            continue
-        failing = observed[key] > limit if key.startswith("max_") else observed[key] < limit
-        if failing:
-            findings.append(_finding(codes[key], f"{key} limit is not met"))
-    return findings
+
+
+def _limit_failed(key: str, observed: int, limit: object) -> bool:
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        return False
+    return observed > limit if key.startswith("max_") else observed < limit
 
 
 def _applied_policy(manifest: Mapping[str, object]) -> ScorerCalibrationAppliedPolicy | None:
-    threshold = _number(manifest.get("threshold"))
-    if threshold is None or not 0 < threshold <= 1:
+    threshold = _valid_threshold(manifest)
+    if threshold is None:
         return None
+    limits = _applied_limits(manifest)
+    return ScorerCalibrationAppliedPolicy(threshold=threshold, **limits) if limits is not None else None
+
+
+def _applied_limits(manifest: Mapping[str, object]) -> dict[str, int] | None:
     limits: dict[str, int] = {}
     for field, (default, minimum) in _LIMITS.items():
-        value = manifest.get(field, default)
-        if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        value = _integer_at_least(manifest.get(field, default), minimum)
+        if value is None:
             return None
         limits[field] = value
-    return ScorerCalibrationAppliedPolicy(threshold=threshold, **limits)
+    return limits
 
 
 def _parameters(manifest: Mapping[str, object]) -> ScorerJudgeParameters | None:
     raw = manifest.get("parameters")
     if not isinstance(raw, Mapping) or set(raw) != _PARAMETER_FIELDS:
         return None
+    values = _valid_parameter_values(raw)
+    if values is None:
+        return None
+    model, temperature, trial_count = values
+    return ScorerJudgeParameters(model=model, temperature=temperature, trial_count=trial_count)
+
+
+def _valid_parameter_values(raw: object) -> tuple[str, float, int] | None:
+    if not isinstance(raw, Mapping):
+        return None
     model = raw.get("model")
     temperature = _number(raw.get("temperature"))
-    trial_count = raw.get("trial_count")
-    if (
-        not isinstance(model, str)
-        or not model.strip()
-        or temperature is None
-        or not isinstance(trial_count, int)
-        or (isinstance(trial_count, bool) or trial_count < 1)
-    ):
+    trial_count = _integer_at_least(raw.get("trial_count"), 1)
+    if not _text(model) or temperature is None or trial_count is None:
         return None
-    return ScorerJudgeParameters(model=model, temperature=temperature, trial_count=trial_count)
+    return cast(str, model), temperature, trial_count
+
+
+@dataclass(frozen=True, slots=True)
+class _CalibrationEvidence:
+    manifest: Mapping[str, object]
+    rows: list[dict[str, object]]
+    matrix: ScorerCalibrationMetrics
 
 
 def assess_scorer_calibration(package_root: Path, *, source_revision: str) -> ScorerCalibrationReceipt:
     """Assess supplied held-out artifacts; this function never executes a judge."""
     validation = validate_skill_package(package_root, source_revision=source_revision)
-    findings = [
+    findings = _package_findings(validation)
+    evidence = _calibration_evidence(package_root, validation, findings)
+    if validation.status == "pass":
+        _check_declarations(package_root, source_revision, validation, evidence.manifest, findings)
+    return _calibration_receipt(validation, evidence, findings)
+
+
+def _package_findings(validation: SkillPackageValidation) -> list[ScenarioQualityFinding]:
+    return [
         ScenarioQualityFinding(code=item.code, message=item.message, evidence_refs=item.evidence_refs)
         for item in validation.findings
         if item.severity == "blocker"
     ]
+
+
+def _calibration_evidence(
+    root: Path, validation: SkillPackageValidation, findings: list[ScenarioQualityFinding]
+) -> _CalibrationEvidence:
     manifest: dict[str, object] = {}
     rows: list[dict[str, object]] = []
     if validation.status == "pass":
-        try:
-            manifest = _json_object(read_candidate_artifact(package_root, validation, _MANIFEST))
-        except (OSError, UnicodeError, ValueError) as exc:
-            findings.append(_finding("calibration_bundle_parse", f"cannot load bundle: {type(exc).__name__}"))
+        manifest = _read_manifest(root, validation, findings)
         findings.extend(_manifest_findings(manifest))
-        try:
-            examples_path = _bundle_path(manifest.get("examples_path"), "examples.jsonl")
-            raw_dir = _bundle_path(manifest.get("raw_artifacts_dir"), "raw")
-            rows, parse_findings = _read_examples(package_root, validation, examples_path)
-            findings.extend(parse_findings)
-            duplicates = _duplicate_findings(rows, examples_path)
-            findings.extend(duplicates)
-            if not duplicates:
-                findings.extend(_artifact_findings(package_root, validation, rows, manifest, examples_path, raw_dir))
-        except ValueError:
-            findings.append(_finding("calibration_examples_parse", "examples path is unsafe"))
+        rows = _load_calibration_examples(root, validation, manifest, findings)
     matrix = _matrix(rows)
     findings.extend(_coverage_findings(manifest, rows, matrix))
-    if validation.status == "pass":
-        from skills_sdk.evaluation.scorer_quality import assess_scorer_quality
+    return _CalibrationEvidence(manifest, rows, matrix)
 
-        declared = assess_scorer_quality(package_root, source_revision=source_revision)
-        if (
-            declared.status != "pass"
-            or declared.candidate != validation.candidate
-            or (
-                manifest.get("scorer_id") != declared.scorer_id
-                or manifest.get("scorer_version_or_digest") != declared.scorer_version_or_digest
-                or _number(manifest.get("threshold")) != declared.pass_threshold
-            )
-        ):
-            findings.append(
-                _finding("scorer_identity_mismatch", "held-out bundle must match valid scorer declarations")
-            )
-        elif declared.parameters is not None and _parameters(manifest) != declared.parameters:
-            findings.append(
-                _finding("judge_parameters_mismatch", "held-out judge parameters must match scorer declarations")
-            )
+
+def _check_declarations(
+    root: Path,
+    revision: str,
+    validation: SkillPackageValidation,
+    manifest: Mapping[str, object],
+    findings: list[ScenarioQualityFinding],
+) -> None:
+    from skills_sdk.evaluation.scorer_quality import assess_scorer_quality
+
+    declared = assess_scorer_quality(root, source_revision=revision)
+    if not _declaration_matches(declared, validation, manifest):
+        findings.append(_finding("scorer_identity_mismatch", "held-out bundle must match valid scorer declarations"))
+    elif _declared_parameters_differ(declared, manifest):
+        findings.append(_parameter_mismatch())
+
+
+def _declared_parameters_differ(declared: ScorerQualityReceipt, manifest: Mapping[str, object]) -> bool:
+    return declared.parameters is not None and _parameters(manifest) != declared.parameters
+
+
+def _parameter_mismatch() -> ScenarioQualityFinding:
+    return _finding("judge_parameters_mismatch", "held-out judge parameters must match scorer declarations")
+
+
+def _declaration_matches(
+    declared: ScorerQualityReceipt, validation: SkillPackageValidation, manifest: Mapping[str, object]
+) -> bool:
+    if declared.status != "pass" or declared.candidate != validation.candidate:
+        return False
+    return _same_scorer(declared, manifest)
+
+
+def _same_scorer(declared: ScorerQualityReceipt, manifest: Mapping[str, object]) -> bool:
+    return (
+        manifest.get("scorer_id") == declared.scorer_id
+        and manifest.get("scorer_version_or_digest") == declared.scorer_version_or_digest
+        and _number(manifest.get("threshold")) == declared.pass_threshold
+    )
+
+
+def _calibration_receipt(
+    validation: SkillPackageValidation, evidence: _CalibrationEvidence, findings: list[ScenarioQualityFinding]
+) -> ScorerCalibrationReceipt:
     return ScorerCalibrationReceipt(
         candidate=validation.candidate,
         status="blocked" if findings else "pass",
-        scorer_id=str(manifest.get("scorer_id") or ""),
-        scorer_version_or_digest=str(manifest.get("scorer_version_or_digest") or ""),
-        prompt_version=str(manifest.get("prompt_version") or ""),
-        parameters=_parameters(manifest),
-        example_count=len(rows),
-        effective_policy=_applied_policy(manifest),
-        confusion_matrix=matrix,
-        metrics=_metrics(matrix),
+        **_receipt_scorer_fields(evidence.manifest),
+        example_count=len(evidence.rows),
+        confusion_matrix=evidence.matrix,
+        metrics=_metrics(evidence.matrix),
         findings=tuple(findings),
     )
+
+
+class _ScorerFields(TypedDict):
+    scorer_id: str
+    scorer_version_or_digest: str
+    prompt_version: str
+    parameters: ScorerJudgeParameters | None
+    effective_policy: ScorerCalibrationAppliedPolicy | None
+
+
+def _receipt_scorer_fields(manifest: Mapping[str, object]) -> _ScorerFields:
+    return {
+        "scorer_id": str(manifest.get("scorer_id") or ""),
+        "scorer_version_or_digest": str(manifest.get("scorer_version_or_digest") or ""),
+        "prompt_version": str(manifest.get("prompt_version") or ""),
+        "parameters": _parameters(manifest),
+        "effective_policy": _applied_policy(manifest),
+    }
+
+
+def assess_native_calibration(
+    request: NativeLocalCheckRequest, declaration: ScorerQualityReceipt, observation: object
+) -> NativeScorerCalibrationReceipt:
+    """Join exact expected plan and declaration; reject stale, partial or failed evidence."""
+    from skills_sdk.models.native_quality import NativeScorerCalibrationReceipt
+
+    plan = request.calibration_plan
+    retained, blocker = _assess_native_join(plan, declaration, observation)
+    values = _native_binding_fields(request, retained, blocker)
+    if blocker is None and retained is not None:
+        values.update(_native_calibration_fields(plan, retained))
+    return NativeScorerCalibrationReceipt.model_validate(values)
+
+
+def _native_binding_fields(
+    request: NativeLocalCheckRequest,
+    observation: NativeCalibrationReceipt | None,
+    blocker: ScenarioQualityFinding | None,
+) -> dict[str, object]:
+    return {
+        "candidate": request.candidate,
+        "status": "blocked" if blocker is not None else "pass",
+        "findings": (blocker,) if blocker is not None else (),
+        "observation": observation,
+    }
+
+
+def _assess_native_join(
+    plan: NativeCalibrationPlan, declaration: ScorerQualityReceipt, observation: object
+) -> tuple[NativeCalibrationReceipt | None, ScenarioQualityFinding | None]:
+    from skills_sdk.models.observed_calibration import NativeCalibrationReceipt
+
+    retained = None
+    try:
+        retained = NativeCalibrationReceipt.model_validate(observation)
+        _require_native_binding(plan, declaration, retained)
+    except (ValueError, TypeError, RecursionError):
+        return retained, _native_join_finding()
+    return retained, None
+
+
+def _require_native_binding(
+    plan: NativeCalibrationPlan, declaration: ScorerQualityReceipt, retained: NativeCalibrationReceipt
+) -> None:
+    from skills_sdk.models.native_quality import require_native_declaration
+
+    if retained.status != "pass" or retained.plan != plan:
+        raise ValueError("native observation differs from the frozen passing plan")
+    require_native_declaration(plan, declaration)
+
+
+def _native_join_finding() -> ScenarioQualityFinding:
+    return ScenarioQualityFinding(
+        code="native_calibration_join_invalid",
+        message="Native calibration requires complete evidence matching the frozen plan and scorer.",
+        evidence_refs=("references/evals.yaml",),
+    )
+
+
+def _native_calibration_fields(plan: NativeCalibrationPlan, observation: NativeCalibrationReceipt) -> dict[str, object]:
+    from skills_sdk.models.native_quality import native_calibration_matrix
+
+    matrix = native_calibration_matrix(observation)
+    return {
+        "scorer_id": plan.scorer.scorer_id,
+        "scorer_version_or_digest": plan.scorer.version_or_digest,
+        "prompt_version": plan.assertion_contract_sha256,
+        "parameters": plan.parameters,
+        "example_count": len(observation.results),
+        "effective_policy": plan.policy,
+        "confusion_matrix": matrix,
+        "metrics": _metrics(matrix),
+    }

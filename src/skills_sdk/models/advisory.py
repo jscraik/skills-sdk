@@ -49,18 +49,33 @@ class FMAdvisoryRequest(_ContractModel):
     @model_validator(mode="after")
     def request_is_bounded(self) -> FMAdvisoryRequest:
         """Reject duplicate IDs and bound the exact supplied text workload."""
-        ids = tuple(document.document_id for document in self.documents)
-        if len(set(ids)) != len(ids) or len(set(self.required_context)) != len(self.required_context):
-            raise ValueError("advisory context IDs must be unique")
+        self._require_unique_context_ids()
         if not self.assertion.strip():
             raise ValueError("advisory assertion must have content")
         if len(self.model_dump_json().encode("utf-8")) > 16384:
             raise ValueError("advisory request exceeds 16 KiB")
-        if sum(len(document.text.encode("utf-8")) for document in self.documents) > 12000:
-            raise ValueError("advisory documents exceed the input budget")
-        if sum(len(document.text.splitlines()) for document in self.documents) > 128:
-            raise ValueError("advisory documents exceed 128 source lines")
+        self._require_document_budget()
         return self
+
+    def _require_unique_context_ids(self) -> None:
+        ids = tuple(document.document_id for document in self.documents)
+        if len(set(ids)) != len(ids) or len(set(self.required_context)) != len(self.required_context):
+            raise ValueError("advisory context IDs must be unique")
+
+    def _require_document_budget(self) -> None:
+        texts = tuple(document.text for document in self.documents)
+        if _document_bytes(texts) > 12000:
+            raise ValueError("advisory documents exceed the input budget")
+        if _source_line_count(texts) > 128:
+            raise ValueError("advisory documents exceed 128 source lines")
+
+
+def _document_bytes(texts: tuple[str, ...]) -> int:
+    return sum(len(text.encode("utf-8")) for text in texts)
+
+
+def _source_line_count(texts: tuple[str, ...]) -> int:
+    return sum(len(text.splitlines()) for text in texts)
 
 
 class AdvisoryEvidence(_ContractModel):
@@ -123,42 +138,66 @@ class FMAdvisoryResult(_ContractModel):
     def outcome_matches_execution(self) -> FMAdvisoryResult:
         """Keep skips/errors free of invented judgements or acceptance evidence."""
         if self.status == "completed":
-            if not self.generation_attempted or self.reason is not None or self.judgement is None:
-                raise ValueError("completed advisory requires an attempted model judgement")
-            if self.explanation is None or self.model_output_sha256 is None or self.missing_context_ids:
-                raise ValueError("completed advisory requires bound model output")
-            if self.judgement == "insufficient_evidence":
-                if self.missing_context_note is None or self.evidence:
-                    raise ValueError("abstention needs missing context and no decisive evidence")
-            elif self.missing_context_note is not None or len(self.evidence) < 2:
-                raise ValueError("decisive advisory requires both source references")
-        elif self.judgement is not None or self.explanation is not None or self.evidence:
+            self._require_completed_advisory()
+        else:
+            self._require_noncompleted_advisory()
+        self._require_status_reason()
+        self._require_skip_context()
+        self._require_unique_evidence()
+        return self
+
+    def _require_completed_advisory(self) -> None:
+        if not self.generation_attempted or self.reason is not None or self.judgement is None:
+            raise ValueError("completed advisory requires an attempted model judgement")
+        self._require_bound_output()
+        self._require_judgement_evidence()
+
+    def _require_bound_output(self) -> None:
+        if self.explanation is None or self.model_output_sha256 is None or self.missing_context_ids:
+            raise ValueError("completed advisory requires bound model output")
+
+    def _require_judgement_evidence(self) -> None:
+        if self.judgement == "insufficient_evidence":
+            self._require_abstention()
+        elif self.missing_context_note is not None or len(self.evidence) < 2:
+            raise ValueError("decisive advisory requires both source references")
+
+    def _require_abstention(self) -> None:
+        if self.missing_context_note is None or self.evidence:
+            raise ValueError("abstention needs missing context and no decisive evidence")
+
+    def _require_noncompleted_advisory(self) -> None:
+        if self._retains_judgement():
             raise ValueError("unexecuted or failed advisory cannot contain judgement evidence")
-        elif self.model_output_sha256 is not None or self.missing_context_note is not None:
+        if self.model_output_sha256 is not None or self.missing_context_note is not None:
             raise ValueError("unusable output cannot masquerade as a model observation")
-        if self.status != "completed" and self.reason is None:
+        if self.reason is None:
             raise ValueError("noncompleted advisory needs a reason")
-        if self.status == "unavailable" and self.reason not in {
-            "unsupported_platform",
-            "fm_unavailable",
-            "custom_provider_configured",
-        }:
+
+    def _retains_judgement(self) -> bool:
+        return self.judgement is not None or self.explanation is not None or bool(self.evidence)
+
+    def _require_status_reason(self) -> None:
+        if self.status == "unavailable" and self.reason not in _UNAVAILABLE_REASONS:
             raise ValueError("unavailable advisory needs an availability reason")
-        if self.status == "error" and self.reason not in {
-            "execution_timeout",
-            "execution_failed",
-            "invalid_model_output",
-            "input_limit",
-        }:
+        if self.status == "error" and self.reason not in _ERROR_REASONS:
             raise ValueError("advisory error needs an execution reason")
+
+    def _require_skip_context(self) -> None:
         if self.status in {"skipped", "unavailable"} and self.generation_attempted:
             raise ValueError("skipped or unavailable advisory cannot claim generation")
-        if (self.status == "skipped") != (self.reason == "missing_required_context"):
+        skipped = self.status == "skipped"
+        if skipped != (self.reason == "missing_required_context"):
             raise ValueError("only missing required context is a preflight skip")
-        if (self.status == "skipped") != bool(self.missing_context_ids):
+        if skipped != bool(self.missing_context_ids):
             raise ValueError("skip must identify missing context")
+
+    def _require_unique_evidence(self) -> None:
         if len(set(self.missing_context_ids)) != len(self.missing_context_ids):
             raise ValueError("missing context IDs must be unique")
         if len({(item.document_id, item.line) for item in self.evidence}) != len(self.evidence):
             raise ValueError("advisory evidence must be unique")
-        return self
+
+
+_UNAVAILABLE_REASONS = frozenset({"unsupported_platform", "fm_unavailable", "custom_provider_configured"})
+_ERROR_REASONS = frozenset({"execution_timeout", "execution_failed", "invalid_model_output", "input_limit"})

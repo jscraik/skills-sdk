@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,41 +21,39 @@ from skills_sdk.validation import validate_pr_sweep_dirty_closeout, validate_rec
 
 def _ledger(*, count: int = 3, validated: bool = True, eligible: bool = True) -> dict[str, object]:
     invariant = "latest head must be validated before merge"
-    guardrail: dict[str, object] = (
-        {
+    row = {
+        "finding_class_id": "finding_latest_head_validation",
+        "fingerprint_sha256": hashlib.sha256(invariant.encode()).hexdigest(),
+        "normalized_invariant": invariant,
+        "root_cause": "stale hosted evidence",
+        "occurrences": [_occurrence(number) for number in range(1, count + 1)],
+        "guardrail": _guardrail(validated),
+        "merge_eligible": eligible,
+    }
+    return {"schema_version": 1, "classes": [row]}
+
+
+def _occurrence(number: int) -> dict[str, object]:
+    return {
+        "repository": "jscraik/example",
+        "pull_request": number,
+        "evidence_ref": f"https://github.com/jscraik/example/pull/{number}",
+    }
+
+
+def _guardrail(validated: bool) -> dict[str, Any]:
+    if validated:
+        return {
             "status": "validated",
             "artifact_ref": "validator:latest-head",
             "validation_commands": [{"command": "pytest -q", "status": "pass"}],
         }
-        if validated
-        else {
-            "status": "blocked",
-            "owner": "fixture-owner",
-            "blocker_ref": "issue:fixture",
-            "expires_at": "2026-10-01T00:00:00Z",
-            "next_review_at": "2026-09-30T00:00:00Z",
-        }
-    )
     return {
-        "schema_version": 1,
-        "classes": [
-            {
-                "finding_class_id": "finding_latest_head_validation",
-                "fingerprint_sha256": hashlib.sha256(invariant.encode()).hexdigest(),
-                "normalized_invariant": invariant,
-                "root_cause": "stale hosted evidence",
-                "occurrences": [
-                    {
-                        "repository": "jscraik/example",
-                        "pull_request": number,
-                        "evidence_ref": f"https://github.com/jscraik/example/pull/{number}",
-                    }
-                    for number in range(1, count + 1)
-                ],
-                "guardrail": guardrail,
-                "merge_eligible": eligible,
-            }
-        ],
+        "status": "blocked",
+        "owner": "fixture-owner",
+        "blocker_ref": "issue:fixture",
+        "expires_at": "2026-10-01T00:00:00Z",
+        "next_review_at": "2026-09-30T00:00:00Z",
     }
 
 
@@ -76,6 +75,11 @@ def _repo(tmp_path: Path) -> Path:
     _git(repo, "init")
     (repo / "tracked.txt").write_text("initial\n", encoding="utf-8")
     _git(repo, "add", "tracked.txt")
+    _commit(repo, "initial")
+    return repo
+
+
+def _commit(repo: Path, message: str) -> None:
     _git(
         repo,
         "-c",
@@ -86,9 +90,8 @@ def _repo(tmp_path: Path) -> Path:
         "commit.gpgsign=false",
         "commit",
         "-m",
-        "initial",
+        message,
     )
-    return repo
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -103,10 +106,7 @@ def _cli(*args: str) -> subprocess.CompletedProcess[str]:
 def test_recurring_ledger_threshold_and_recovery(tmp_path: Path) -> None:
     path = tmp_path / "ledger.json"
     _write_ledger(path, _ledger(count=2, validated=False))
-    accepted = validate_recurring_findings(path)
-    assert accepted.status == "pass"
-    SchemaRegistry().validate("pr-sweep-validation.v1", accepted.model_dump(mode="json"))
-
+    _assert_accepted_ledger(validate_recurring_findings(path))
     _write_ledger(path, _ledger(validated=False))
     rejected = validate_recurring_findings(path)
     assert rejected.status == "fail"
@@ -114,10 +114,15 @@ def test_recurring_ledger_threshold_and_recovery(tmp_path: Path) -> None:
     assert _cli("recurring-findings", str(path)).returncode == 2
 
     _write_ledger(path, _ledger(validated=False, eligible=False))
-    assert validate_recurring_findings(path).status == "pass"
+    _assert_accepted_ledger(validate_recurring_findings(path))
     command = _cli("recurring-findings", str(path))
     assert command.returncode == 0
     SchemaRegistry().validate("pr-sweep-validation.v1", json.loads(command.stdout))
+
+
+def _assert_accepted_ledger(result: PrSweepValidationResult) -> None:
+    assert result.status == "pass"
+    SchemaRegistry().validate("pr-sweep-validation.v1", result.model_dump(mode="json"))
 
 
 @pytest.mark.parametrize(
@@ -126,6 +131,14 @@ def test_recurring_ledger_threshold_and_recovery(tmp_path: Path) -> None:
 def test_recurring_ledger_rejects_defects_then_recovers(tmp_path: Path, defect: str) -> None:
     path = tmp_path / "ledger.json"
     payload = _ledger()
+    _damage_ledger(payload, defect)
+    _write_ledger(path, payload)
+    assert validate_recurring_findings(path).status == "fail"
+    _write_ledger(path, _ledger())
+    assert validate_recurring_findings(path).status == "pass"
+
+
+def _damage_ledger(payload: dict[str, Any], defect: str) -> None:
     row = payload["classes"][0]
     if defect == "fingerprint":
         row["fingerprint_sha256"] = "0" * 64
@@ -134,14 +147,10 @@ def test_recurring_ledger_rejects_defects_then_recovers(tmp_path: Path, defect: 
     elif defect == "duplicate_occurrence":
         row["occurrences"].append(dict(row["occurrences"][0]))
     elif defect == "date_format":
-        row["guardrail"] = _ledger(validated=False)["classes"][0]["guardrail"]
+        row["guardrail"] = _guardrail(False)
         row["guardrail"]["expires_at"] = "not-a-date"
     else:
         row["unknown"] = True
-    _write_ledger(path, payload)
-    assert validate_recurring_findings(path).status == "fail"
-    _write_ledger(path, _ledger())
-    assert validate_recurring_findings(path).status == "pass"
 
 
 def test_dirty_closeout_accounting_never_waives_clean_requirement(tmp_path: Path) -> None:
@@ -150,18 +159,30 @@ def test_dirty_closeout_accounting_never_waives_clean_requirement(tmp_path: Path
     (repo / "tracked.txt").write_text("modified\n", encoding="utf-8")
     (repo / "file with space.txt").write_text("new\n", encoding="utf-8")
     _git(repo, "add", "tracked.txt")
+    _assert_missing_dirty_ledger(repo)
+    ledger = tmp_path / "dirty.json"
+    _write_ledger(ledger, {"dirty_worktree_ledger": [{"path": "tracked.txt"}, {"path": "file with space.txt"}]})
+    _assert_accounted_dirty_worktree(repo, ledger)
+    _assert_clean_requirement_preserved(repo, ledger)
+
+
+def _assert_missing_dirty_ledger(repo: Path) -> None:
     missing = validate_pr_sweep_dirty_closeout(repo)
     assert missing.status == "fail"
     assert {finding.code for finding in missing.findings} == {"dirty_worktree_ledger_required"}
     assert missing.dirty_state is not None
     assert missing.dirty_state.staged_paths == ("tracked.txt",)
     assert missing.dirty_state.untracked_paths == ("file with space.txt",)
-    ledger = tmp_path / "dirty.json"
-    _write_ledger(ledger, {"dirty_worktree_ledger": [{"path": "tracked.txt"}, {"path": "file with space.txt"}]})
+
+
+def _assert_accounted_dirty_worktree(repo: Path, ledger: Path) -> None:
     accounted = validate_pr_sweep_dirty_closeout(repo, ledger_path=ledger)
     assert accounted.status == "pass"
     assert accounted.unledgered_paths == ()
     SchemaRegistry().validate("pr-sweep-validation.v1", accounted.model_dump(mode="json"))
+
+
+def _assert_clean_requirement_preserved(repo: Path, ledger: Path) -> None:
     blocked = validate_pr_sweep_dirty_closeout(repo, ledger_path=ledger, require_clean=True)
     assert blocked.status == "fail"
     assert "primary_worktree_dirty" in {finding.code for finding in blocked.findings}
@@ -253,10 +274,7 @@ def test_dirty_closeout_requires_worktree_top_level(tmp_path: Path) -> None:
 def test_deep_ledgers_and_looped_repo_root_return_typed_results(tmp_path: Path) -> None:
     ledger = tmp_path / "deep.json"
     ledger.write_text("[" * 1500 + "0" + "]" * 1500, encoding="utf-8")
-    recurring = validate_recurring_findings(ledger)
-    assert recurring.status == "fail"
-    assert recurring.findings[0].code in {"ledger_unreadable", "ledger_schema"}
-
+    _assert_deep_ledger_rejected(ledger)
     repo = _repo(tmp_path)
     loop = tmp_path / "loop"
     loop.symlink_to(loop)
@@ -266,6 +284,12 @@ def test_deep_ledgers_and_looped_repo_root_return_typed_results(tmp_path: Path) 
     blocked = validate_pr_sweep_dirty_closeout(loop)
     assert blocked.status == "blocked"
     assert blocked.findings[0].code == "git_status_unavailable"
+
+
+def _assert_deep_ledger_rejected(ledger: Path) -> None:
+    recurring = validate_recurring_findings(ledger)
+    assert recurring.status == "fail"
+    assert recurring.findings[0].code in {"ledger_unreadable", "ledger_schema"}
 
 
 @pytest.mark.parametrize(
@@ -416,339 +440,6 @@ def test_dirty_result_rejects_nonportable_paths_in_model_and_registry(path: str)
     valid["ledgered_paths"] = [path]
     with pytest.raises(ContractError):
         SchemaRegistry().validate("pr-sweep-validation.v1", valid)
-
-
-def test_dirty_closeout_blocks_clean_filter_without_executing_it(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    sentinel = tmp_path / "filter-ran"
-    _git(repo, "config", "filter.evil.clean", f"touch {sentinel}")
-    (repo / ".gitattributes").write_text("tracked.txt filter=evil\n", encoding="utf-8")
-    (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "clean_filter_present"
-    assert not sentinel.exists()
-
-
-def test_dirty_closeout_snapshot_closes_filter_activation_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path)
-    sentinel = tmp_path / "raced-filter-ran"
-    _git(repo, "config", "filter.evil.clean", f"touch {sentinel}")
-    original_preflight = pr_sweep_validation._git_status_preflight
-    raced = False
-
-    def activate_filter(
-        snapshot_root: Path, *, private_root: Path | None = None, depth: int = 0
-    ) -> tuple[str | None, str | None]:
-        nonlocal raced
-        result = original_preflight(snapshot_root, private_root=private_root, depth=depth)
-        if not raced and result == (None, None):
-            (repo / ".gitattributes").write_text("tracked.txt filter=evil\n", encoding="utf-8")
-            (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
-            raced = True
-        return result
-
-    monkeypatch.setattr(pr_sweep_validation, "_git_status_preflight", activate_filter)
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert raced
-    assert result.status == "pass"
-    assert not sentinel.exists()
-
-
-def test_snapshot_rejects_an_in_checkout_destination(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    destination = repo / "snapshot-temp"
-    destination.mkdir()
-    with pytest.raises(OSError, match="inside the supplied worktree"):
-        pr_sweep_validation._snapshot_worktree(repo, destination)
-    assert not (destination / "worktree").exists()
-
-
-def test_snapshot_does_not_rewrite_a_symlinked_source_commondir(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    linked = tmp_path / "linked"
-    _git(repo, "worktree", "add", "-b", "linked", str(linked))
-    git_directory = Path((linked / ".git").read_text(encoding="utf-8").partition(": ")[2].strip())
-    source_commondir = git_directory / "commondir"
-    external_marker = tmp_path / "external-commondir"
-    external_marker.write_text(str(repo / ".git") + "\n", encoding="utf-8")
-    source_commondir.unlink()
-    source_commondir.symlink_to(external_marker)
-    private_root = tmp_path / "private"
-    private_root.mkdir()
-
-    snapshot = pr_sweep_validation._snapshot_worktree(linked, private_root)
-
-    assert external_marker.read_text(encoding="utf-8") == str(repo / ".git") + "\n"
-    assert (snapshot / ".git" / "commondir").is_file()
-    assert not (snapshot / ".git" / "commondir").is_symlink()
-
-
-def test_snapshot_skips_ignored_bytes_and_preserves_untracked_special_path(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    (repo / ".gitignore").write_text("ignored-cache/\n", encoding="utf-8")
-    cache = repo / "ignored-cache"
-    cache.mkdir()
-    (cache / "large.bin").write_bytes(b"x" * (1024 * 1024))
-    fifo = repo / "service.pipe"
-    os.mkfifo(fifo)
-    private_root = tmp_path / "private"
-    private_root.mkdir()
-
-    snapshot = pr_sweep_validation._snapshot_worktree(repo, private_root)
-
-    assert not (snapshot / "ignored-cache" / "large.bin").exists()
-    assert not (snapshot / "service.pipe").exists()
-    result = validate_pr_sweep_dirty_closeout(repo)
-    assert result.status == "fail"
-    assert result.dirty_state is not None
-    assert "service.pipe" not in result.dirty_state.untracked_paths
-
-
-@pytest.mark.parametrize("setting", ["autocrlf", "ignoreCase"])
-def test_snapshot_blocks_ambient_status_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str) -> None:
-    repo = _repo(tmp_path)
-    alternate_home = tmp_path / "alternate-home"
-    alternate_home.mkdir()
-    (alternate_home / ".gitconfig").write_text(f"[core]\n\t{setting} = true\n", encoding="utf-8")
-    monkeypatch.setenv("HOME", str(alternate_home))
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "ambient_git_config"
-
-
-@pytest.mark.parametrize("empty_xdg", [False, True])
-def test_snapshot_blocks_default_xdg_ignore_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, empty_xdg: bool
-) -> None:
-    repo = _repo(tmp_path)
-    xdg = tmp_path / "home" / ".config" if empty_xdg else tmp_path / "xdg"
-    (xdg / "git").mkdir(parents=True)
-    (xdg / "git" / "ignore").write_text("ignored.txt\n", encoding="utf-8")
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("XDG_CONFIG_HOME", "" if empty_xdg else str(xdg))
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "ambient_git_config"
-
-
-def test_snapshot_blocks_default_xdg_attributes_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path)
-    xdg = tmp_path / "xdg"
-    (xdg / "git").mkdir(parents=True)
-    (xdg / "git" / "attributes").write_text("tracked.txt text\n", encoding="utf-8")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "ambient_git_config"
-
-
-def test_snapshot_blocks_second_global_config_location(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path)
-    home = tmp_path / "home"
-    xdg = tmp_path / "xdg"
-    home.mkdir()
-    (xdg / "git").mkdir(parents=True)
-    (home / ".gitconfig").write_text("[user]\n\tname = Fixture\n", encoding="utf-8")
-    (xdg / "git" / "config").write_text("[core]\n\tautocrlf = true\n", encoding="utf-8")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "ambient_git_config"
-
-
-def test_snapshot_copy_budget_blocks_without_touching_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path)
-    original = (repo / "tracked.txt").read_bytes()
-    monkeypatch.setattr(pr_sweep_validation, "_MAX_SNAPSHOT_BYTES", 1)
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_status_unavailable"
-    assert (repo / "tracked.txt").read_bytes() == original
-
-
-def test_snapshot_preserves_ignored_attributes_that_change_tracked_status(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    (repo / "tracked.txt").write_bytes(b"initial\r\n")
-    _git(repo, "add", "tracked.txt")
-    _git(
-        repo,
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.test",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-m",
-        "crlf baseline",
-    )
-    (repo / ".gitignore").write_text(".gitattributes\n", encoding="utf-8")
-    (repo / ".gitattributes").write_text("tracked.txt text\n", encoding="utf-8")
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "fail"
-    assert result.dirty_state is not None
-    assert "tracked.txt" in result.dirty_state.unstaged_paths
-
-
-def test_snapshot_blocks_a_tracked_file_replaced_by_fifo(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    tracked = repo / "tracked.txt"
-    tracked.unlink()
-    os.mkfifo(tracked)
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_status_unavailable"
-    assert tracked.exists()
-
-
-def test_snapshot_accepts_missing_global_git_configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path)
-    empty_home = tmp_path / "empty-home"
-    empty_home.mkdir()
-    monkeypatch.setenv("HOME", str(empty_home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(empty_home))
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "pass"
-
-
-def test_dirty_closeout_blocks_included_git_configuration(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    included_config = tmp_path / "included.conf"
-    included_config.write_text('[filter "evil"]\n\tclean = touch ignored\n', encoding="utf-8")
-    _git(repo, "config", "include.path", str(included_config))
-    result = validate_pr_sweep_dirty_closeout(repo)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_config_include"
-
-
-def test_dirty_closeout_blocks_worktree_scoped_includes(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    included_config = tmp_path / "worktree-included.conf"
-    included_config.write_text("[core]\n\texcludesFile = ignored\n", encoding="utf-8")
-    _git(repo, "config", "extensions.worktreeConfig", "true")
-    _git(repo, "config", "--worktree", "include.path", str(included_config))
-    result = validate_pr_sweep_dirty_closeout(repo)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_config_include"
-
-
-@pytest.mark.parametrize("setting", ["core.attributesFile", "core.excludesFile"])
-def test_dirty_closeout_blocks_local_status_file(tmp_path: Path, setting: str) -> None:
-    repo = _repo(tmp_path)
-    _git(repo, "config", setting, "../status-file")
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_config_include"
-
-
-def test_dirty_closeout_blocks_worktree_attribute_file(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    _git(repo, "config", "extensions.worktreeConfig", "true")
-    _git(repo, "config", "--worktree", "core.attributesFile", str(tmp_path / "attributes"))
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_config_include"
-
-
-def test_snapshot_rejects_file_replaced_by_fifo_before_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not hasattr(os, "O_NONBLOCK") or not hasattr(os, "mkfifo"):
-        pytest.skip("nonblocking FIFO inspection is unavailable on this host")
-    repo = _repo(tmp_path)
-    original_open = os.open
-    tracked = repo / "tracked.txt"
-    injected = False
-
-    def replace_before_open(path: str | os.PathLike[str], flags: int, *args: object, **kwargs: object) -> int:
-        nonlocal injected
-        parent = kwargs.get("dir_fd")
-        relative_source = (
-            Path(path) == Path(tracked.name)
-            and isinstance(parent, int)
-            and os.path.samestat(os.fstat(parent), repo.stat())
-        )
-        if Path(path) == tracked or relative_source:
-            assert flags & os.O_NONBLOCK
-            assert not injected
-            tracked.unlink()
-            os.mkfifo(tracked)
-            injected = True
-        return original_open(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", replace_before_open)
-    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {replace_before_open})
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert injected
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_status_unavailable"
-
-
-def test_dirty_closeout_blocks_external_info_exclude_symlink(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    exclude = repo / ".git" / "info" / "exclude"
-    external = tmp_path / "external-exclude"
-    exclude.replace(external)
-    exclude.symlink_to(external)
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_status_unavailable"
-
-
-def test_dirty_closeout_blocks_external_object_database_symlink(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    objects = repo / ".git" / "objects"
-    external = tmp_path / "external-objects"
-    objects.replace(external)
-    objects.symlink_to(external, target_is_directory=True)
-    result = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert result.status == "blocked"
-    assert result.findings[0].code == "git_status_unavailable"
-
-
-@pytest.mark.parametrize("metadata_name", ["index", "ref"])
-def test_dirty_closeout_blocks_external_git_metadata(tmp_path: Path, metadata_name: str) -> None:
-    repo = _repo(tmp_path)
-    external_index = tmp_path / "external-index"
-    head_ref = (repo / ".git" / "HEAD").read_text(encoding="utf-8").split()[1]
-    metadata = repo / ".git" / ("index" if metadata_name == "index" else head_ref)
-    metadata.replace(external_index)
-    metadata.symlink_to(external_index)
-    result = validate_pr_sweep_dirty_closeout(repo)
-    assert result.findings[0].code == "git_status_unavailable"
-
-
-@pytest.mark.parametrize(
-    "flag,clear", [("--assume-unchanged", "--no-assume-unchanged"), ("--skip-worktree", "--no-skip-worktree")]
-)
-def test_dirty_closeout_blocks_index_hidden_changes_then_recovers(tmp_path: Path, flag: str, clear: str) -> None:
-    repo = _repo(tmp_path)
-    _git(repo, "update-index", flag, "tracked.txt")
-    (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
-    blocked = validate_pr_sweep_dirty_closeout(repo, require_clean=True)
-    assert blocked.status == "blocked"
-    assert blocked.findings[0].code == "index_visibility_flags"
-    _git(repo, "update-index", clear, "tracked.txt")
-    assert validate_pr_sweep_dirty_closeout(repo, require_clean=True).status == "fail"
-    (repo / "tracked.txt").write_text("initial\n", encoding="utf-8")
-    assert validate_pr_sweep_dirty_closeout(repo, require_clean=True).status == "pass"
-
-
-def test_dirty_closeout_ignores_inherited_alternate_git_context(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    primary = _repo(tmp_path)
-    alternate = tmp_path / "alternate"
-    alternate.mkdir()
-    _git(alternate, "init")
-    (primary / "tracked.txt").write_text("changed\n", encoding="utf-8")
-    monkeypatch.setenv("GIT_DIR", str(alternate / ".git"))
-    monkeypatch.setenv("GIT_WORK_TREE", str(alternate))
-    assert pr_sweep_validation._git_environment()["LC_ALL"] == "C"
-    result = validate_pr_sweep_dirty_closeout(primary, require_clean=True)
-    assert result.status == "fail"
-    assert result.dirty_state is not None
-    assert result.dirty_state.dirty_paths == ("tracked.txt",)
 
 
 def test_dirty_ledger_ignores_unrecognized_notes(tmp_path: Path) -> None:

@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+from dataclasses import dataclass, field
+from operator import attrgetter
 from pathlib import Path
 
 from skills_sdk.core.package_safety import UNSAFE_PACKAGE_DIRECTORIES, unsafe_package_file_reason
@@ -34,16 +36,8 @@ def _read_file(parent: int, name: str) -> tuple[bytes, int, tuple[int, ...]]:
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     try:
         before = _metadata(descriptor)
-        if not stat.S_ISREG(before[2]) or before[2] & 0o7000 or before[3] > MAX_FILE_BYTES:
-            raise ValueError("plugin files require bounded ordinary regular-file bytes")
-        chunks, remaining = [], before[3] + 1
-        while remaining:
-            chunk = os.read(descriptor, min(remaining, 1024 * 1024))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        payload = b"".join(chunks)
+        _validate_file_metadata(before)
+        payload = _read_bytes(descriptor, before[3] + 1)
         if before != _metadata(descriptor) or len(payload) != before[3]:
             raise ValueError("plugin source changed during capture")
         return payload, stat.S_IMODE(before[2]), before
@@ -51,27 +45,137 @@ def _read_file(parent: int, name: str) -> tuple[bytes, int, tuple[int, ...]]:
         os.close(descriptor)
 
 
+def _validate_file_metadata(metadata: tuple[int, ...]) -> None:
+    mode, size = metadata[2:4]
+    if not stat.S_ISREG(mode) or mode & 0o7000 or size > MAX_FILE_BYTES:
+        raise ValueError("plugin files require bounded ordinary regular-file bytes")
+
+
+def _read_bytes(descriptor: int, remaining: int) -> bytes:
+    chunks: list[bytes] = []
+    while remaining:
+        chunk = os.read(descriptor, min(remaining, 1024 * 1024))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 def _recheck_entries(root: int, entries: dict[str, tuple[int, ...]]) -> None:
     """Reopen captured entries without links and reject metadata drift across traversal."""
     for path, expected in entries.items():
-        descriptor = os.dup(root)
+        _recheck_entry(root, path, expected)
+
+
+def _recheck_entry(root: int, path: str, expected: tuple[int, ...]) -> None:
+    descriptor = os.dup(root)
+    try:
+        parts = path.split("/") if path else []
+        for component in parts[:-1]:
+            descriptor = _descend(descriptor, component, directory=True)
+        if parts:
+            descriptor = _reopen_leaf(descriptor, parts[-1], expected)
+        if expected != _metadata(descriptor):
+            raise ValueError("plugin source changed during capture")
+    finally:
+        os.close(descriptor)
+
+
+def _reopen_leaf(parent: int, component: str, expected: tuple[int, ...]) -> int:
+    value = os.stat(component, dir_fd=parent, follow_symlinks=False)
+    if stat.S_IFMT(value.st_mode) != stat.S_IFMT(expected[2]) or _stat_metadata(value) != expected:
+        raise ValueError("plugin source changed during capture")
+    return _descend(parent, component, directory=stat.S_ISDIR(expected[2]))
+
+
+def _descend(parent: int, component: str, *, directory: bool) -> int:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    if directory:
+        flags |= os.O_DIRECTORY
+    child = os.open(component, flags, dir_fd=parent)
+    os.close(parent)
+    return child
+
+
+@dataclass
+class _PluginCapture:
+    payloads: dict[str, bytes] = field(default_factory=dict)
+    records: list[PluginCapturedFile] = field(default_factory=list)
+    directories: list[str] = field(default_factory=list)
+    entries: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    resource_count: int = 0
+    total_size: int = 0
+
+    def _visit(self, descriptor: int, prefix: str, depth: int) -> None:
+        before = _metadata(descriptor)
+        self.entries[prefix] = before
+        if depth > MAX_DEPTH or before[2] & 0o7000:
+            raise ValueError("plugin directory exceeds ordinary capture bounds")
+        for name in self._directory_names(descriptor):
+            self._capture_child(descriptor, name, prefix, depth)
+        if before != _metadata(descriptor):
+            raise ValueError("plugin directory changed during capture")
+
+    def _directory_names(self, descriptor: int) -> list[str]:
+        names: list[str] = []
+        with os.scandir(descriptor) as iterator:
+            for entry in iterator:
+                self.resource_count += 1
+                if self.resource_count > MAX_RESOURCES:
+                    raise ValueError("plugin resources exceed their bound")
+                names.append(entry.name)
+        return sorted(names)
+
+    def _capture_child(self, parent: int, name: str, prefix: str, depth: int) -> None:
+        path = _plugin_resource_path(prefix, name)
+        value = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if stat.S_ISDIR(value.st_mode):
+            self._capture_directory(parent, name, path, depth + 1)
+        else:
+            self._capture_file(parent, name, path, value)
+
+    def _capture_directory(self, parent: int, name: str, path: str, depth: int) -> None:
+        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         try:
-            parts = path.split("/") if path else []
-            for index, component in enumerate(parts):
-                if index == len(parts) - 1:
-                    value = os.stat(component, dir_fd=descriptor, follow_symlinks=False)
-                    if stat.S_IFMT(value.st_mode) != stat.S_IFMT(expected[2]) or _stat_metadata(value) != expected:
-                        raise ValueError("plugin source changed during capture")
-                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-                if index < len(parts) - 1 or stat.S_ISDIR(expected[2]):
-                    flags |= os.O_DIRECTORY
-                child = os.open(component, flags, dir_fd=descriptor)
-                os.close(descriptor)
-                descriptor = child
-            if expected != _metadata(descriptor):
-                raise ValueError("plugin source changed during capture")
+            self.directories.append(path)
+            self._visit(child, path, depth)
         finally:
-            os.close(descriptor)
+            os.close(child)
+
+    def _capture_file(self, parent: int, name: str, path: str, value: os.stat_result) -> None:
+        if not stat.S_ISREG(value.st_mode):
+            raise ValueError("plugin files require bounded ordinary regular-file bytes")
+        self._validate_file_budget(value.st_size)
+        payload, mode, metadata = _read_file(parent, name)
+        self.entries[path] = metadata
+        self.total_size += len(payload)
+        if self.total_size > MAX_TOTAL_BYTES:
+            raise ValueError("plugin bytes exceed their bound")
+        self.payloads[path] = payload
+        self.records.append(_captured_file(path, payload, mode))
+
+    def _validate_file_budget(self, size: int) -> None:
+        if len(self.records) >= MAX_FILES or self.total_size + size > MAX_TOTAL_BYTES:
+            raise ValueError("plugin capture exceeds its resource budget")
+
+
+def _captured_file(path: str, payload: bytes, mode: int) -> PluginCapturedFile:
+    return PluginCapturedFile(
+        path=path,
+        sha256=hashlib.sha256(payload).hexdigest(),
+        size_bytes=len(payload),
+        permission_mode=mode,
+    )
+
+
+def _plugin_resource_path(prefix: str, name: str) -> str:
+    path = f"{prefix}/{name}" if prefix else name
+    path.encode("utf-8")
+    require_portable_relative_path(path)
+    if name.lower() in UNSAFE_PACKAGE_DIRECTORIES or unsafe_package_file_reason(name) is not None:
+        raise ValueError("unsafe plugin resource")
+    return path
 
 
 def _capture_plugin_descriptor(
@@ -80,65 +184,11 @@ def _capture_plugin_descriptor(
     """Capture the directory retained by the caller using bounded, no-follow reads."""
     if not getattr(os, "O_NONBLOCK", 0):
         raise OSError("safe nonblocking package reads are unavailable")
-    payloads: dict[str, bytes] = {}
-    records: list[PluginCapturedFile] = []
-    directories: list[str] = []
-    entries: dict[str, tuple[int, ...]] = {}
-    resource_count, total_size = 0, 0
-
-    def visit(descriptor: int, prefix: str, depth: int) -> None:
-        """Collect files and directories recursively while enforcing budgets and detecting drift."""
-        nonlocal resource_count, total_size
-        before = _metadata(descriptor)
-        entries[prefix] = before
-        if depth > MAX_DEPTH or before[2] & 0o7000:
-            raise ValueError("plugin directory exceeds ordinary capture bounds")
-        with os.scandir(descriptor) as iterator:
-            names = []
-            for entry in iterator:
-                resource_count += 1
-                if resource_count > MAX_RESOURCES:
-                    raise ValueError("plugin resources exceed their bound")
-                names.append(entry.name)
-        for name in sorted(names):
-            path = f"{prefix}/{name}" if prefix else name
-            path.encode("utf-8")
-            require_portable_relative_path(path)
-            if name.lower() in UNSAFE_PACKAGE_DIRECTORIES or unsafe_package_file_reason(name) is not None:
-                raise ValueError("unsafe plugin resource")
-            value = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
-            if stat.S_ISDIR(value.st_mode):
-                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
-                try:
-                    directories.append(path)
-                    visit(child, path, depth + 1)
-                finally:
-                    os.close(child)
-            else:
-                if not stat.S_ISREG(value.st_mode):
-                    raise ValueError("plugin files require bounded ordinary regular-file bytes")
-                if len(records) >= MAX_FILES or total_size + value.st_size > MAX_TOTAL_BYTES:
-                    raise ValueError("plugin capture exceeds its resource budget")
-                payload, mode, metadata = _read_file(descriptor, name)
-                entries[path] = metadata
-                total_size += len(payload)
-                if total_size > MAX_TOTAL_BYTES:
-                    raise ValueError("plugin bytes exceed their bound")
-                payloads[path] = payload
-                records.append(
-                    PluginCapturedFile(
-                        path=path,
-                        sha256=hashlib.sha256(payload).hexdigest(),
-                        size_bytes=len(payload),
-                        permission_mode=mode,
-                    )
-                )
-        if before != _metadata(descriptor):
-            raise ValueError("plugin directory changed during capture")
-
-    visit(descriptor, "", 0)
-    _recheck_entries(descriptor, entries)
-    return tuple(sorted(records, key=lambda item: item.path)), payloads, tuple(sorted(directories))
+    capture = _PluginCapture()
+    capture._visit(descriptor, "", 0)
+    _recheck_entries(descriptor, capture.entries)
+    records = tuple(sorted(capture.records, key=attrgetter("path")))
+    return records, capture.payloads, tuple(sorted(capture.directories))
 
 
 def capture_plugin_source(root: Path) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]:

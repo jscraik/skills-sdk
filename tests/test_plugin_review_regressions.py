@@ -26,22 +26,26 @@ ROLE_PATHS = (
 
 
 def _fixture(tmp_path: Path) -> tuple[Path, dict[str, object]]:
-    """Create a plugin whose direct skill exercises every canonical package file role."""
+    """Create a plugin whose direct skill exercises all canonical file roles."""
     root = tmp_path.resolve() / "plugin"
     child = root / "skills" / "fixture-skill"
     child.mkdir(parents=True)
     for name in ROLE_PATHS:
         target = child / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        text = "Synthetic fixture.\n"
-        if name == "SKILL.md":
-            text = "---\nname: fixture-skill\ndescription: Inspect synthetic examples.\n---\n# Example\n"
-        elif name.endswith(".json"):
-            text = "{}\n"
-        target.write_text(text, encoding="utf-8")
+        target.write_text(_role_fixture_text(name), encoding="utf-8")
     metadata: dict[str, object] = {"$schema": PLUGIN_SCHEMA_URI, "name": "fixture-plugin"}
     _manifest(root, metadata)
     return root, metadata
+
+
+def _role_fixture_text(name: str) -> str:
+    """Provide appropriate fixture text for the entrypoint and JSON asset."""
+    if name == "SKILL.md":
+        return "---\nname: fixture-skill\ndescription: Inspect synthetic examples.\n---\n# Example\n"
+    if name.endswith(".json"):
+        return "{}\n"
+    return "Synthetic fixture.\n"
 
 
 def _manifest(root: Path, metadata: dict[str, object]) -> None:
@@ -57,24 +61,23 @@ def _valid(root: Path) -> PluginPackageValidation:
 
 
 def _forged_role(good: PluginPackageValidation, path: str, form: str) -> object:
-    """Replace one child file role in a raw, copied or constructed validation envelope."""
-    child = good.skills[0]
-    records = tuple(
-        item.model_copy(
-            update={"role": PackageFileRole.ASSET if path != "assets/example.txt" else PackageFileRole.SCRIPT}
-        )
-        if item.path == path
-        else item
-        for item in child.validation.files
-    )
-    changed = child.model_copy(update={"validation": child.validation.model_copy(update={"files": records})})
+    """Inject one forged child role into raw, copied, or constructed evidence."""
+    changed = _child_with_forged_role(good, path)
     if form == "raw":
-        raw = good.model_dump(mode="json")
-        raw["skills"] = [changed.model_dump(mode="json")]
-        return raw
+        return {**good.model_dump(mode="json"), "skills": [changed.model_dump(mode="json")]}
     if form == "copy":
         return good.model_copy(update={"skills": (changed,)})
     return PluginPackageValidation.model_construct(**{**good.__dict__, "skills": (changed,)})
+
+
+def _child_with_forged_role(good: PluginPackageValidation, path: str) -> object:
+    """Replace the canonical role for the selected child record only."""
+    child = good.skills[0]
+    role = PackageFileRole.SCRIPT if path == "assets/example.txt" else PackageFileRole.ASSET
+    records = tuple(
+        item.model_copy(update={"role": role}) if item.path == path else item for item in child.validation.files
+    )
+    return child.model_copy(update={"validation": child.validation.model_copy(update={"files": records})})
 
 
 @pytest.mark.parametrize("path", ROLE_PATHS)
@@ -125,9 +128,12 @@ def test_child_frontmatter_diagnostic_does_not_retain_active_or_private_text(tmp
 
 
 def _warning_messages(result: PluginPackageValidation) -> tuple[str, ...]:
-    """Return ignored-field messages after checking their severity and manifest evidence reference."""
+    """Require ignored-field warnings to cite the manifest."""
     warnings = tuple(item for item in result.findings if item.code == "plugin_unknown_fields_ignored")
-    assert warnings and all(item.severity == "warning" and item.evidence_refs == ("plugin.json",) for item in warnings)
+    assert warnings
+    for item in warnings:
+        assert item.severity == "warning"
+        assert item.evidence_refs == ("plugin.json",)
     return tuple(item.message for item in warnings)
 
 
@@ -181,19 +187,24 @@ def test_discovery_requires_literal_entrypoint(tmp_path: Path, name: str, actual
 
 @pytest.mark.parametrize("name", ["SKILL-md", "SKILLXmd", "SKILL.md"])
 def test_entrypoint_directory_kind_is_literal(tmp_path: Path, name: str) -> None:
-    """Block a directory named SKILL.md, allow lookalikes and accept a restored entrypoint file."""
+    """Block a directory named SKILL.md, allow lookalikes and accept the restored file."""
     root, _ = _fixture(tmp_path)
     entry = root / "skills" / "fixture-skill" / "SKILL.md"
     original = entry.read_bytes()
     entry.unlink()
     directory = entry.parent / name
     directory.mkdir()
+    _assert_directory_kind(root, directory)
+    entry.write_bytes(original)
+    assert len(_valid(root).skills) == 1
+
+
+def _assert_directory_kind(root: Path, directory: Path) -> None:
+    """Require a typed blocker only for the literal entrypoint directory."""
     result = validate_plugin_package(root, source_revision=REVISION)
-    if name == "SKILL.md":
+    if directory.name == "SKILL.md":
         assert result.status == "blocked"
         assert "plugin_component_kind_invalid" in {item.code for item in result.findings}
         directory.rmdir()
     else:
         assert result.status == "pass" and result.skills == ()
-    entry.write_bytes(original)
-    assert len(_valid(root).skills) == 1

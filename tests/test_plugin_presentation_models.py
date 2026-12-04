@@ -58,23 +58,19 @@ def _copy() -> PluginPresentationCopyApproval:
 
 
 def _image(
-    path: str = "assets/icon.png",
-    roles: tuple[str, ...] = ("composerIcon", "logo"),
-    *,
-    kind: str = "icon",
+    path: str = "assets/icon.png", roles: tuple[str, ...] = ("composerIcon", "logo"), *, kind: str = "icon"
 ) -> PluginPresentationImage:
-    return PluginPresentationImage.model_validate(
-        {
-            "path": path,
-            "sha256": OTHER_SHA,
-            "size_bytes": 128,
-            "format": "png",
-            "width": 48.0,
-            "height": 48.0,
-            "roles": roles,
-            "approval": _approval(path, kind=kind),
-        }
-    )
+    value = {
+        "path": path,
+        "sha256": OTHER_SHA,
+        "size_bytes": 128,
+        "format": "png",
+        "width": 48.0,
+        "height": 48.0,
+        "roles": roles,
+        "approval": _approval(path, kind=kind),
+    }
+    return PluginPresentationImage.model_validate(value)
 
 
 def _passing() -> PluginPresentationCheck:
@@ -141,16 +137,21 @@ def test_request_binds_unique_approvals_and_copy_to_candidate() -> None:
         copy_approval=_copy(),
     )
     assert len(request.image_approvals) == 2
-    with pytest.raises(ValidationError):
-        PluginPresentationRequest.model_validate(
-            {**request.model_dump(mode="json"), "image_approvals": [request.image_approvals[0]] * 2}
-        )
+    _assert_invalid_approval_bindings(request)
+
+
+def _assert_invalid_approval_bindings(request: PluginPresentationRequest) -> None:
+    """Reject duplicate or cross-candidate approvals."""
+    raw = request.model_dump(mode="json")
     wrong = _approval().model_copy(update={"candidate": _candidate("plugin-other")})
-    with pytest.raises(ValidationError):
-        PluginPresentationRequest.model_validate({**request.model_dump(mode="json"), "image_approvals": [wrong]})
     wrong_copy = _copy().model_copy(update={"candidate": _candidate("plugin-other")})
-    with pytest.raises(ValidationError):
-        PluginPresentationRequest.model_validate({**request.model_dump(mode="json"), "copy_approval": wrong_copy})
+    for changes in (
+        {"image_approvals": [request.image_approvals[0]] * 2},
+        {"image_approvals": [wrong]},
+        {"copy_approval": wrong_copy},
+    ):
+        with pytest.raises(ValidationError):
+            PluginPresentationRequest.model_validate({**raw, **changes})
 
 
 def test_image_binds_approval_roles_and_dimensions() -> None:
@@ -158,21 +159,25 @@ def test_image_binds_approval_roles_and_dimensions() -> None:
     screenshot = _image("assets/shot.png", ("screenshot",), kind="screenshot")
     assert screenshot.approval.kind == "screenshot"
     raw = _image().model_dump(mode="json")
-    rejected = (
-        {**raw, "path": "assets/other.png"},
-        {**raw, "sha256": SHA},
-        {**raw, "roles": ["logo", "composerIcon"]},
-        {**raw, "roles": ["logo", "logo"]},
-        {**raw, "width": 47.0, "height": 47.0},
-        {**raw, "width": 48.0, "height": 49.0},
-        {**raw, "width": float("inf")},
-        {**raw, "format": "png", "width": 4097.0, "height": 4097.0},
-    )
-    for value in rejected:
+    for changes in _invalid_image_properties():
         with pytest.raises(ValidationError):
-            PluginPresentationImage.model_validate(value)
+            PluginPresentationImage.model_validate({**raw, **changes})
     shared = PluginPresentationImage.model_validate({**raw, "roles": ["logo", "screenshot"]})
     assert shared.approval.kind == "icon"
+
+
+def _invalid_image_properties() -> tuple[dict[str, object], ...]:
+    """Provide changes that violate image binding, role, or geometry rules."""
+    return (
+        {"path": "assets/other.png"},
+        {"sha256": SHA},
+        {"roles": ["logo", "composerIcon"]},
+        {"roles": ["logo", "logo"]},
+        {"width": 47.0, "height": 47.0},
+        {"width": 48.0, "height": 49.0},
+        {"width": float("inf")},
+        {"format": "png", "width": 4097.0, "height": 4097.0},
+    )
 
 
 def test_presentation_check_pass_and_blocked_invariants() -> None:
@@ -180,23 +185,27 @@ def test_presentation_check_pass_and_blocked_invariants() -> None:
     blocked = PluginPresentationCheck(status="blocked", findings=(_blocker(),))
     assert blocked.candidate is None and not blocked.archive_verified
     raw = _passing().model_dump(mode="json")
-    rejected = (
-        {**raw, "mode_manifest_sha256": None},
-        {**raw, "openai_settings_source": "none"},
-        {**raw, "openai_settings_sha256": None},
-        {**raw, "copy_approval": None},
-        {**raw, "images": []},
-        {**raw, "images": [{**raw["images"][0], "roles": ["logo"]}]},
-        {**raw, "findings": [_blocker().model_dump(mode="json")]},
-        {**raw, "copy_approval": {**raw["copy_approval"], "openai_settings_sha256": OTHER_SHA}},
-    )
-    for value in rejected:
+    for changes in _invalid_check_properties(raw):
         with pytest.raises(ValidationError):
-            PluginPresentationCheck.model_validate(value)
+            PluginPresentationCheck.model_validate({**raw, **changes})
     with pytest.raises(ValidationError):
         PluginPresentationCheck(status="blocked")
     with pytest.raises(ValidationError):
         PluginPresentationCheck(status="pass")
+
+
+def _invalid_check_properties(raw: dict[str, Any]) -> tuple[dict[str, object], ...]:
+    """Supply missing or inconsistent proof for a passing presentation check."""
+    return (
+        {"mode_manifest_sha256": None},
+        {"openai_settings_source": "none"},
+        {"openai_settings_sha256": None},
+        {"copy_approval": None},
+        {"images": []},
+        {"images": [{**raw["images"][0], "roles": ["logo"]}]},
+        {"findings": [_blocker().model_dump(mode="json")]},
+        {"copy_approval": {**raw["copy_approval"], "openai_settings_sha256": OTHER_SHA}},
+    )
 
 
 def test_check_rejects_unsorted_duplicate_or_wrong_candidate_images() -> None:
@@ -258,11 +267,21 @@ def test_portable_paths_and_public_safe_evidence_refs_are_required() -> None:
 
 def test_registered_semantics_do_not_claim_source_derivation() -> None:
     registry = SchemaRegistry()
+    _validate_registered_models(registry)
+    forged = _passing().model_dump(mode="json")
+    candidate = forged["images"][0]["approval"]["candidate"]
+    candidate["content_sha256"] = "f" * 64
+    Draft202012Validator(registry.load("plugin-presentation-check.v1")).validate(forged)
+    with pytest.raises(ContractError):
+        registry.validate("plugin-presentation-check.v1", forged)
+    candidate["content_sha256"] = SHA
+    registry.validate("plugin-presentation-check.v1", forged)
+
+
+def _validate_registered_models(registry: SchemaRegistry) -> None:
+    """Check the fixtures against both the Draft schema and registered validation."""
     request = PluginPresentationRequest(
-        candidate=_candidate(),
-        mode_manifest_sha256=MODE_SHA,
-        image_approvals=(_approval(),),
-        copy_approval=_copy(),
+        candidate=_candidate(), mode_manifest_sha256=MODE_SHA, image_approvals=(_approval(),), copy_approval=_copy()
     )
     for name, model in (
         ("plugin-image-approval.v1", _approval()),
@@ -273,13 +292,6 @@ def test_registered_semantics_do_not_claim_source_derivation() -> None:
         payload = model.model_dump(mode="json")
         Draft202012Validator(registry.load(name)).validate(payload)
         registry.validate(name, payload)
-    forged = _passing().model_dump(mode="json")
-    forged["images"][0]["approval"]["candidate"]["content_sha256"] = "f" * 64
-    Draft202012Validator(registry.load("plugin-presentation-check.v1")).validate(forged)
-    with pytest.raises(ContractError):
-        registry.validate("plugin-presentation-check.v1", forged)
-    forged["images"][0]["approval"]["candidate"]["content_sha256"] = SHA
-    registry.validate("plugin-presentation-check.v1", forged)
 
 
 def test_shared_svg_screenshot_rejects_model_and_registered_evidence() -> None:
@@ -302,20 +314,24 @@ def test_padded_candidate_identifiers_reject_before_normalisation(field: str, fo
     good = _copy()
     raw = good.model_dump(mode="json")
     raw["candidate"][field] = " " + raw["candidate"][field] + " "
+    with pytest.raises(ValidationError):
+        _validate_forged_candidate(good, raw, form)
+    with pytest.raises(ContractError):
+        SchemaRegistry().validate("plugin-presentation-copy-approval.v1", raw)
+    assert PluginPresentationCopyApproval.model_validate(good) == good
+
+
+def _validate_forged_candidate(good: PluginPresentationCopyApproval, raw: dict[str, Any], form: str) -> None:
+    """Exercise each model ingress with the same noncanonical candidate."""
+    if form == "json":
+        PluginPresentationCopyApproval.model_validate_json(json.dumps(raw))
+        return
+    value = raw
     if form == "copy":
         value = good.model_copy(update={"candidate": good.candidate.model_copy(update=raw["candidate"])})
     elif form == "construct":
         value = good.model_copy(update={"candidate": PackageCandidateIdentity.model_construct(**raw["candidate"])})
-    else:
-        value = raw
-    with pytest.raises(ValidationError):
-        if form == "json":
-            PluginPresentationCopyApproval.model_validate_json(json.dumps(raw))
-        else:
-            PluginPresentationCopyApproval.model_validate(value)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("plugin-presentation-copy-approval.v1", raw)
-    assert PluginPresentationCopyApproval.model_validate(good) == good
+    PluginPresentationCopyApproval.model_validate(value)
 
 
 @pytest.mark.parametrize("form", ["raw", "copy", "construct"])

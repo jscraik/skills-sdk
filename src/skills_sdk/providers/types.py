@@ -56,32 +56,22 @@ class ProviderCallLimits:
     cleanup_seconds: float = 1.0
 
     def __post_init__(self) -> None:
-        for field_name in (
-            "input_bytes",
-            "metadata_bytes",
-            "nesting_depth",
-            "output_bytes",
-            "chunk_bytes",
-            "events",
-        ):
-            value = getattr(self, field_name)
-            if type(value) is not int or value <= 0 or value > _LIMIT_CEILINGS[field_name]:
-                raise ValueError(f"provider call {field_name} must be a positive tightening of the default")
-        if (
-            type(self.buffered_events) is not int
-            or self.buffered_events < 0
-            or self.buffered_events > _LIMIT_CEILINGS["buffered_events"]
-        ):
-            raise ValueError("provider call buffered_events must be a non-negative tightening of the default")
+        for field_name in ("input_bytes", "metadata_bytes", "nesting_depth", "output_bytes", "chunk_bytes", "events"):
+            _validate_count_limit(field_name, getattr(self, field_name), minimum=1)
+        _validate_count_limit("buffered_events", self.buffered_events, minimum=0)
         for field_name in ("overall_seconds", "idle_seconds", "cleanup_seconds"):
-            value = getattr(self, field_name)
-            if (
-                type(value) not in {int, float}
-                or not math.isfinite(value)
-                or value <= 0
-                or value > _LIMIT_CEILINGS[field_name]
-            ):
-                raise ValueError(f"provider call {field_name} must be a positive tightening of the default")
+            _validate_time_limit(field_name, getattr(self, field_name))
+
+
+def _validate_count_limit(field: str, value: object, *, minimum: int) -> None:
+    if type(value) is not int or not minimum <= value <= _LIMIT_CEILINGS[field]:
+        constraint = "positive" if minimum == 1 else "non-negative"
+        raise ValueError(f"provider call {field} must be a {constraint} tightening of the default")
+
+
+def _validate_time_limit(field: str, value: object) -> None:
+    if type(value) not in {int, float} or not math.isfinite(value) or not 0 < value <= _LIMIT_CEILINGS[field]:
+        raise ValueError(f"provider call {field} must be a positive tightening of the default")
 
 
 DEFAULT_PROVIDER_CALL_LIMITS = ProviderCallLimits()

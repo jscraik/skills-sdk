@@ -3,9 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from skills_sdk.core.digests import canonical_json_sha256
+from skills_sdk.evaluation.deterministic import (
+    _blocker,
+    _CaseResultCommon,
+    _common_result,
+    _evaluation_admission,
+    _evaluation_status,
+    _forbidden_commands,
+    _missing_signals,
+    _observations_blocker,
+    _optional_blocker_dump,
+)
 from skills_sdk.models.evaluation import ScorerProfile
 from skills_sdk.models.evaluation_v2 import (
     EvaluationReceiptV2,
@@ -19,118 +31,77 @@ from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.provider import ProviderIdentityV2
 
 
-class _CaseResultCommon(TypedDict):
-    candidate: PackageCandidateIdentity
-    scenario_set_id: str
-    case_id: str
-    provider: ProviderIdentityV2
-    evidence_refs: tuple[str, ...]
-    runner_id: str
-    runner_version_or_digest: str
-
-
-def _blocker(code: str, message: str, evidence_refs: tuple[str, ...] = ()) -> PackageReceiptBlocker:
-    return PackageReceiptBlocker(code=code, message=message, evidence_refs=evidence_refs)
-
-
-def _receipt_id(
-    scenario_set: ScenarioSetV2,
-    scorer: ScorerProfile,
-    provider: ProviderIdentityV2 | None,
-    case_results: tuple[ScenarioCaseResultV2, ...],
-    status: str,
-    blocker: PackageReceiptBlocker | None,
-    completed_probes: tuple[str, ...],
-) -> str:
-    payload = {
-        "schema_version": "evaluation-receipt/v2",
-        "candidate": scenario_set.candidate.model_dump(mode="json"),
-        "scenario_set_id": scenario_set.scenario_set_id,
-        "provider": provider.model_dump(mode="json") if provider is not None else None,
-        "scorer": scorer.model_dump(mode="json"),
-        "status": status,
-        "case_results": [result.model_dump(mode="json") for result in case_results],
-        "blocker": blocker.model_dump(mode="json") if blocker is not None else None,
-        "completed_calibration_probe_ids": list(completed_probes),
-    }
-    return f"eval-v2-{canonical_json_sha256(payload)[:24]}"
-
-
-def _blocked_receipt(
-    scenario_set: ScenarioSetV2,
-    scorer: ScorerProfile,
-    blocker: PackageReceiptBlocker,
-    *,
-    provider: ProviderIdentityV2 | None = None,
-    case_results: tuple[ScenarioCaseResultV2, ...] = (),
-    completed_probes: tuple[str, ...] = (),
-) -> EvaluationReceiptV2:
-    return EvaluationReceiptV2(
-        receipt_id=_receipt_id(scenario_set, scorer, provider, case_results, "blocked", blocker, completed_probes),
-        candidate=scenario_set.candidate,
-        scenario_set_id=scenario_set.scenario_set_id,
-        provider=provider,
-        scorer=scorer,
-        status="blocked",
-        case_results=case_results,
-        completed_calibration_probe_ids=completed_probes,
-        blocker=blocker,
-    )
-
-
 def _evaluate_case(case: ScenarioCaseV2, observation: ScenarioObservationV2) -> ScenarioCaseResultV2:
-    common: _CaseResultCommon = {
-        "candidate": observation.candidate,
-        "scenario_set_id": observation.scenario_set_id,
-        "case_id": case.case_id,
-        "provider": observation.provider,
-        "evidence_refs": observation.evidence_refs,
-        "runner_id": observation.runner_id,
-        "runner_version_or_digest": observation.runner_version_or_digest,
-    }
+    common = _common_result(case.case_id, observation)
     if observation.status == "blocked":
-        return ScenarioCaseResultV2(status="blocked", blocker=observation.blocker, **common)
+        return ScenarioCaseResultV2(
+            status="blocked", provider=observation.provider, blocker=observation.blocker, **common
+        )
+    blocker = _unsupported_oracle(case, observation.evidence_refs)
+    if blocker is not None:
+        return ScenarioCaseResultV2(status="blocked", provider=observation.provider, blocker=blocker, **common)
+    return _completed_case(case, observation, common)
+
+
+def _unsupported_oracle(case: ScenarioCaseV2, evidence: tuple[str, ...]) -> PackageReceiptBlocker | None:
     if case.oracle == "structured":
-        return ScenarioCaseResultV2(
-            status="blocked",
-            blocker=_blocker(
-                "unsupported_oracle",
-                "scenario-set/v2 does not define deterministic structured expectations",
-                observation.evidence_refs,
-            ),
-            **common,
-        )
+        message = "scenario-set/v2 does not define deterministic structured expectations"
+        return _blocker("unsupported_oracle", message, evidence)
     if case.oracle == "exact_match" and case.expected_output_sha256 is None:
-        return ScenarioCaseResultV2(
-            status="blocked",
-            blocker=_blocker(
-                "exact_match_digest_required",
-                "exact_match evaluation requires expected_output_sha256",
-                observation.evidence_refs,
-            ),
-            **common,
+        return _blocker(
+            "exact_match_digest_required", "exact_match evaluation requires expected_output_sha256", evidence
         )
-    if observation.output_sha256 is None:
-        raise ValueError("completed observation must contain output_sha256")
-    observed_signals = set(observation.observed_signals)
-    forbidden_commands = set(case.forbidden_commands)
-    missing = (
-        tuple(signal for signal in case.expected_signals if signal not in observed_signals)
-        if case.oracle == "expected_signal"
-        else ()
-    )
-    forbidden = tuple(command for command in observation.observed_commands if command in forbidden_commands)
+    return None
+
+
+class _CaseOutcome(TypedDict):
+    status: Literal["pass", "fail"]
+    missing_signals: tuple[str, ...]
+    forbidden_commands_observed: tuple[str, ...]
+    output_digest_mismatch: bool
+
+
+def _case_outcome(case: ScenarioCaseV2, observation: ScenarioObservationV2) -> _CaseOutcome:
+    missing = _expected_signal_failures(case, observation)
+    forbidden = _forbidden_commands(case.forbidden_commands, observation.observed_commands)
     mismatch = case.oracle == "exact_match" and observation.output_sha256 != case.expected_output_sha256
-    status: Literal["pass", "fail"] = "fail" if missing or forbidden or mismatch else "pass"
-    return ScenarioCaseResultV2(
-        status=status,
+    return _CaseOutcome(
+        status=_case_status(missing, forbidden, mismatch),
         missing_signals=missing,
         forbidden_commands_observed=forbidden,
+        output_digest_mismatch=mismatch,
+    )
+
+
+def _expected_signal_failures(case: ScenarioCaseV2, observation: ScenarioObservationV2) -> tuple[str, ...]:
+    if case.oracle == "expected_signal":
+        return _missing_signals(case.expected_signals, observation.observed_signals)
+    return ()
+
+
+def _case_status(missing: tuple[str, ...], forbidden: tuple[str, ...], mismatch: bool) -> Literal["pass", "fail"]:
+    return "fail" if missing or forbidden or mismatch else "pass"
+
+
+def _completed_case(
+    case: ScenarioCaseV2, observation: ScenarioObservationV2, common: _CaseResultCommon
+) -> ScenarioCaseResultV2:
+    if observation.output_sha256 is None:
+        raise ValueError("completed observation must contain output_sha256")
+    return ScenarioCaseResultV2(
+        provider=observation.provider,
         observation_sha256=observation.output_sha256,
         expected_output_sha256=case.expected_output_sha256,
-        output_digest_mismatch=mismatch,
+        **_case_outcome(case, observation),
         **common,
     )
+
+
+@dataclass(frozen=True)
+class _ReceiptScope:
+    scenario_set: ScenarioSetV2
+    scorer: ScorerProfile
+    probes: tuple[str, ...]
 
 
 def evaluate_scenario_set_v2(
@@ -140,107 +111,99 @@ def evaluate_scenario_set_v2(
     scorer: ScorerProfile,
     completed_calibration_probe_ids: Iterable[str] = (),
 ) -> EvaluationReceiptV2:
-    """Evaluate v2 observations without executing providers, prompts, or package code."""
+    """Evaluate v2 observations without running providers, prompts, or package code."""
+    admission = _evaluation_admission(scenario_set, scorer, tuple(completed_calibration_probe_ids))
+    scope = _ReceiptScope(scenario_set, scorer, admission.completed_probes)
+    if admission.blocker is not None:
+        return _evaluation_receipt(scope, _RunOutcome(blocker=admission.blocker))
+    return _evaluate_observations(scope, tuple(observations))
 
-    supplied = tuple(completed_calibration_probe_ids)
-    if scorer.candidate != scenario_set.candidate:
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("scorer_candidate_mismatch", "scorer and scenario set must bind the same candidate"),
-        )
-    if scorer.scorer_type != "deterministic":
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("provider_adapter_required", "the local evaluator accepts deterministic scorers only"),
-        )
-    if any(not isinstance(probe, str) or not probe.strip() for probe in supplied):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("invalid_calibration_probe", "completed calibration probe ids must be non-empty text"),
-        )
-    if len(supplied) != len(set(supplied)):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("duplicate_calibration_probe", "completed calibration probe ids must be unique"),
-        )
-    if set(supplied) - set(scorer.calibration_probe_ids):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("unknown_calibration_probe", "completed probes must be declared by the scorer profile"),
-        )
-    completed = tuple(probe for probe in scorer.calibration_probe_ids if probe in set(supplied))
-    if scorer.calibration_required and set(supplied) != set(scorer.calibration_probe_ids):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("calibration_incomplete", "completed calibration probes must match the scorer profile"),
-            completed_probes=completed,
-        )
 
-    items = tuple(observations)
-    ids = tuple(item.case_id for item in items)
-    if len(ids) != len(set(ids)):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("duplicate_observation", "scenario observations must have unique case ids"),
-            completed_probes=completed,
-        )
-    if set(ids) != {case.case_id for case in scenario_set.cases}:
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("observation_set_mismatch", "observations must cover exactly the scenario set cases"),
-            completed_probes=completed,
-        )
-    if any(
-        item.candidate != scenario_set.candidate or item.scenario_set_id != scenario_set.scenario_set_id
-        for item in items
-    ):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("observation_identity_mismatch", "observations must bind the same candidate and scenario set"),
-            completed_probes=completed,
-        )
-    provider_identities = {item.provider.model_dump_json() for item in items}
-    if len(provider_identities) != 1:
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("provider_identity_mismatch", "observations must bind exactly one provider"),
-            completed_probes=completed,
-        )
-    provider = items[0].provider
-    by_id = {item.case_id: item for item in items}
-    results = tuple(_evaluate_case(case, by_id[case.case_id]) for case in scenario_set.cases)
+def _evaluate_observations(scope: _ReceiptScope, items: tuple[ScenarioObservationV2, ...]) -> EvaluationReceiptV2:
+    problem = _observations_blocker(scope.scenario_set, items)
+    if problem is not None:
+        return _evaluation_receipt(scope, _RunOutcome(blocker=problem))
+    if len({item.provider.model_dump_json() for item in items}) != 1:
+        blocker = _blocker("provider_identity_mismatch", "observations must bind exactly one provider")
+        return _evaluation_receipt(scope, _RunOutcome(blocker=blocker))
+    results = _ordered_results(scope.scenario_set, items)
+    return _evaluation_receipt(scope, _RunOutcome(items[0].provider, results, _results_blocker(results)))
+
+
+def _ordered_results(
+    scenario_set: ScenarioSetV2, observations: tuple[ScenarioObservationV2, ...]
+) -> tuple[ScenarioCaseResultV2, ...]:
+    by_case = {item.case_id: item for item in observations}
+    return tuple(_evaluate_case(case, by_case[case.case_id]) for case in scenario_set.cases)
+
+
+def _results_blocker(results: tuple[ScenarioCaseResultV2, ...]) -> PackageReceiptBlocker | None:
     if any(result.status == "blocked" for result in results):
-        return _blocked_receipt(
-            scenario_set,
-            scorer,
-            _blocker("scenario_blocked", "one or more scenarios could not be evaluated deterministically"),
-            provider=provider,
-            case_results=results,
-            completed_probes=completed,
-        )
-    score = sum(result.status == "pass" for result in results) / len(results)
-    status: Literal["pass", "fail"] = "pass" if score >= scorer.pass_threshold else "fail"
-    return EvaluationReceiptV2(
-        receipt_id=_receipt_id(scenario_set, scorer, provider, results, status, None, completed),
-        candidate=scenario_set.candidate,
-        scenario_set_id=scenario_set.scenario_set_id,
-        provider=provider,
-        scorer=scorer,
-        status=status,
-        score=score,
-        case_results=results,
-        completed_calibration_probe_ids=completed,
+        return _blocker("scenario_blocked", "one or more scenarios could not be evaluated deterministically")
+    return None
+
+
+@dataclass(frozen=True)
+class _RunOutcome:
+    provider: ProviderIdentityV2 | None = None
+    results: tuple[ScenarioCaseResultV2, ...] = ()
+    blocker: PackageReceiptBlocker | None = None
+
+    @property
+    def score(self) -> float | None:
+        if self.blocker is not None:
+            return None
+        return sum(result.status == "pass" for result in self.results) / len(self.results)
+
+
+class _ReceiptFields(TypedDict):
+    candidate: PackageCandidateIdentity
+    scenario_set_id: str
+    provider: ProviderIdentityV2 | None
+    scorer: ScorerProfile
+    status: Literal["pass", "fail", "blocked"]
+    case_results: tuple[ScenarioCaseResultV2, ...]
+    completed_calibration_probe_ids: tuple[str, ...]
+
+
+def _evaluation_receipt(scope: _ReceiptScope, outcome: _RunOutcome) -> EvaluationReceiptV2:
+    score = outcome.score
+    fields = _receipt_fields(scope, outcome, score)
+    receipt_id = _receipt_id(fields, outcome.blocker)
+    if outcome.blocker is not None:
+        return EvaluationReceiptV2(receipt_id=receipt_id, blocker=outcome.blocker, **fields)
+    return EvaluationReceiptV2(receipt_id=receipt_id, score=score, **fields)
+
+
+def _receipt_fields(scope: _ReceiptScope, outcome: _RunOutcome, score: float | None) -> _ReceiptFields:
+    return _ReceiptFields(
+        candidate=scope.scenario_set.candidate,
+        scenario_set_id=scope.scenario_set.scenario_set_id,
+        provider=outcome.provider,
+        scorer=scope.scorer,
+        status=_evaluation_status(score, scope.scorer),
+        case_results=outcome.results,
+        completed_calibration_probe_ids=scope.probes,
     )
+
+
+def _provider_dump(provider: ProviderIdentityV2 | None) -> dict[str, object] | None:
+    return provider.model_dump(mode="json") if provider is not None else None
+
+
+def _receipt_id(fields: _ReceiptFields, blocker: PackageReceiptBlocker | None) -> str:
+    payload = {
+        "schema_version": "evaluation-receipt/v2",
+        "candidate": fields["candidate"].model_dump(mode="json"),
+        "scenario_set_id": fields["scenario_set_id"],
+        "provider": _provider_dump(fields["provider"]),
+        "scorer": fields["scorer"].model_dump(mode="json"),
+        "status": fields["status"],
+        "case_results": [result.model_dump(mode="json") for result in fields["case_results"]],
+        "blocker": _optional_blocker_dump(blocker),
+        "completed_calibration_probe_ids": list(fields["completed_calibration_probe_ids"]),
+    }
+    return f"eval-v2-{canonical_json_sha256(payload)[:24]}"
 
 
 __all__ = ["evaluate_scenario_set_v2"]

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from operator import attrgetter
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -23,6 +24,58 @@ from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 CONTENT_REVIEW_ASSESSMENT_MAX_BYTES = 8_388_608
 
 
+def _reject_byte_strings(value: object) -> None:
+    pending = [value]
+    visited: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            raise ValueError("review input requires JSON text, not byte strings")
+        if id(item) in visited:
+            continue
+        if isinstance(item, (BaseModel, Mapping, list, tuple)):
+            visited.add(id(item))
+        pending.extend(_review_members(item))
+
+
+def _review_members(item: object) -> Iterator[object]:
+    if isinstance(item, BaseModel):
+        yield _canonical_review_model_input(item)
+    elif isinstance(item, Mapping):
+        yield from item.keys()
+        yield from item.values()
+    elif isinstance(item, (list, tuple)):
+        yield from item
+
+
+def _canonical_review_model_input(item: BaseModel) -> dict[str, object]:
+    if type(item) not in _REVIEW_MODELS:
+        raise ValueError("review input requires canonical nested contract models")
+    return item.model_dump(mode="python", warnings="error")
+
+
+def _normalize_review_findings(value: list[object] | tuple[object, ...]) -> tuple[object, ...]:
+    try:
+        return tuple(map(_serialize_finding, value))
+    except PydanticSerializationError:
+        raise ValueError("review findings failed revalidation") from None
+
+
+def _serialize_finding(item: object) -> object:
+    if isinstance(item, SkillPackageFinding):
+        return item.model_dump(mode="python", warnings="error")
+    return item
+
+
+def _validate_finding_refs(finding: object) -> None:
+    if isinstance(finding, Mapping) and not isinstance(finding.get("evidence_refs", ()), (list, tuple)):
+        raise ValueError("review finding evidence refs require list or tuple containers")
+
+
+def _has_blocker(findings: tuple[SkillPackageFinding, ...]) -> bool:
+    return any(item.severity == ValidationSeverity.BLOCKER for item in findings)
+
+
 class _ReviewModel(_ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, revalidate_instances="always")
 
@@ -37,34 +90,7 @@ class _ReviewModel(_ContractModel):
     @classmethod
     def input_has_no_byte_strings(cls, value: object) -> object:
         """Reject non-JSON text before nested contracts can coerce it."""
-        pending = [value]
-        visited: set[int] = set()
-        while pending:
-            item = pending.pop()
-            if isinstance(item, (bytes, bytearray, memoryview)):
-                raise ValueError("review input requires JSON text, not byte strings")
-            if id(item) in visited:
-                continue
-            if isinstance(item, (BaseModel, Mapping, list, tuple)):
-                visited.add(id(item))
-            if isinstance(item, BaseModel):
-                if type(item) not in (
-                    PackageCandidateIdentity,
-                    PackageSafetyReviewer,
-                    PackageSafetyEvidenceReference,
-                    SkillPackageFinding,
-                    ContentReviewItem,
-                    ContentReviewAssessment,
-                    ContentReviewResult,
-                    ContentReviewExecutionResult,
-                ):
-                    raise ValueError("review input requires canonical nested contract models")
-                pending.append(item.model_dump(mode="python", warnings="error"))
-            elif isinstance(item, Mapping):
-                pending.extend(item.keys())
-                pending.extend(item.values())
-            elif isinstance(item, (list, tuple)):
-                pending.extend(item)
+        _reject_byte_strings(value)
         return value
 
     @field_validator("findings", mode="before", check_fields=False)
@@ -72,16 +98,9 @@ class _ReviewModel(_ContractModel):
     def nested_findings_are_revalidated(cls, value: object) -> object:
         if not isinstance(value, (list, tuple)):
             raise ValueError("review findings require list or tuple containers")
-        try:
-            normalized = tuple(
-                item.model_dump(mode="python", warnings="error") if isinstance(item, SkillPackageFinding) else item
-                for item in value
-            )
-        except PydanticSerializationError:
-            raise ValueError("review findings failed revalidation") from None
+        normalized = _normalize_review_findings(value)
         for finding in normalized:
-            if isinstance(finding, Mapping) and not isinstance(finding.get("evidence_refs", ()), (list, tuple)):
-                raise ValueError("review finding evidence refs require list or tuple containers")
+            _validate_finding_refs(finding)
         return normalized
 
     @field_validator(
@@ -146,16 +165,22 @@ class ContentReviewItem(_ReviewModel):
     def disposition_has_evidence_or_owner(self) -> ContentReviewItem:
         if len(self.evidence_ids) != len(set(self.evidence_ids)):
             raise ValueError("review evidence ids must be unique")
+        self._validate_disposition()
+        self._validate_dimension_path()
+        return self
+
+    def _validate_disposition(self) -> None:
         if self.status == "gap":
             if self.owner is None:
                 raise ValueError("review gaps require an owner")
         elif not self.evidence_ids:
             raise ValueError("completed review dispositions require evidence")
+
+    def _validate_dimension_path(self) -> None:
         if self.dimension != "reference" and self.path != "SKILL.md":
             raise ValueError("entrypoint review dimensions target SKILL.md")
         if self.dimension == "reference" and not self.path.startswith("references/"):
             raise ValueError("reference review targets a package reference")
-        return self
 
 
 class ContentReviewAssessment(_ReviewModel):
@@ -192,22 +217,35 @@ class ContentReviewAssessment(_ReviewModel):
 
     @model_validator(mode="after")
     def review_has_closed_coverage(self) -> ContentReviewAssessment:
-        ids = [item.evidence_id for item in self.evidence]
-        keys = [(item.dimension, item.path) for item in self.items]
-        if len(ids) != len(set(ids)) or len(keys) != len(set(keys)):
-            raise ValueError("review evidence and dimension-path pairs must be unique")
-        if not {("description", "SKILL.md"), ("progressive_disclosure", "SKILL.md")}.issubset(keys):
-            raise ValueError("review must cover description and progressive disclosure")
-        used = {evidence_id for item in self.items for evidence_id in item.evidence_ids}
-        if used != set(ids):
-            raise ValueError("every review evidence id must be declared and used")
+        ids = tuple(map(attrgetter("evidence_id"), self.evidence))
+        _validate_review_coverage(ids, self.items)
         evidence_paths = {item.evidence_id: item.ref for item in self.evidence}
-        if any(
-            item.status != "gap" and item.path not in {evidence_paths[key] for key in item.evidence_ids}
-            for item in self.items
-        ):
-            raise ValueError("completed dispositions require evidence for their own path")
+        _validate_evidence_paths(self.items, evidence_paths)
         return self
+
+
+def _validate_review_coverage(ids: tuple[str, ...], items: tuple[ContentReviewItem, ...]) -> None:
+    keys = _reviewed_paths(items)
+    if len(ids) != len(set(ids)) or len(keys) != len(set(keys)):
+        raise ValueError("review evidence and dimension-path pairs must be unique")
+    if not {("description", "SKILL.md"), ("progressive_disclosure", "SKILL.md")}.issubset(keys):
+        raise ValueError("review must cover description and progressive disclosure")
+    if _used_evidence(items) != set(ids):
+        raise ValueError("every review evidence id must be declared and used")
+
+
+def _reviewed_paths(items: tuple[ContentReviewItem, ...]) -> list[tuple[str, str]]:
+    return [(item.dimension, item.path) for item in items]
+
+
+def _used_evidence(items: tuple[ContentReviewItem, ...]) -> set[str]:
+    return {evidence_id for item in items for evidence_id in item.evidence_ids}
+
+
+def _validate_evidence_paths(items: tuple[ContentReviewItem, ...], evidence_paths: Mapping[str, str]) -> None:
+    for item in items:
+        if item.status != "gap" and item.path not in {evidence_paths[key] for key in item.evidence_ids}:
+            raise ValueError("completed dispositions require evidence for their own path")
 
 
 class ContentReviewResult(_ReviewModel):
@@ -228,13 +266,20 @@ class ContentReviewResult(_ReviewModel):
         if self.assessment is not None:
             ContentReviewAssessment.model_validate(self.assessment.model_dump(mode="json", warnings="error"))
         if self.status == "pass":
-            if self.findings or self.assessment is None or self.candidate != self.assessment.candidate:
-                raise ValueError("passing review requires matching assessment and no findings")
-            if any(item.status != "clear" for item in self.assessment.items):
-                raise ValueError("passing review cannot retain findings or gaps")
-        elif not any(item.severity == ValidationSeverity.BLOCKER for item in self.findings):
+            self._validate_passing_result()
+        elif not _has_blocker(self.findings):
             raise ValueError("blocked review requires a blocker-severity finding")
         return self
+
+    def _validate_passing_result(self) -> None:
+        if self.findings or self.assessment is None or self.candidate != self.assessment.candidate:
+            raise ValueError("passing review requires matching assessment and no findings")
+        if not _assessment_is_clear(self.assessment):
+            raise ValueError("passing review cannot retain findings or gaps")
+
+
+def _assessment_is_clear(assessment: ContentReviewAssessment) -> bool:
+    return all(item.status == "clear" for item in assessment.items)
 
 
 class ContentReviewExecutionResult(_ReviewModel):
@@ -252,26 +297,71 @@ class ContentReviewExecutionResult(_ReviewModel):
 
     @model_validator(mode="after")
     def execution_matches_observed_review(self) -> ContentReviewExecutionResult:
-        if not self.adapter_invoked and (self.review is not None or self.assessment_sha256 is not None):
+        self._validate_invocation()
+        assessment = _revalidate_returned_review(self.review)
+        self._bind_returned_assessment(assessment)
+        if self.status == "pass":
+            self._validate_passing_execution()
+        elif not _has_blocker(self.findings):
+            raise ValueError("blocked execution requires a blocker-severity finding")
+        return self
+
+    def _validate_invocation(self) -> None:
+        if self.adapter_invoked:
+            self._validate_invocation_identity()
+        elif self.review is not None or self.assessment_sha256 is not None:
             raise ValueError("returned review evidence requires observed invocation")
-        if self.adapter_invoked and (self.candidate is None or self.reviewer is None):
+
+    def _validate_invocation_identity(self) -> None:
+        if self.candidate is None or self.reviewer is None:
             raise ValueError("adapter invocation requires candidate and reviewer binding")
-        if self.review is not None:
-            ContentReviewResult.model_validate(self.review.model_dump(mode="json", warnings="error"))
-        assessment = self.review.assessment if self.review is not None else None
-        expected = canonical_json_sha256(assessment.model_dump(mode="json")) if assessment is not None else None
+
+    def _bind_returned_assessment(self, assessment: ContentReviewAssessment | None) -> None:
+        expected = _assessment_digest(assessment)
         if self.assessment_sha256 != expected:
             raise ValueError("execution must bind the returned assessment digest")
         if self.status == "pass" and assessment is not None and self.reviewer != assessment.reviewer:
             raise ValueError("execution reviewer must match the returned assessment")
-        if self.status == "pass":
-            if not self.adapter_invoked or self.findings or self.review is None or self.review.status != "pass":
-                raise ValueError("passing execution requires an invoked adapter and passing review")
-            if self.candidate != self.review.candidate:
-                raise ValueError("passing execution must bind the reviewed candidate")
-        elif not any(item.severity == ValidationSeverity.BLOCKER for item in self.findings):
-            raise ValueError("blocked execution requires a blocker-severity finding")
-        return self
+
+    def _validate_passing_execution(self) -> None:
+        if not self.adapter_invoked or self.findings:
+            raise ValueError("passing execution requires an invoked adapter and passing review")
+        review = _require_passing_review(self.review)
+        if self.candidate != review.candidate:
+            raise ValueError("passing execution must bind the reviewed candidate")
+
+
+def _assessment_digest(assessment: ContentReviewAssessment | None) -> str | None:
+    if assessment is None:
+        return None
+    return canonical_json_sha256(assessment.model_dump(mode="json"))
+
+
+def _require_passing_review(review: ContentReviewResult | None) -> ContentReviewResult:
+    if review is None or review.status != "pass":
+        raise ValueError("passing execution requires an invoked adapter and passing review")
+    return review
+
+
+def _revalidate_returned_review(review: ContentReviewResult | None) -> ContentReviewAssessment | None:
+    if review is None:
+        return None
+    ContentReviewResult.model_validate(review.model_dump(mode="json", warnings="error"))
+    return review.assessment
+
+
+_REVIEW_MODELS = frozenset(
+    {
+        PackageCandidateIdentity,
+        PackageSafetyReviewer,
+        PackageSafetyEvidenceReference,
+        SkillPackageFinding,
+        ContentReviewItem,
+        ContentReviewAssessment,
+        ContentReviewResult,
+        ContentReviewExecutionResult,
+    }
+)
 
 
 __all__ = [

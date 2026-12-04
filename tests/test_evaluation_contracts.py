@@ -5,11 +5,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.models.evaluation import ScenarioSet, ScorerProfile
+from skills_sdk.models.evaluation import EvaluationReceipt, ScenarioSet, ScorerProfile
+from tests.test_evaluation_execution import _evaluate, _observations, _scenario_set
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "evaluation"
 
@@ -110,3 +112,55 @@ def test_evaluation_schemas_reject_whitespace_only_text(
     target[field_path[-1]] = "   "
     with pytest.raises(ContractError, match="contract_validation_failed"):
         SchemaRegistry().validate(schema_name, payload)
+
+
+def _schema_errors(name: str, payload: object) -> list[object]:
+    return list(Draft202012Validator(SchemaRegistry().load(name)).iter_errors(payload))
+
+
+def test_generated_observation_schema_rejects_blocked_completed_claims() -> None:
+    payload = _observations(_scenario_set())[0].model_dump(mode="json")
+    payload.update(
+        {
+            "status": "blocked",
+            "blocker": {"code": "runner_unavailable", "message": "runner unavailable", "evidence_refs": []},
+        }
+    )
+
+    assert _schema_errors("scenario-observation.v1", payload)
+
+
+def test_generated_result_schema_rejects_pass_with_failures() -> None:
+    scenario_set = _scenario_set()
+    receipt = _evaluate(scenario_set)
+    payload = receipt.case_results[0].model_dump(mode="json")
+    payload["missing_signals"] = ["fabricated"]
+
+    assert _schema_errors("scenario-case-result.v1", payload)
+
+
+def test_generated_receipt_schema_rejects_completed_receipt_without_score() -> None:
+    scenario_set = _scenario_set()
+    receipt = _evaluate(scenario_set)
+    payload = receipt.model_dump(mode="json")
+    payload["score"] = None
+
+    assert _schema_errors("evaluation-receipt.v1", payload)
+
+
+@pytest.mark.parametrize(
+    "probe_ids",
+    [
+        ("positive", "fabricated"),
+        ("negative", "positive"),
+        ("positive",),
+    ],
+)
+def test_receipt_rejects_noncanonical_calibration_evidence(probe_ids: tuple[str, ...]) -> None:
+    scenario_set = _scenario_set()
+    receipt = _evaluate(scenario_set)
+    payload = receipt.model_dump()
+    payload["completed_calibration_probe_ids"] = probe_ids
+
+    with pytest.raises(ValidationError, match="completed calibration probes"):
+        EvaluationReceipt.model_validate(payload)

@@ -73,29 +73,33 @@ def _identity_payload() -> dict[str, object]:
 
 
 def _prepared_payload() -> dict[str, object]:
+    payload = _request_payload()
+    payload.update(
+        schema_version="registry-preparation/v1",
+        receipt_id="registry-preparation-1234567890abcdef",
+        candidate=_candidate_payload(),
+        lane="distribution",
+        input_receipt_id="package-receipt-1234",
+        status="prepared",
+        warnings=[],
+        mutation_performed=False,
+        publication_performed=False,
+        **_package_digests(),
+    )
+    return payload
+
+
+def _candidate_payload() -> dict[str, object]:
     return {
-        "schema_version": "registry-preparation/v1",
-        "receipt_id": "registry-preparation-1234567890abcdef",
-        "candidate": {
-            "schema_version": "package-candidate/v1",
-            "package_id": "synthetic-skill",
-            "source_revision": "1" * 40,
-            "content_sha256": "a" * 64,
-        },
-        "lane": "distribution",
-        "registry": _identity_payload(),
-        "package_name": "synthetic-skill",
-        "version": "0.1.0",
-        "input_receipt_id": "package-receipt-1234",
-        "package_digest": "b" * 64,
-        "manifest_digest": "b" * 64,
-        "hardening_receipt_sha256": "c" * 64,
-        "status": "prepared",
-        "evidence": ["evidence/registry-preparation.json"],
-        "warnings": [],
-        "mutation_performed": False,
-        "publication_performed": False,
+        "schema_version": "package-candidate/v1",
+        "package_id": "synthetic-skill",
+        "source_revision": "1" * 40,
+        "content_sha256": "a" * 64,
     }
+
+
+def _package_digests() -> dict[str, str]:
+    return {"package_digest": "b" * 64, "manifest_digest": "b" * 64, "hardening_receipt_sha256": "c" * 64}
 
 
 def _request_payload() -> dict[str, object]:
@@ -187,8 +191,25 @@ def test_registry_request_rejects_shared_unsafe_public_text(unsafe_text: str) ->
     assert list(Draft202012Validator(schema).iter_errors(payload))
 
 
-def test_registry_blocker_rejects_nonportable_evidence_refs_in_model_and_schema() -> None:
+def _blocked_payload(blocker: dict[str, object], *others: dict[str, object]) -> dict[str, object]:
     payload = _prepared_payload()
+    payload.update(dict.fromkeys(_package_digests()))
+    payload.update(status="blocked", blocker=blocker, blockers=[blocker, *others])
+    return payload
+
+
+def _assert_raw_schema_rejects(name: str, payload: dict[str, object]) -> None:
+    schema = SchemaRegistry().load(name)
+    assert list(Draft202012Validator(schema).iter_errors(payload))
+
+
+def _assert_schema_rejects(name: str, payload: dict[str, object]) -> None:
+    _assert_raw_schema_rejects(name, payload)
+    with pytest.raises(ContractError, match="contract_validation_failed"):
+        SchemaRegistry().validate(name, payload)
+
+
+def test_registry_blocker_rejects_nonportable_evidence_refs_in_model_and_schema() -> None:
     blocker = {
         "code": "hardening_blocked",
         "message": "hardening blocked",
@@ -198,20 +219,7 @@ def test_registry_blocker_rejects_nonportable_evidence_refs_in_model_and_schema(
     with pytest.raises(ValidationError, match="path must be relative"):
         RegistryPreparationBlocker.model_validate(blocker)
 
-    payload.update(
-        {
-            "status": "blocked",
-            "package_digest": None,
-            "manifest_digest": None,
-            "hardening_receipt_sha256": None,
-            "blocker": blocker,
-            "blockers": [blocker],
-        }
-    )
-    schema = SchemaRegistry().load("registry-preparation.v1")
-    assert list(Draft202012Validator(schema).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("registry-preparation.v1", payload)
+    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(blocker))
 
 
 def test_registry_blocker_rejects_duplicate_evidence_refs_in_model_and_schema() -> None:
@@ -225,21 +233,7 @@ def test_registry_blocker_rejects_duplicate_evidence_refs_in_model_and_schema() 
     with pytest.raises(ValidationError, match="evidence references must be unique"):
         RegistryPreparationBlocker.model_validate(blocker)
 
-    payload = _prepared_payload()
-    payload.update(
-        {
-            "status": "blocked",
-            "package_digest": None,
-            "manifest_digest": None,
-            "hardening_receipt_sha256": None,
-            "blocker": blocker,
-            "blockers": [blocker],
-        }
-    )
-    schema = SchemaRegistry().load("registry-preparation.v1")
-    assert list(Draft202012Validator(schema).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("registry-preparation.v1", payload)
+    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(blocker))
 
 
 @pytest.mark.parametrize("unsafe_text", _UNSAFE_PUBLIC_TEXTS)
@@ -253,44 +247,20 @@ def test_registry_blocker_rejects_unsafe_public_text_in_all_lanes(unsafe_text: s
     with pytest.raises(ValidationError, match="credential-shaped or machine-path"):
         RegistryPreparationBlocker.model_validate(blocker)
 
-    payload = _prepared_payload()
-    payload.update(
-        {
-            "status": "blocked",
-            "package_digest": None,
-            "manifest_digest": None,
-            "hardening_receipt_sha256": None,
-            "blocker": blocker,
-            "blockers": [blocker],
-        }
-    )
-    schema = SchemaRegistry().load("registry-preparation.v1")
-    assert list(Draft202012Validator(schema).iter_errors(payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("registry-preparation.v1", payload)
+    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(blocker))
 
 
 def test_public_registry_evidence_fields_reject_credential_shapes_in_all_lanes() -> None:
     with pytest.raises(ValidationError, match="credential-shaped"):
-        RegistryPreparationBlocker(
-            code="blocked",
-            message="blocked",
-            evidence_refs=("sk-live-secret",),
-        )
+        RegistryPreparationBlocker(code="blocked", message="blocked", evidence_refs=("sk-live-secret",))
     with pytest.raises(ValidationError, match="credential-shaped"):
-        RegistryPreparationWarning(
-            warning_sha256="a" * 64,
-            evidence_refs=("sk-live-secret",),
-        )
+        RegistryPreparationWarning(warning_sha256="a" * 64, evidence_refs=("sk-live-secret",))
 
     payload = _prepared_payload()
     payload["evidence"] = ["sk-live-secret"]
     with pytest.raises(ValidationError, match="credential-shaped"):
         RegistryPreparationReceipt.model_validate(payload)
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("registry-preparation.v1", payload)
-    schema = SchemaRegistry().load("registry-preparation.v1")
-    assert list(Draft202012Validator(schema).iter_errors(payload))
+    _assert_schema_rejects("registry-preparation.v1", payload)
     with pytest.raises(ContractError, match="contract_validation_failed"):
         parse_receipt(payload)
 
@@ -335,19 +305,13 @@ def test_registry_public_package_fields_reject_credential_prefixes_in_all_lanes(
     request_payload[field] = f"{prefix}synthetic"
     with pytest.raises(ValidationError, match="credential-shaped"):
         RegistryPreparationRequest.model_validate(request_payload)
-    request_schema = SchemaRegistry().load("registry-preparation-request.v1")
-    assert list(Draft202012Validator(request_schema).iter_errors(request_payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("registry-preparation-request.v1", request_payload)
+    _assert_schema_rejects("registry-preparation-request.v1", request_payload)
 
     receipt_payload = _prepared_payload()
     receipt_payload[field] = f"{prefix}synthetic"
     with pytest.raises(ValidationError, match="credential-shaped"):
         RegistryPreparationReceipt.model_validate(receipt_payload)
-    receipt_schema = SchemaRegistry().load("registry-preparation.v1")
-    assert list(Draft202012Validator(receipt_schema).iter_errors(receipt_payload))
-    with pytest.raises(ContractError, match="contract_validation_failed"):
-        SchemaRegistry().validate("registry-preparation.v1", receipt_payload)
+    _assert_schema_rejects("registry-preparation.v1", receipt_payload)
 
 
 @pytest.mark.parametrize("value", [b"sk-live-secret", bytearray(b"sk-live-secret")])
@@ -371,26 +335,13 @@ def test_registry_package_name_rejects_byte_like_inputs(
 
 @pytest.mark.parametrize("version", [" 0.1.0", "0.1.0 "])
 def test_registry_raw_schemas_reject_surrounding_version_whitespace(version: str) -> None:
-    request_payload = _request_payload()
-    request_payload["version"] = version
-    request_schema = SchemaRegistry().load("registry-preparation-request.v1")
-    assert list(Draft202012Validator(request_schema).iter_errors(request_payload))
+    request = _request_payload()
+    request["version"] = version
+    _assert_raw_schema_rejects("registry-preparation-request.v1", request)
 
-    receipt_payload = _prepared_payload()
-    blocker = {"code": "blocked", "message": "blocked", "evidence_refs": []}
-    receipt_payload.update(
-        {
-            "version": version,
-            "status": "blocked",
-            "package_digest": None,
-            "manifest_digest": None,
-            "hardening_receipt_sha256": None,
-            "blocker": blocker,
-            "blockers": [blocker],
-        }
-    )
-    receipt_schema = SchemaRegistry().load("registry-preparation.v1")
-    assert list(Draft202012Validator(receipt_schema).iter_errors(receipt_payload))
+    receipt = _blocked_payload({"code": "blocked", "message": "blocked", "evidence_refs": []})
+    receipt["version"] = version
+    _assert_raw_schema_rejects("registry-preparation.v1", receipt)
 
 
 @pytest.mark.parametrize(
@@ -478,43 +429,36 @@ def test_direct_draft_schema_rejects_status_artifact_contradictions() -> None:
     assert list(Draft202012Validator(schema).iter_errors(blocked))
 
 
-def test_blocked_receipt_retains_all_typed_blockers_and_evidence() -> None:
-    payload = _prepared_payload()
-    blockers = [
+def _two_blockers() -> tuple[dict[str, object], dict[str, object]]:
+    return (
         {"code": "hardening_blocked", "message": "hardening blocked", "evidence_refs": ["evidence/one.json"]},
         {"code": "provenance_blocked", "message": "provenance blocked", "evidence_refs": ["evidence/two.json"]},
-    ]
-    payload.update(
-        {
-            "status": "blocked",
-            "package_digest": None,
-            "manifest_digest": None,
-            "hardening_receipt_sha256": None,
-            "blocker": blockers[0],
-            "blockers": blockers,
-        }
     )
 
+
+def test_blocked_receipt_retains_all_typed_blockers_and_evidence() -> None:
+    payload = _blocked_payload(*_two_blockers())
     receipt = RegistryPreparationReceipt.model_validate(payload)
     SchemaRegistry().validate("registry-preparation.v1", payload)
     schema = SchemaRegistry().load("registry-preparation.v1")
-    generic = parse_receipt(payload)
-
     assert list(Draft202012Validator(schema).iter_errors(payload)) == []
     assert receipt.blocker == receipt.blockers[0]
     assert [(item.code, item.evidence_refs) for item in receipt.blockers] == [
         ("hardening_blocked", ("evidence/one.json",)),
         ("provenance_blocked", ("evidence/two.json",)),
     ]
-    assert tuple(item["code"] for item in generic.payload["blockers"]) == (
-        "hardening_blocked",
-        "provenance_blocked",
-    )
+    generic = parse_receipt(payload)
+    assert tuple(item["code"] for item in generic.payload["blockers"]) == ("hardening_blocked", "provenance_blocked")
 
-    payload["blocker"] = blockers[1]
+
+def test_blocked_receipt_requires_primary_blocker_first() -> None:
+    first, second = _two_blockers()
+    payload = _blocked_payload(first, second)
+    payload["blocker"] = second
     with pytest.raises(ValidationError, match="primary blocker first"):
         RegistryPreparationReceipt.model_validate(payload)
 
+    schema = SchemaRegistry().load("registry-preparation.v1")
     assert (
         "blocked registry receipt must retain its primary blocker first"
         in schema["x-skills-sdk-semantic-validator"]["required_for"]

@@ -26,6 +26,20 @@ from skills_sdk.models.provider_execution import ExecutionId, ProviderExecutionR
 _DECIMAL_STRING_PATTERN = re.compile(r"^(?:0|[1-9]\d*)(?:\.\d+)?$")
 
 
+def _parse_decimal(value: str) -> Decimal:
+    try:
+        return Decimal(value)
+    except InvalidOperation as error:
+        raise ValueError("provider cost amount must be a decimal string") from error
+
+
+def _wire_payload(model: BaseModel) -> dict[str, object]:
+    try:
+        return model.model_dump(mode="json")
+    except PydanticSerializationError:
+        raise ValueError("provider call result failed revalidation") from None
+
+
 class _ProviderCallModel(_ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True, revalidate_instances="always")
 
@@ -68,10 +82,7 @@ class ProviderCostObservation(_ProviderCallModel):
     def amount_is_a_decimal_string(cls, value: object) -> object:
         if not isinstance(value, str) or _DECIMAL_STRING_PATTERN.fullmatch(value) is None:
             raise ValueError("provider cost amount must be a decimal string")
-        try:
-            amount = Decimal(value)
-        except InvalidOperation as error:
-            raise ValueError("provider cost amount must be a decimal string") from error
+        amount = _parse_decimal(value)
         if not amount.is_finite() or amount < 0:
             raise ValueError("provider cost amount must be finite and non-negative")
         return amount
@@ -109,19 +120,13 @@ class ProviderCallPublicResult(_ProviderCallModel):
     @classmethod
     def nested_models_are_revalidated(cls, value: object) -> object:
         if isinstance(value, cls):
-            try:
-                value = value.model_dump(mode="json")
-            except PydanticSerializationError:
-                raise ValueError("provider call result failed revalidation") from None
+            value = _wire_payload(value)
         if isinstance(value, Mapping):
             normalized = dict(value)
             for field in ("usage", "cost", "execution"):
                 nested = normalized.get(field)
                 if isinstance(nested, BaseModel):
-                    try:
-                        normalized[field] = nested.model_dump(mode="json")
-                    except PydanticSerializationError:
-                        raise ValueError("provider call result failed revalidation") from None
+                    normalized[field] = _wire_payload(nested)
             return normalized
         return value
 
@@ -150,18 +155,25 @@ class ProviderCallPublicResult(_ProviderCallModel):
     def result_is_consistent(self) -> ProviderCallPublicResult:
         if self.request_id != self.execution.request_id or self.status != self.execution.status:
             raise ValueError("provider call result must match its execution evidence")
+        self._validate_cleanup()
+        self._validate_output()
+        if self.usage != self.execution.usage:
+            raise ValueError("provider call usage must match execution evidence")
+        return self
+
+    def _validate_cleanup(self) -> None:
         if not self.cleanup_attempted:
             raise ValueError("provider call cleanup result requires an attempted cleanup")
         if (self.cleanup_succeeded is False) != (self.cleanup_error_code == "cleanup_failed"):
             raise ValueError("provider call cleanup failure requires redacted diagnostic evidence")
+
+    def _validate_output(self) -> None:
         if self.status == "completed":
             if self.output_sha256 is None or self.output_sha256 != self.execution.output_sha256:
                 raise ValueError("completed provider call must bind its output digest")
-        elif self.output_sha256 is not None or self.output_bytes != 0:
+            return
+        if (self.output_sha256, self.output_bytes) != (None, 0):
             raise ValueError("non-completed provider call cannot expose output evidence")
-        if self.usage != self.execution.usage:
-            raise ValueError("provider call usage must match execution evidence")
-        return self
 
 
 __all__ = [

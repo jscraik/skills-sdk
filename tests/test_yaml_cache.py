@@ -67,16 +67,23 @@ def test_entry_and_byte_limits_evict_and_oversized_input_bypasses(monkeypatch: p
         cache = cache_module._CURRENT.get()
         for text in ("a: 1", "a: 2", "a: 3", "a: 1"):
             load_closed_yaml(text)
-        assert len(calls) == 4 and len(cache.entries) <= 2
-        assert cache.retained_bytes <= 4096
-        expanded = "a: [" + ",".join("word" for _ in range(200)) + "]"
-        load_closed_yaml(expanded)
-        load_closed_yaml(expanded)
-        assert expanded not in cache.entries
-        large = "a: " + "x" * 65537
-        load_closed_yaml(large)
-        load_closed_yaml(large)
-        assert large not in cache.entries and len(calls) == 8
+        assert len(calls) == 4
+        assert len(cache.entries) <= 2 and cache.retained_bytes <= 4096
+        _assert_excluded_from_cache(cache)
+        assert len(calls) == 8
+    _assert_released(cache)
+
+
+def _assert_excluded_from_cache(cache: cache_module._YamlCache) -> None:
+    expanded = "a: [" + ",".join("word" for _ in range(200)) + "]"
+    oversized = "a: " + "x" * 65537
+    for text in (expanded, oversized):
+        load_closed_yaml(text)
+        load_closed_yaml(text)
+        assert text not in cache.entries
+
+
+def _assert_released(cache: cache_module._YamlCache) -> None:
     assert not cache.active and not cache.entries and cache.retained_bytes == 0
 
 
@@ -115,19 +122,20 @@ def test_optional_reuse_keeps_owner_cache_until_outer_exit(monkeypatch: pytest.M
 def test_optional_reuse_does_not_borrow_parent_task_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _observe(monkeypatch)
 
-    async def child() -> None:
-        with yaml_parse_scope(reuse_current=True):
-            load_closed_yaml("a: 1")
-            load_closed_yaml("a: 1")
-
     async def run() -> None:
         with yaml_parse_scope():
             load_closed_yaml("a: 1")
-            await asyncio.create_task(child())
+            await asyncio.create_task(_load_in_reused_scope())
             load_closed_yaml("a: 1")
 
     asyncio.run(run())
     assert len(calls) == 2
+
+
+async def _load_in_reused_scope() -> None:
+    with yaml_parse_scope(reuse_current=True):
+        load_closed_yaml("a: 1")
+        load_closed_yaml("a: 1")
 
 
 def test_byte_budget_evicts_before_entry_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,6 +151,12 @@ def test_byte_budget_evicts_before_entry_limit(monkeypatch: pytest.MonkeyPatch) 
 
 def test_inherited_context_after_exit_is_inactive(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _observe(monkeypatch)
+    asyncio.run(_load_after_scope_exits())
+    assert len(calls) == 3
+
+
+async def _load_after_scope_exits() -> None:
+    released = asyncio.Event()
 
     async def child() -> None:
         await released.wait()
@@ -151,16 +165,11 @@ def test_inherited_context_after_exit_is_inactive(monkeypatch: pytest.MonkeyPatc
         load_closed_yaml("a: 1")
         load_closed_yaml("a: 1")
 
-    async def run() -> None:
-        with yaml_parse_scope():
-            load_closed_yaml("a: 1")
-            task = asyncio.create_task(child())
-        released.set()
-        await task
-
-    released = asyncio.Event()
-    asyncio.run(run())
-    assert len(calls) == 3
+    with yaml_parse_scope():
+        load_closed_yaml("a: 1")
+        task = asyncio.create_task(child())
+    released.set()
+    await task
 
 
 def test_timestamps_bypass_retention_of_unaccounted_timezone_objects(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -182,37 +191,49 @@ def test_loader_policy_change_invalidates_cached_value(monkeypatch: pytest.Monke
         assert load_closed_yaml("a: 1") == {"a": 99}
 
 
-def test_child_tasks_threads_and_cancellation_do_not_share_retained_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_child_tasks_and_threads_do_not_share_retained_values(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _observe(monkeypatch)
-
-    async def child() -> None:
-        load_closed_yaml("a: 1")
-        load_closed_yaml("a: 1")
-
-    async def cancelled() -> None:
-        with yaml_parse_scope():
-            retained.append(cache_module._CURRENT.get())
-            load_closed_yaml("a: 1")
-            started.set()
-            await asyncio.Event().wait()
 
     async def run() -> None:
         with yaml_parse_scope():
             load_closed_yaml("a: 1")
-            await asyncio.create_task(child())
+            await asyncio.create_task(_load_twice())
             with ThreadPoolExecutor(max_workers=1) as pool:
                 assert pool.submit(load_closed_yaml, "a: 1").result() == {"a": 1}
             load_closed_yaml("a: 1")
-        task = asyncio.create_task(cancelled())
-        await started.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert not retained[0].active and not retained[0].entries
 
-    retained = []
-    started = asyncio.Event()
     asyncio.run(run())
-    assert len(calls) == 5
+    assert len(calls) == 4
+
+
+async def _load_twice() -> None:
+    load_closed_yaml("a: 1")
+    load_closed_yaml("a: 1")
+
+
+async def _cancelled_task_scope() -> cache_module._YamlCache:
+    retained: list[cache_module._YamlCache] = []
+    started = asyncio.Event()
+    task = asyncio.create_task(_seed_retained_scope(retained, started))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    return retained[0]
+
+
+async def _seed_retained_scope(retained: list[cache_module._YamlCache], started: asyncio.Event) -> None:
+    with yaml_parse_scope():
+        cache = cache_module._CURRENT.get()
+        assert cache is not None
+        retained.append(cache)
+        load_closed_yaml("a: 1")
+        started.set()
+        await asyncio.Event().wait()
+
+
+def test_cancelled_task_releases_retained_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _observe(monkeypatch)
+    retained = asyncio.run(_cancelled_task_scope())
+    _assert_released(retained)
+    assert len(calls) == 1

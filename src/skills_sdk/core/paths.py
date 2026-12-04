@@ -1,11 +1,12 @@
-"""Portable path primitives shared by public contracts."""
+"""Portable path primitives and package path policy shared by SDK contracts."""
 
 from __future__ import annotations
 
-import unicodedata
 from pathlib import PurePosixPath
+from typing import Final
 from unicodedata import normalize
 
+from skills_sdk.core.contract_values import require_portable_relative_path as require_portable_relative_path
 from skills_sdk.core.errors import ContractError
 
 # Unicode 15.0 Cc/Cf ranges. Astral alternatives match whole code points in
@@ -35,54 +36,35 @@ _WINDOWS_RESERVED_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONO
 _WINDOWS_REWRITTEN_CHARACTERS = frozenset('<>:"\\|?*')
 
 
-def require_portable_relative_path(value: str) -> PurePosixPath:
-    """Return a normalized relative POSIX path or raise a typed error."""
-
-    if (
-        not value
-        or not value.strip()
-        or "\\" in value
-        or any(unicodedata.category(character) in {"Cc", "Cf"} for character in value)
-    ):
-        raise ContractError("invalid_portable_path", "path must be a non-empty POSIX path")
-    path = PurePosixPath(value)
-    if path.is_absolute() or ".." in path.parts or (path.parts and ":" in path.parts[0]):
-        raise ContractError("invalid_portable_path", "path must be relative and cannot escape its root")
-    normalized = path.as_posix()
-    if normalized != value or normalized in {".", ""}:
-        raise ContractError("invalid_portable_path", "path must already be normalized")
-    return path
-
-
 def require_portable_restore_path(value: str) -> PurePosixPath:
     """Return a path whose components retain one identity on supported hosts."""
 
     path = require_portable_relative_path(value)
     for component in path.parts:
-        if component.endswith((".", " ")) or any(char in _WINDOWS_REWRITTEN_CHARACTERS for char in component):
+        if _rewritten_component(component):
             raise ContractError(
                 "invalid_portable_restore_path",
                 "path contains a component that is rewritten or rejected on restore",
             )
-        stem = component.split(".", 1)[0].rstrip(" ").upper()
-        numbered_device = stem[:3] in {"COM", "LPT"} and len(stem) == 4 and stem[3] in "123456789¹²³"
-        if stem in _WINDOWS_RESERVED_NAMES or numbered_device:
+        if _reserved_component(component):
             raise ContractError("invalid_portable_restore_path", "path contains a reserved device component")
     return path
+
+
+def _rewritten_component(component: str) -> bool:
+    return component.endswith((".", " ")) or any(char in _WINDOWS_REWRITTEN_CHARACTERS for char in component)
+
+
+def _reserved_component(component: str) -> bool:
+    stem = component.split(".", 1)[0].rstrip(" ").upper()
+    numbered_device = stem[:3] in {"COM", "LPT"} and len(stem) == 4 and stem[3] in "123456789¹²³"
+    return stem in _WINDOWS_RESERVED_NAMES or numbered_device
 
 
 def require_distinct_portable_restore_paths(paths: tuple[str, ...], *, include_parents: bool = False) -> None:
     """Reject paths that identify the same file or directory on supported hosts."""
 
-    candidates = paths
-    if include_parents:
-        parents = {
-            parent.as_posix()
-            for value in paths
-            for parent in require_portable_restore_path(value).parents
-            if parent.parts
-        }
-        candidates = (*sorted(parents), *paths)
+    candidates = (*_portable_parents(paths), *paths) if include_parents else paths
     seen: dict[str, str] = {}
     for value in candidates:
         require_portable_restore_path(value)
@@ -96,15 +78,98 @@ def require_distinct_portable_restore_paths(paths: tuple[str, ...], *, include_p
         seen[key] = value
 
 
+def _portable_parents(paths: tuple[str, ...]) -> list[str]:
+    return sorted(
+        {
+            parent.as_posix()
+            for value in paths
+            for parent in require_portable_restore_path(value).parents
+            if parent.parts
+        }
+    )
+
+
 def require_matched_reference_path(value: str, selected_skill_paths: tuple[str, ...]) -> PurePosixPath:
     """Keep matched plan and runtime reference selection under one portable rule."""
     path = require_portable_relative_path(value)
     if path.parts[0] == "skills" and "/".join(path.parts[:2]) not in selected_skill_paths:
         raise ValueError("matched references within skills must belong to a selected child")
-    if path.suffix.casefold() not in {".md", ".markdown"} or any(
-        term in part.casefold() for part in path.parts for term in _EXCLUDED_REFERENCE_TERMS
-    ):
+    if _excluded_reference(path):
         raise ValueError("matched context excludes hidden evaluation inputs and non-Markdown references")
-    if value in {f"{child}/SKILL.md" for child in selected_skill_paths}:
+    if _automatic_entrypoint(value, selected_skill_paths):
         raise ValueError("matched references must not duplicate automatic selected entrypoints")
     return path
+
+
+def _excluded_reference(path: PurePosixPath) -> bool:
+    return path.suffix.casefold() not in {".md", ".markdown"} or any(
+        term in part.casefold() for part in path.parts for term in _EXCLUDED_REFERENCE_TERMS
+    )
+
+
+def _automatic_entrypoint(value: str, selected_skill_paths: tuple[str, ...]) -> bool:
+    return value in {f"{child}/SKILL.md" for child in selected_skill_paths}
+
+
+UNSAFE_PACKAGE_DIRECTORIES: Final[frozenset[str]] = frozenset(
+    {
+        ".agents",
+        ".cache",
+        ".codex",
+        ".git",
+        ".gnupg",
+        ".harness",
+        ".mypy_cache",
+        ".plugin-appserver",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".ssh",
+        ".tox",
+        ".venv",
+        "__pycache__",
+        "artifacts",
+        "dist",
+        "node_modules",
+        "venv",
+    }
+)
+UNSAFE_PACKAGE_FILENAMES: Final[frozenset[str]] = frozenset(
+    {
+        ".env",
+        ".netrc",
+        ".npmrc",
+        "credentials.json",
+        "id_ed25519",
+        "id_rsa",
+        "secrets.json",
+    }
+)
+UNSAFE_PACKAGE_SUFFIXES: Final[tuple[str, ...]] = (".key", ".p12", ".pem", ".pfx", ".token")
+
+
+def unsafe_package_file_reason(name: str) -> str | None:
+    """Return the canonical rejection reason for one package filename."""
+
+    normalized = name.lower()
+    if normalized in UNSAFE_PACKAGE_FILENAMES:
+        return "forbidden_filename"
+    if normalized.startswith(".env."):
+        return "forbidden_env_family"
+    if _generated_receipt_name(normalized):
+        return "forbidden_generated_receipt"
+    if normalized.endswith(UNSAFE_PACKAGE_SUFFIXES):
+        return "forbidden_secret_suffix"
+    return None
+
+
+def unsafe_package_path_reason(path: str) -> str | None:
+    """Return the canonical rejection reason for one portable package path."""
+
+    parts = tuple(part.lower() for part in PurePosixPath(path).parts)
+    if any(part in UNSAFE_PACKAGE_DIRECTORIES for part in parts):
+        return "forbidden_path_part"
+    return unsafe_package_file_reason(parts[-1])
+
+
+def _generated_receipt_name(name: str) -> bool:
+    return name == "skill-package-validation.json" or name.endswith("-receipt.json")

@@ -12,7 +12,7 @@ import math
 import re
 import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -22,6 +22,7 @@ from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.package import PackageCandidateIdentity
+from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
 
 
@@ -91,10 +92,7 @@ def _candidate_key(value: object) -> tuple[str, str, str]:
 
 
 def _expectation_data(value: LocalReviewExpectation) -> dict[str, object]:
-    if type(value) is not LocalReviewExpectation:
-        raise _reject("local_review_invalid_policy")
-    if type(value.completed_at) is not int or value.completed_at < 0:
-        raise _reject("local_review_invalid_policy")
+    _require_expectation_type(value)
     return {
         "candidate": _candidate_key(value.candidate),
         "files_sha256": _text(value.files_sha256, digest=True),
@@ -108,71 +106,106 @@ def _expectation_data(value: LocalReviewExpectation) -> dict[str, object]:
     }
 
 
+def _require_expectation_type(value: LocalReviewExpectation) -> None:
+    if type(value) is not LocalReviewExpectation:
+        raise _reject("local_review_invalid_policy")
+    if type(value.completed_at) is not int or value.completed_at < 0:
+        raise _reject("local_review_invalid_policy")
+
+
 def _policy_digest(policy: LocalReviewPolicy, plan: MatchedComparisonPlan) -> str:
+    _require_manual_policy(policy)
+    _validate_operation_window(policy)
+    if _text(policy.plan_sha256, digest=True) != plan.digest:
+        raise _reject("local_review_plan_mismatch")
+    if not _review_count_allowed(policy.reviews):
+        raise _reject("local_review_invalid_policy")
+    reviews = [_expectation_data(item) for item in policy.reviews]
+    return canonical_json_sha256(_policy_data(policy, reviews))
+
+
+def _require_manual_policy(policy: LocalReviewPolicy) -> None:
     if type(policy) is not LocalReviewPolicy or policy.purpose != "manual-source-review":
         raise _reject("local_review_policy_required")
+
+
+def _review_count_allowed(reviews: object) -> bool:
+    return type(reviews) is tuple and 1 <= len(reviews) <= 2
+
+
+def _validate_operation_window(policy: LocalReviewPolicy) -> None:
     for value in (policy.retrieved_at, policy.deadline):
-        if type(value) not in (float, int) or not math.isfinite(value):
+        if not _finite_timestamp(value):
             raise _reject("local_review_invalid_policy")
     if not 0 < policy.deadline - policy.retrieved_at <= 600:
         raise _reject("local_review_invalid_policy")
     if not policy.retrieved_at <= time.time() <= policy.deadline:
         raise _reject("local_review_operation_expired")
-    if _text(policy.plan_sha256, digest=True) != plan.digest:
-        raise _reject("local_review_plan_mismatch")
-    if type(policy.reviews) is not tuple or not 1 <= len(policy.reviews) <= 2:
-        raise _reject("local_review_invalid_policy")
-    data = [_expectation_data(item) for item in policy.reviews]
-    return canonical_json_sha256(
-        {
-            "operation_id": _text(policy.operation_id),
-            "plan_sha256": policy.plan_sha256,
-            "retrieved_at": policy.retrieved_at,
-            "deadline": policy.deadline,
-            "purpose": policy.purpose,
-            "reviews": data,
-        }
-    )
+
+
+def _finite_timestamp(value: object) -> bool:
+    return type(value) in (float, int) and math.isfinite(cast(float | int, value))
+
+
+def _policy_data(policy: LocalReviewPolicy, reviews: list[dict[str, object]]) -> dict[str, object]:
+    return {
+        "operation_id": _text(policy.operation_id),
+        "plan_sha256": policy.plan_sha256,
+        "retrieved_at": policy.retrieved_at,
+        "deadline": policy.deadline,
+        "purpose": policy.purpose,
+        "reviews": reviews,
+    }
 
 
 def _contexts(executions: tuple[MatchedCaseExecution, ...]) -> tuple[PluginExecutionContext, ...]:
     if type(executions) is not tuple or len(executions) != 10:
         raise _reject("local_review_invalid_batch")
-    result = []
+    result: list[PluginExecutionContext] = []
     for pair in executions:
         if type(pair) is not MatchedCaseExecution:
             raise _reject("local_review_invalid_batch")
-        for item in (pair.baseline, pair.candidate):
-            if type(item) is not MatchedVariantExecution or type(item.plugin_context) is not PluginExecutionContext:
-                raise _reject("local_review_invalid_batch")
-            result.append(item.plugin_context)
+        result.extend((_variant_context(pair.baseline), _variant_context(pair.candidate)))
     return tuple(result)
+
+
+def _variant_context(item: MatchedVariantExecution) -> PluginExecutionContext:
+    if type(item) is not MatchedVariantExecution or type(item.plugin_context) is not PluginExecutionContext:
+        raise _reject("local_review_invalid_batch")
+    return item.plugin_context
+
+
+_CandidateKey = tuple[str, str, str]
 
 
 def _check_sources(contexts: tuple[PluginExecutionContext, ...], policy: LocalReviewPolicy) -> None:
     by_candidate = {_candidate_key(item.candidate): item for item in policy.reviews}
     if len(by_candidate) != len(policy.reviews):
         raise _reject("local_review_duplicate_candidate")
-    seen = set()
-    for context in contexts:
-        validation = context.validation
-        key = _candidate_key(validation.candidate)
-        expected = by_candidate.get(key)
-        if expected is None:
-            raise _reject("local_review_candidate_mismatch")
-        fresh = verify_plugin_package_validation(
-            context.root, validation, source_revision=key[1], policy=context.policy
-        )
-        if fresh.status != "pass" or fresh != validation:
-            raise _reject("local_review_source_changed")
-        if (
-            canonical_json_sha256([item.model_dump(mode="json") for item in fresh.files]) != expected.files_sha256
-            or fresh.mode_manifest_sha256 != expected.mode_manifest_sha256
-        ):
-            raise _reject("local_review_resources_mismatch")
-        seen.add(key)
+    seen = {_confirm_source(context, by_candidate) for context in contexts}
     if seen != set(by_candidate):
         raise _reject("local_review_unused_candidate")
+
+
+def _confirm_source(
+    context: PluginExecutionContext, by_candidate: dict[_CandidateKey, LocalReviewExpectation]
+) -> _CandidateKey:
+    validation = context.validation
+    key = _candidate_key(validation.candidate)
+    expected = by_candidate.get(key)
+    if expected is None:
+        raise _reject("local_review_candidate_mismatch")
+    fresh = verify_plugin_package_validation(context.root, validation, source_revision=key[1], policy=context.policy)
+    if fresh.status != "pass" or fresh != validation:
+        raise _reject("local_review_source_changed")
+    if not _resources_match(fresh, expected):
+        raise _reject("local_review_resources_mismatch")
+    return key
+
+
+def _resources_match(validation: PluginPackageValidation, expected: LocalReviewExpectation) -> bool:
+    file_digest = canonical_json_sha256([item.model_dump(mode="json") for item in validation.files])
+    return file_digest == expected.files_sha256 and validation.mode_manifest_sha256 == expected.mode_manifest_sha256
 
 
 def _unique_pairs(items: list[tuple[str, object]]) -> dict[str, object]:
@@ -185,31 +218,66 @@ def _unique_pairs(items: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _event_message(raw: bytes, expected: LocalReviewExpectation) -> None:
-    if type(raw) is not bytes or len(raw) > 262144 or hashlib.sha256(raw).hexdigest() != expected.event_sha256:
+    event = _parse_review_event(raw, expected.event_sha256)
+    turn = _review_turn(event, expected)
+    _require_review_freshness(expected)
+    message = _final_review_message(turn, expected.message_id)
+    if hashlib.sha256((message + "\n").encode()).hexdigest() != expected.report_sha256:
+        raise _reject("local_review_report_mismatch")
+
+
+def _parse_review_event(raw: bytes, expected_digest: str) -> dict[str, Any]:
+    if not _event_transport_matches(raw, expected_digest):
         raise _reject("local_review_transport_changed")
     event = json.loads(raw, object_pairs_hook=_unique_pairs)
     if type(event) is not dict or "policy" in event or "resolver" in event:
         raise _reject("local_review_invalid_origin")
-    if event["thread"]["id"] != expected.thread_id or event["thread"]["kind"] != "codex":
+    return event
+
+
+def _event_transport_matches(raw: object, digest: str) -> bool:
+    return type(raw) is bytes and len(raw) <= 262144 and hashlib.sha256(raw).hexdigest() == digest
+
+
+def _review_turn(event: dict[str, Any], expected: LocalReviewExpectation) -> dict[str, Any]:
+    if not _native_thread_matches(event["thread"], expected.thread_id):
         raise _reject("local_review_issuer_mismatch")
     turns = [turn for turn in event["turns"] if turn.get("id") == expected.turn_id]
     if len(turns) != 1:
         raise _reject("local_review_turn_mismatch")
     turn = turns[0]
+    _require_completed_turn(turn, expected.completed_at)
+    return turn
+
+
+def _native_thread_matches(thread: dict[str, Any], thread_id: str) -> bool:
+    return thread["id"] == thread_id and thread["kind"] == "codex"
+
+
+def _require_completed_turn(turn: dict[str, Any], completed_at: int) -> None:
     if turn["status"] != "completed" or turn["error"] is not None:
         raise _reject("local_review_incomplete")
-    if type(turn["completedAt"]) is not int or turn["completedAt"] != expected.completed_at:
+    if type(turn["completedAt"]) is not int or turn["completedAt"] != completed_at:
         raise _reject("local_review_completion_mismatch")
-    if not 0 <= time.time() - expected.completed_at <= 3600:
+
+
+def _require_review_freshness(expectation: LocalReviewExpectation) -> None:
+    if not 0 <= time.time() - expectation.completed_at <= 3600:
         raise _reject("local_review_stale")
-    messages = [item for item in turn["items"] if item.get("id") == expected.message_id]
+
+
+def _final_review_message(turn: dict[str, Any], message_id: str) -> str:
+    messages = [item for item in turn["items"] if item.get("id") == message_id]
     if len(messages) != 1:
         raise _reject("local_review_message_mismatch")
     message = messages[0]
-    if message["type"] != "agentMessage" or message["phase"] != "final_answer" or type(message["text"]) is not str:
+    if not _message_is_final(message):
         raise _reject("local_review_not_final")
-    if hashlib.sha256((message["text"] + "\n").encode()).hexdigest() != expected.report_sha256:
-        raise _reject("local_review_report_mismatch")
+    return message["text"]
+
+
+def _message_is_final(message: dict[str, Any]) -> bool:
+    return message["type"] == "agentMessage" and message["phase"] == "final_answer" and type(message["text"]) is str
 
 
 async def execute_reviewed_matched_lane(
@@ -220,37 +288,61 @@ async def execute_reviewed_matched_lane(
     *,
     authority: LocalReviewAuthority,
 ) -> MatchedExecutionReceipt:
-    """Require host-authorised source review, then retain every existing execution gate.
+    """Require the host's source-review admission before running the existing executor."""
+    parsed = _admit_reviewed_batch(plan, executions, authority)
+    return await execute_matched_lane(parsed, lane, calibrations, executions)
 
-    Host capability exceptions and uncertain consumption reject before executor
-    access. Spending the operation is not compensated if later preflight fails.
-    """
+
+def _admit_reviewed_batch(
+    plan: object, executions: tuple[MatchedCaseExecution, ...], authority: LocalReviewAuthority
+) -> MatchedComparisonPlan:
     try:
         if type(authority) is not LocalReviewAuthority:
             raise _reject("local_review_policy_required")
         policy, host = authority.policy, authority.host
         parsed = MatchedComparisonPlan.model_validate(plan)
-        policy_digest = _policy_digest(policy, parsed)
-        contexts = _contexts(executions)
-        _check_sources(contexts, policy)
-        for expected in policy.reviews:
-            _event_message(host.resolve_review(expected), expected)
-        _check_sources(contexts, policy)
-        if _policy_digest(policy, parsed) != policy_digest:
-            raise _reject("local_review_policy_changed")
-        if host.consume(policy.operation_id, policy_digest) is not True:
-            raise _reject("local_review_consumption_rejected")
-        _check_sources(contexts, policy)
-        for expected in policy.reviews:
-            if not 0 <= time.time() - expected.completed_at <= 3600:
-                raise _reject("local_review_stale")
-        if _policy_digest(policy, parsed) != policy_digest:
-            raise _reject("local_review_policy_changed")
+        _consume_review_operation(parsed, executions, policy, host)
     except ContractError:
         raise
     except (OSError, RuntimeError, AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError):
         raise _reject("local_review_admission_failed") from None
-    return await execute_matched_lane(parsed, lane, calibrations, executions)
+    return parsed
+
+
+def _consume_review_operation(
+    plan: MatchedComparisonPlan,
+    executions: tuple[MatchedCaseExecution, ...],
+    policy: LocalReviewPolicy,
+    host: LocalReviewHost,
+) -> None:
+    digest = _policy_digest(policy, plan)
+    contexts = _contexts(executions)
+    _check_sources(contexts, policy)
+    _confirm_reviews(host, policy.reviews)
+    _check_sources(contexts, policy)
+    _require_unchanged_policy(policy, plan, digest)
+    if host.consume(policy.operation_id, digest) is not True:
+        raise _reject("local_review_consumption_rejected")
+    _check_consumed_operation(contexts, policy, plan, digest)
+
+
+def _confirm_reviews(host: LocalReviewHost, expectations: tuple[LocalReviewExpectation, ...]) -> None:
+    for expected in expectations:
+        _event_message(host.resolve_review(expected), expected)
+
+
+def _check_consumed_operation(
+    contexts: tuple[PluginExecutionContext, ...], policy: LocalReviewPolicy, plan: MatchedComparisonPlan, digest: str
+) -> None:
+    _check_sources(contexts, policy)
+    for expected in policy.reviews:
+        _require_review_freshness(expected)
+    _require_unchanged_policy(policy, plan, digest)
+
+
+def _require_unchanged_policy(policy: LocalReviewPolicy, plan: MatchedComparisonPlan, digest: str) -> None:
+    if _policy_digest(policy, plan) != digest:
+        raise _reject("local_review_policy_changed")
 
 
 __all__ = [

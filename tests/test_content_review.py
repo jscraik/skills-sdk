@@ -3,22 +3,17 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from collections import UserDict, deque
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from skills_sdk.cli import main as main_module
-from skills_sdk.cli.main import main
-from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.content_review import (
@@ -33,6 +28,21 @@ from skills_sdk.validation.content_review import assess_content_review
 from skills_sdk.validation.skill_package import validate_skill_package
 
 REVISION = "1" * 40
+
+_DISPOSITIONS = (
+    ("description", "SKILL.md"),
+    ("progressive_disclosure", "SKILL.md"),
+    ("reference", "references/guide.md"),
+)
+
+_PUBLIC_ITEM = {
+    "dimension": "reference",
+    "path": "references/guide.md",
+    "status": "clear",
+    "rationale": "client-keyboard package reviewed",
+    "evidence_ids": ["entry"],
+    "owner": None,
+}
 
 
 @pytest.mark.parametrize(
@@ -62,14 +72,7 @@ REVISION = "1" * 40
 def test_content_review_public_fields_agree_in_nested_schemas(schema_key: str, field: str, value: object) -> None:
     schema = SchemaRegistry().load(schema_key)
     validator = Draft202012Validator({"$ref": "#/$defs/ContentReviewItem", "$defs": schema["$defs"]})
-    valid = {
-        "dimension": "reference",
-        "path": "references/guide.md",
-        "status": "clear",
-        "rationale": "client-keyboard package reviewed",
-        "evidence_ids": ["entry"],
-        "owner": None,
-    }
+    valid = deepcopy(_PUBLIC_ITEM)
     ContentReviewItem.model_validate(valid)
     assert validator.is_valid(valid)
     invalid = {**valid, field: value}
@@ -86,58 +89,13 @@ class NestedSerializerFailure(PackageSafetyReviewer):
 @pytest.mark.parametrize("field", ["reviewer", "candidate", "evidence", "items"])
 def test_nested_serializer_is_rejected_before_execution_and_recovers(tmp_path: Path, field: str) -> None:
     root, data = _fixture(tmp_path)
-    canonical = ContentReviewAssessment.model_validate(data)
-    typed = getattr(canonical, field)
-    if field in {"evidence", "items"}:
-        typed = typed[0]
-    subclass = type("CustomNestedSerializer", (type(typed),), {"model_dump": NestedSerializerFailure.model_dump})
-    forged = subclass.model_validate(typed.model_dump(mode="python"))
-    malformed = deepcopy(data)
-    if field in {"evidence", "items"}:
-        malformed[field][0] = forged
-    else:
-        malformed[field] = forged
+    malformed = _nested_serializer_assessment(data, field)
     with pytest.raises(ValidationError):
         ContentReviewAssessment.model_validate(malformed)
-    rejected = assess_content_review(root, source_revision=REVISION, assessment=malformed)
+    rejected = _assess(root, malformed)
     assert rejected.findings[0].code == "invalid_content_review"
     assert "private nested serializer" not in rejected.model_dump_json()
-    assert assess_content_review(root, source_revision=REVISION, assessment=data).status == "pass"
-
-
-def test_large_valid_assessment_cli_matches_public_api(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root, data = _fixture(tmp_path)
-    data["items"][0]["rationale"] = "Known review. " * 90_000
-    review = ContentReviewAssessment.model_validate(data)
-    SchemaRegistry().validate("content-review-assessment.v1", review.model_dump(mode="json"))
-    assert assess_content_review(root, source_revision=REVISION, assessment=data).status == "pass"
-    assessment = tmp_path / "large-assessment.json"
-    assessment.write_text(json.dumps(data))
-    assert (
-        main(["review-content", str(root), "--source-revision", REVISION, "--assessment", str(assessment), "--json"])
-        == 0
-    )
-    assert json.loads(capsys.readouterr().out)["status"] == "pass"
-
-
-def test_assessment_size_budget_rejects_and_recovers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root, data = _fixture(tmp_path)
-    malformed = deepcopy(data)
-    malformed["items"][0]["rationale"] = "Known review. " * 650_000
-    with pytest.raises(ValidationError, match="exceeds eight MiB"):
-        ContentReviewAssessment.model_validate(malformed)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("content-review-assessment.v1", malformed)
-    rejected = assess_content_review(root, source_revision=REVISION, assessment=malformed)
-    assert rejected.findings[0].code == "invalid_content_review"
-    assessment = tmp_path / "oversized-assessment.json"
-    assessment.write_text(json.dumps(malformed))
-    command = ["review-content", str(root), "--source-revision", REVISION, "--assessment", str(assessment), "--json"]
-    assert main(command) == 2
-    assert json.loads(capsys.readouterr().out)["code"] == "content_review_input_limit"
-    assessment.write_text(json.dumps(data))
-    assert main(command) == 0
-    assert json.loads(capsys.readouterr().out)["status"] == "pass"
+    assert _assess(root, data).status == "pass"
 
 
 @pytest.mark.parametrize("container", [UserDict, MappingProxyType])
@@ -146,23 +104,13 @@ def test_assessment_size_budget_rejects_and_recovers(tmp_path: Path, capsys: pyt
 )
 def test_mapping_byte_text_rejects_and_recovers(tmp_path: Path, container: Callable, section: str, field: str) -> None:
     root, data = _fixture(tmp_path)
-    malformed = deepcopy(data)
-    values = malformed[section][0] if section == "evidence" else malformed[section]
-    wrapped = container({**values, field: values[field].encode()})
-    if section == "evidence":
-        malformed[section][0] = wrapped
-    else:
-        malformed[section] = wrapped
+    malformed = _wrap_assessment_member(data, container, section, field=field)
     with pytest.raises(ValidationError):
         ContentReviewAssessment.model_validate(malformed)
-    rejected = assess_content_review(root, source_revision=REVISION, assessment=malformed)
+    rejected = _assess(root, malformed)
     assert rejected.status == "blocked" and rejected.findings[0].code == "invalid_content_review"
-    corrected = deepcopy(data)
-    if section == "evidence":
-        corrected[section][0] = container(values)
-    else:
-        corrected[section] = container(data[section])
-    assert assess_content_review(root, source_revision=REVISION, assessment=corrected).status == "pass"
+    corrected = _wrap_assessment_member(data, container, section)
+    assert _assess(root, corrected).status == "pass"
 
 
 @pytest.mark.parametrize("model", [ContentReviewResult, ContentReviewExecutionResult])
@@ -178,39 +126,14 @@ def test_forged_finding_rejects_and_recovers(model: type[ContentReviewResult], u
 
 
 def _fixture(tmp_path: Path) -> tuple[Path, dict[str, object]]:
-    root = tmp_path / "review-fixture"
-    root.mkdir()
-    (root / "SKILL.md").write_text("---\nname: review-fixture\ndescription: Review supplied examples.\n---\n# Review\n")
-    (root / "references").mkdir()
-    (root / "references/guide.md").write_text("# Supplied example review\nUse the supplied fixture only.\n")
+    root = _write_review_fixture(tmp_path)
     validation = validate_skill_package(root, source_revision=REVISION)
     assert validation.candidate is not None
-    data: dict[str, object] = {
+    data = {
         "candidate": validation.candidate.model_dump(mode="json"),
         "reviewer": {"adapter_id": "fixture-review", "adapter_version_or_digest": "1", "method": "manual_review"},
-        "evidence": [
-            {
-                "evidence_id": "entry" if item.path == "SKILL.md" else "guide",
-                "kind": "manual_review",
-                "ref": item.path,
-                "sha256": item.sha256,
-            }
-            for item in validation.files
-        ],
-        "items": [
-            {
-                "dimension": dimension,
-                "path": path,
-                "status": "clear",
-                "rationale": "Fixture review recorded.",
-                "evidence_ids": ["entry" if path == "SKILL.md" else "guide"],
-            }
-            for dimension, path in (
-                ("description", "SKILL.md"),
-                ("progressive_disclosure", "SKILL.md"),
-                ("reference", "references/guide.md"),
-            )
-        ],
+        "evidence": [_file_evidence(item.path, item.sha256) for item in validation.files],
+        "items": [_fixture_disposition(dimension, path) for dimension, path in _DISPOSITIONS],
     }
     return root, data
 
@@ -277,17 +200,12 @@ def test_completed_disposition_requires_its_own_source_evidence(tmp_path: Path, 
     malformed["items"][item_index]["evidence_ids"] = ["guide" if item_index < 2 else "entry"]
     if item_index == 2:
         malformed["evidence"] = malformed["evidence"][:1]
-    with pytest.raises(ValidationError):
-        ContentReviewAssessment.model_validate(malformed)
-    with pytest.raises(ValidationError):
-        ContentReviewAssessment.model_validate_json(json.dumps(malformed))
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("content-review-assessment.v1", malformed)
-    rejected = assess_content_review(root, source_revision=REVISION, assessment=malformed)
+    _reject_unbound_assessment(malformed)
+    rejected = _assess(root, malformed)
     assert rejected.status == "blocked"
     assert rejected.findings[0].code == "invalid_content_review"
     SchemaRegistry().validate("content-review-assessment.v1", data)
-    assert assess_content_review(root, source_revision=REVISION, assessment=data).status == "pass"
+    assert _assess(root, data).status == "pass"
 
 
 def test_forged_disposition_cannot_borrow_other_file_evidence(tmp_path: Path) -> None:
@@ -366,100 +284,6 @@ def test_forged_nested_review_blocks_then_recovers(tmp_path: Path, field: str, v
     assert assess_content_review(root, source_revision=REVISION, assessment=review).status == "pass"
 
 
-@pytest.mark.parametrize("json_output", [False, True])
-def test_cli_rejection_and_corrected_input(tmp_path: Path, json_output: bool) -> None:
-    root, data = _fixture(tmp_path)
-    assessment = tmp_path / "assessment.json"
-    assessment.write_text("{}")
-    command = [
-        sys.executable,
-        "-m",
-        "skills_sdk.cli.main",
-        "review-content",
-        str(root),
-        "--source-revision",
-        REVISION,
-        "--assessment",
-        str(assessment),
-    ]
-    if json_output:
-        command.append("--json")
-    rejected = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert rejected.returncode == 2
-    assert "Traceback" not in rejected.stderr
-    if json_output:
-        assert json.loads(rejected.stdout)["findings"][0]["code"] == "invalid_content_review"
-    else:
-        assert rejected.stdout.startswith("review-content: blocked (")
-        assert "invalid_content_review" in rejected.stdout
-    assessment.write_text(json.dumps(data))
-    accepted = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert accepted.returncode == 0
-    assert "Traceback" not in accepted.stderr
-    if json_output:
-        assert json.loads(accepted.stdout)["status"] == "pass"
-    else:
-        assert accepted.stdout.startswith("review-content: pass (")
-
-
-@pytest.mark.parametrize("json_output", [False, True])
-@pytest.mark.parametrize("capability", ["O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK", "supports_dir_fd"])
-def test_cli_unsupported_assessment_read_is_a_typed_blocker(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    json_output: bool,
-    capability: str,
-) -> None:
-    root, data = _fixture(tmp_path)
-    assessment = tmp_path / "assessment.json"
-    assessment.write_text(json.dumps(data))
-    monkeypatch.setattr(main_module.os, capability, set() if capability == "supports_dir_fd" else 0)
-    command = ["review-content", str(root), "--source-revision", REVISION, "--assessment", str(assessment)]
-    if json_output:
-        command.append("--json")
-    assert main(command) == 2
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    if json_output:
-        blocker = json.loads(captured.out)
-        assert blocker["code"] == "unsupported_context_read"
-        assert blocker["evidence_refs"] == ["docs/compatibility.md"]
-        SchemaRegistry().validate("blocker.v1", blocker)
-    else:
-        assert captured.out.startswith("review-content: blocked\n")
-        assert "unsupported_context_read" in captured.out
-
-    monkeypatch.undo()
-    assert main(command) == 0
-    recovered = capsys.readouterr()
-    assert recovered.err == ""
-    if json_output:
-        result = json.loads(recovered.out)
-        assert result["status"] == "pass"
-        SchemaRegistry().validate("content-review.v1", result)
-    else:
-        assert recovered.out.startswith("review-content: pass (")
-
-
-@pytest.mark.parametrize("payload", [None, b"{", b"\xff", b'{"items": [], "items": []}', b"[" * 10_000 + b"]" * 10_000])
-def test_cli_other_assessment_read_errors_remain_invalid_reviews(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], payload: bytes | None
-) -> None:
-    root, _data = _fixture(tmp_path)
-    assessment = tmp_path / "assessment.json"
-    if payload is not None:
-        assessment.write_bytes(payload)
-    command = ["review-content", str(root), "--source-revision", REVISION, "--assessment", str(assessment), "--json"]
-    assert main(command) == 2
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    result = json.loads(captured.out)
-    assert result["status"] == "blocked"
-    assert result["findings"][0]["code"] == "invalid_content_review"
-    SchemaRegistry().validate("content-review.v1", result)
-
-
 @pytest.mark.parametrize(
     ("field", "update"),
     [
@@ -510,78 +334,6 @@ def test_evidence_sequences_preserve_conversion_and_revalidation(
             ContentReviewAssessment.model_validate({**data, "evidence": container((forged, *original.evidence[1:]))})
 
 
-def _blocked_payload() -> dict[str, object]:
-    finding = SkillPackageFinding(
-        code="fixture_blocked", severity=ValidationSeverity.BLOCKER, message="Blocked fixture"
-    )
-    return {"candidate": None, "status": "blocked", "findings": [finding.model_dump(mode="json")]}
-
-
-@pytest.mark.parametrize("value", [0, 1, "false", "true", b"false", None])
-@pytest.mark.parametrize(
-    ("model", "schema", "field"),
-    [
-        (ContentReviewResult, "content-review.v1", "semantic_review_executed"),
-        (ContentReviewResult, "content-review.v1", "promotion_authorized"),
-        (ContentReviewResult, "content-review.v1", "network_used"),
-        (ContentReviewResult, "content-review.v1", "mutation_performed"),
-        (ContentReviewExecutionResult, "content-review-execution.v1", "promotion_authorized"),
-        (ContentReviewExecutionResult, "content-review-execution.v1", "adapter_invoked"),
-    ],
-)
-def test_proof_flags_require_exact_booleans(
-    value: object, model: type[ContentReviewResult] | type[ContentReviewExecutionResult], schema: str, field: str
-) -> None:
-    payload = {**_blocked_payload(), field: value}
-    with pytest.raises(ValidationError):
-        model.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate(schema, payload)
-    corrected = {**payload, field: False}
-    model.model_validate(corrected)
-    SchemaRegistry().validate(schema, corrected)
-
-
-@pytest.mark.parametrize("missing", ["candidate", "reviewer", "both"])
-def test_invocation_claim_requires_candidate_and_reviewer(tmp_path: Path, missing: str) -> None:
-    _root, data = _fixture(tmp_path)
-    payload = {
-        **_blocked_payload(),
-        "adapter_invoked": True,
-        "candidate": data["candidate"],
-        "reviewer": data["reviewer"],
-    }
-    corrected = dict(payload)
-    for field in ("candidate", "reviewer") if missing == "both" else (missing,):
-        payload[field] = None
-    with pytest.raises(ValidationError):
-        ContentReviewExecutionResult.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("content-review-execution.v1", payload)
-    ContentReviewExecutionResult.model_validate(corrected)
-    SchemaRegistry().validate("content-review-execution.v1", corrected)
-
-
-def test_returned_review_requires_observed_invocation(tmp_path: Path) -> None:
-    root, data = _fixture(tmp_path)
-    review = assess_content_review(root, source_revision=REVISION, assessment=data)
-    payload = {
-        **_blocked_payload(),
-        "candidate": data["candidate"],
-        "reviewer": data["reviewer"],
-        "review": review.model_dump(mode="json"),
-        "assessment_sha256": canonical_json_sha256(review.assessment.model_dump(mode="json")),
-        "adapter_invoked": False,
-    }
-    with pytest.raises(ValidationError):
-        ContentReviewExecutionResult.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate("content-review-execution.v1", payload)
-    corrected = {**payload, "adapter_invoked": True}
-    ContentReviewExecutionResult.model_validate(corrected)
-    SchemaRegistry().validate("content-review-execution.v1", corrected)
-
-
 def test_streaming_items_are_rejected_without_consumption(tmp_path: Path) -> None:
     root, data = _fixture(tmp_path)
     items = iter(data["items"])
@@ -593,61 +345,6 @@ def test_streaming_items_are_rejected_without_consumption(tmp_path: Path) -> Non
     assert rejected.status == "blocked" and rejected.findings[0].code == "invalid_content_review"
     assert list(items) == data["items"]
     assert assess_content_review(root, source_revision=REVISION, assessment=data).status == "pass"
-
-
-@pytest.mark.parametrize(
-    "model,schema",
-    [(ContentReviewResult, "content-review.v1"), (ContentReviewExecutionResult, "content-review-execution.v1")],
-)
-def test_warning_only_blocked_result_requires_actual_blocker(
-    model: type[ContentReviewResult] | type[ContentReviewExecutionResult], schema: str
-) -> None:
-    payload = _blocked_payload()
-    payload["findings"][0]["severity"] = "warning"
-    with pytest.raises(ValidationError):
-        model.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate(schema, payload)
-    payload["findings"][0]["severity"] = "blocker"
-    model.model_validate(payload)
-    SchemaRegistry().validate(schema, payload)
-
-
-@pytest.mark.parametrize("container", [dict, UserDict, MappingProxyType])
-@pytest.mark.parametrize("reference", ["docs/a.md", b"docs/a.md"])
-@pytest.mark.parametrize(
-    "model,schema",
-    [(ContentReviewResult, "content-review.v1"), (ContentReviewExecutionResult, "content-review-execution.v1")],
-)
-def test_nested_finding_refs_reject_without_consumption_and_recover(
-    container: Callable, reference: str | bytes, model: type[ContentReviewResult], schema: str
-) -> None:
-    finding = _blocked_payload()["findings"][0]
-    references = (value for value in (reference,))
-    payload = {**_blocked_payload(), "findings": [container({**finding, "evidence_refs": references})]}
-    with pytest.raises(ValidationError):
-        model.model_validate(payload)
-    with pytest.raises(ContractError):
-        SchemaRegistry().validate(schema, payload)
-    assert list(references) == [reference]
-    for corrected_refs in (["docs/a.md"], ("docs/a.md",)):
-        corrected = {**_blocked_payload(), "findings": [{**finding, "evidence_refs": corrected_refs}]}
-        assert model.model_validate(corrected).findings[0].evidence_refs == ("docs/a.md",)
-        SchemaRegistry().validate(schema, corrected)
-
-
-def test_streaming_findings_and_evidence_ids_are_not_consumed(tmp_path: Path) -> None:
-    _root, data = _fixture(tmp_path)
-    item = ContentReviewAssessment.model_validate(data).items[0]
-    evidence_ids = iter(item.evidence_ids)
-    with pytest.raises(ValidationError):
-        type(item).model_validate({**item.model_dump(mode="json"), "evidence_ids": evidence_ids})
-    assert tuple(evidence_ids) == item.evidence_ids
-    findings = _blocked_payload()["findings"]
-    iterator = iter(findings)
-    with pytest.raises(ValidationError):
-        ContentReviewResult.model_validate({**_blocked_payload(), "findings": iterator})
-    assert list(iterator) == findings
 
 
 class FailingAssessmentSerializer(ContentReviewAssessment):
@@ -679,3 +376,73 @@ def test_typed_serializer_failure_is_redacted_and_recovers(tmp_path: Path, error
         == "pass"
     )
     assert assess_content_review(root, source_revision=REVISION, assessment=data).status == "pass"
+
+
+def _nested_serializer_assessment(data: dict[str, Any], field: str) -> dict[str, Any]:
+    canonical = ContentReviewAssessment.model_validate(data)
+    typed = getattr(canonical, field)
+    sequence = field in {"evidence", "items"}
+    if sequence:
+        typed = typed[0]
+    subclass = type("CustomNestedSerializer", (type(typed),), {"model_dump": NestedSerializerFailure.model_dump})
+    forged = subclass.model_validate(typed.model_dump(mode="python"))
+    malformed = deepcopy(data)
+    if sequence:
+        malformed[field][0] = forged
+    else:
+        malformed[field] = forged
+    return malformed
+
+
+def _wrap_assessment_member(
+    data: dict[str, Any], container: Callable, section: str, *, field: str | None = None
+) -> dict[str, Any]:
+    payload = deepcopy(data)
+    values = payload[section][0] if section == "evidence" else payload[section]
+    wrapped = container({**values, field: values[field].encode()} if field is not None else values)
+    if section == "evidence":
+        payload[section][0] = wrapped
+    else:
+        payload[section] = wrapped
+    return payload
+
+
+def _write_review_fixture(tmp_path: Path) -> Path:
+    root = tmp_path / "review-fixture"
+    root.mkdir()
+    (root / "SKILL.md").write_text("---\nname: review-fixture\ndescription: Review supplied examples.\n---\n# Review\n")
+    (root / "references").mkdir()
+    (root / "references/guide.md").write_text("# Supplied example review\nUse the supplied fixture only.\n")
+    return root
+
+
+def _file_evidence(path: str, digest: str) -> dict[str, str]:
+    return {
+        "evidence_id": "entry" if path == "SKILL.md" else "guide",
+        "kind": "manual_review",
+        "ref": path,
+        "sha256": digest,
+    }
+
+
+def _fixture_disposition(dimension: str, path: str) -> dict[str, Any]:
+    return {
+        "dimension": dimension,
+        "path": path,
+        "status": "clear",
+        "rationale": "Fixture review recorded.",
+        "evidence_ids": ["entry" if path == "SKILL.md" else "guide"],
+    }
+
+
+def _assess(root: Path, data: object) -> ContentReviewResult:
+    return assess_content_review(root, source_revision=REVISION, assessment=data)
+
+
+def _reject_unbound_assessment(payload: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ContentReviewAssessment.model_validate(payload)
+    with pytest.raises(ValidationError):
+        ContentReviewAssessment.model_validate_json(json.dumps(payload))
+    with pytest.raises(ContractError):
+        SchemaRegistry().validate("content-review-assessment.v1", payload)

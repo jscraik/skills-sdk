@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import require_matched_reference_path, require_portable_relative_path
 from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, _revalidate_definition
-from skills_sdk.models.plugin import PluginPackageValidation, PluginSkillBinding, PluginValidationPolicy
+from skills_sdk.models.plugin import (
+    PluginCapturedFile,
+    PluginPackageValidation,
+    PluginSkillBinding,
+    PluginValidationPolicy,
+)
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, JsonValue
 from skills_sdk.validation.plugin_capture import capture_plugin_source
@@ -49,56 +55,82 @@ def _validated_policy(context: PluginExecutionContext) -> PluginValidationPolicy
 def _validated_paths(context: PluginExecutionContext) -> tuple[str, ...]:
     """Validate selected child and reference paths without inspecting source."""
     selected = context.selected_skill_paths
-    if (
-        type(selected) is not tuple
-        or not selected
-        or len(selected) > 128
-        or any(type(path) is not str for path in selected)
-        or selected != tuple(sorted(set(selected)))
-    ):
+    if not _bounded_sorted_paths(selected, 128) or not selected:
         raise _error("invalid_matched_plugin_context", "selected plugin skills must be sorted and unique")
-    if type(context.driver_skill_path) is not str or context.driver_skill_path not in selected:
-        raise _error("invalid_matched_plugin_context", "selected plugin skills must include the driver")
+    _require_selected_driver(context.driver_skill_path, selected)
     references = context.reference_paths
-    if (
-        type(references) is not tuple
-        or len(references) > 64
-        or any(type(path) is not str for path in references)
-        or references != tuple(sorted(set(references)))
-    ):
+    if not _bounded_sorted_paths(references, 64):
         raise _error("invalid_matched_plugin_context", "plugin references must be sorted and unique")
-    for path in (*selected, context.driver_skill_path, *references):
+    _require_portable_paths((*selected, context.driver_skill_path, *references))
+    _require_selected_references(references, selected)
+    return references
+
+
+def _require_selected_driver(driver: str, selected: tuple[str, ...]) -> None:
+    if type(driver) is not str or driver not in selected:
+        raise _error("invalid_matched_plugin_context", "selected plugin skills must include the driver")
+
+
+def _bounded_sorted_paths(paths: object, maximum: int) -> bool:
+    if type(paths) is not tuple or len(paths) > maximum:
+        return False
+    return _canonical_paths(paths)
+
+
+def _canonical_paths(paths: tuple[object, ...]) -> bool:
+    if not all(map(_exact_path_text, paths)):
+        return False
+    return paths == tuple(sorted(set(cast(tuple[str, ...], paths))))
+
+
+def _exact_path_text(value: object) -> bool:
+    return type(value) is str
+
+
+def _require_portable_paths(paths: tuple[str, ...]) -> None:
+    for path in paths:
         try:
             require_portable_relative_path(path)
         except (TypeError, ValueError, ContractError):
             raise _error("invalid_matched_plugin_context", "plugin context paths must be portable") from None
+
+
+def _require_selected_references(references: tuple[str, ...], selected: tuple[str, ...]) -> None:
     for path in references:
         try:
             require_matched_reference_path(path, selected)
         except (TypeError, ValueError, ContractError) as error:
             raise _error("invalid_matched_plugin_context", str(error)) from None
-    return references
 
 
 def _selected_bindings(
     definition: SelectedCaseDefinition, context: PluginExecutionContext
 ) -> tuple[PluginSkillBinding, ...]:
     """Bind the selected driver definition to retained whole-plugin child identities."""
-    by_path = {item.path: item for item in context.validation.skills}
-    try:
-        selected = tuple(by_path[path] for path in context.selected_skill_paths)
-        driver = by_path[context.driver_skill_path]
-    except KeyError:
-        raise _error(
-            "invalid_matched_plugin_context", "selected plugin skill is not present in retained evidence"
-        ) from None
-    if any(item.validation.status != "pass" or item.validation.candidate is None for item in selected):
+    selected, driver = _resolved_child_bindings(context)
+    if not all(map(_child_binding_passes, selected)):
         raise _error("invalid_matched_plugin_context", "selected plugin skills require passing child evidence")
     if driver.validation.candidate != definition.scenario_set.candidate:
         raise _error("invalid_matched_plugin_context", "driver definition does not bind the selected plugin child")
     if definition._package_root != context.root.absolute() / context.driver_skill_path:
         raise _error("invalid_matched_plugin_context", "driver package root does not bind the plugin root")
     return selected
+
+
+def _resolved_child_bindings(
+    context: PluginExecutionContext,
+) -> tuple[tuple[PluginSkillBinding, ...], PluginSkillBinding]:
+    by_path = {item.path: item for item in context.validation.skills}
+    try:
+        return tuple(by_path[path] for path in context.selected_skill_paths), by_path[context.driver_skill_path]
+    except KeyError:
+        raise _error(
+            "invalid_matched_plugin_context", "selected plugin skill is not present in retained evidence"
+        ) from None
+
+
+def _child_binding_passes(item: PluginSkillBinding) -> bool:
+    return item.validation.status == "pass" and item.validation.candidate is not None
 
 
 def _require_fresh(context: PluginExecutionContext, policy: PluginValidationPolicy) -> None:
@@ -115,16 +147,29 @@ def _require_fresh(context: PluginExecutionContext, policy: PluginValidationPoli
 
 def _documents(context: PluginExecutionContext) -> list[JsonValue]:
     """Capture selected instructions and explicit Markdown references from plugin bytes."""
+    files, payloads = _capture_context_documents(context)
+    selected_documents = tuple(f"{path}/SKILL.md" for path in context.selected_skill_paths)
+    paths = (*selected_documents, *context.reference_paths)
+    if len(paths) != len(set(paths)):
+        raise _error("invalid_matched_plugin_context", "plugin context document selection must be unique")
+    return _decode_context_documents(files, payloads, paths)
+
+
+def _capture_context_documents(
+    context: PluginExecutionContext,
+) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes]]:
     try:
         files, payloads, _directories = capture_plugin_source(context.root)
     except (OSError, TypeError, ValueError, ContractError, RecursionError):
         raise _error("matched_plugin_source_changed", "plugin context source could not be captured") from None
     if files != context.validation.files:
         raise _error("matched_plugin_source_changed", "plugin source changed during context capture")
-    selected_documents = tuple(f"{path}/SKILL.md" for path in context.selected_skill_paths)
-    paths = (*selected_documents, *context.reference_paths)
-    if len(paths) != len(set(paths)):
-        raise _error("invalid_matched_plugin_context", "plugin context document selection must be unique")
+    return files, payloads
+
+
+def _decode_context_documents(
+    files: tuple[PluginCapturedFile, ...], payloads: dict[str, bytes], paths: tuple[str, ...]
+) -> list[JsonValue]:
     by_path = {item.path: item for item in files}
     try:
         return [
@@ -138,46 +183,70 @@ def prepare_matched_plugin_context(definition: SelectedCaseDefinition, context: 
     """Prepare bounded generator input bound to fresh whole-plugin and child evidence."""
     if type(context) is not PluginExecutionContext or not isinstance(context.root, Path):
         raise _error("invalid_matched_plugin_context", "plugin execution context is invalid")
-    validated = _revalidate_definition(definition)
-    try:
-        validation = PluginPackageValidation.model_validate(context.validation)
-    except (TypeError, ValueError, ContractError, RecursionError):
-        raise _error("invalid_matched_plugin_context", "plugin context evidence is invalid") from None
-    if validation.status != "pass" or validation.candidate is None or validation.mode_manifest_sha256 is None:
-        raise _error("invalid_matched_plugin_context", "plugin context requires passing bound evidence")
-    if validation != context.validation:
-        raise _error("invalid_matched_plugin_context", "plugin context evidence failed exact revalidation")
-    context = PluginExecutionContext(
-        root=context.root,
-        validation=validation,
-        driver_skill_path=context.driver_skill_path,
-        selected_skill_paths=context.selected_skill_paths,
-        reference_paths=context.reference_paths,
-        policy=context.policy,
-        safety_evidence=context.safety_evidence,
-    )
+    definition = _revalidate_definition(definition)
+    context = replace(context, validation=_validated_plugin_evidence(context.validation))
     policy = _validated_policy(context)
     _validated_paths(context)
-    selected = _selected_bindings(validated, context)
+    selected = _selected_bindings(definition, context)
     _require_fresh(context, policy)
+    payload = _render_context(definition, context, selected)
+    _require_context_budget(payload)
+    _require_fresh(context, policy)
+    return payload
+
+
+def _validated_plugin_evidence(value: PluginPackageValidation) -> PluginPackageValidation:
+    try:
+        validation = PluginPackageValidation.model_validate(value)
+    except (TypeError, ValueError, ContractError, RecursionError):
+        raise _error("invalid_matched_plugin_context", "plugin context evidence is invalid") from None
+    if not _has_bound_plugin_capture(validation):
+        raise _error("invalid_matched_plugin_context", "plugin context requires passing bound evidence")
+    if validation != value:
+        raise _error("invalid_matched_plugin_context", "plugin context evidence failed exact revalidation")
+    return validation
+
+
+def _has_bound_plugin_capture(validation: PluginPackageValidation) -> bool:
+    return (
+        validation.status == "pass" and validation.candidate is not None and validation.mode_manifest_sha256 is not None
+    )
+
+
+def _render_context(
+    definition: SelectedCaseDefinition, context: PluginExecutionContext, selected: tuple[PluginSkillBinding, ...]
+) -> JsonValue:
     documents = _documents(context)
-    payload: JsonValue = {
-        "prompt": validated.scenario_set.cases[0].prompt,
-        "plugin_context": {
-            "candidate": validation.candidate.model_dump(mode="json"),
-            "mode_manifest_sha256": validation.mode_manifest_sha256,
-            "driver_skill_path": context.driver_skill_path,
-            "selected_skills": [
-                {"path": item.path, "candidate": item.validation.candidate.model_dump(mode="json")} for item in selected
-            ],
-            "documents": documents,
-        },
+    return {
+        "prompt": definition.scenario_set.cases[0].prompt,
+        "plugin_context": _render_plugin_documents(context, selected, documents),
     }
+
+
+def _render_plugin_documents(
+    context: PluginExecutionContext, selected: tuple[PluginSkillBinding, ...], documents: list[JsonValue]
+) -> JsonValue:
+    validation = context.validation
+    assert validation.candidate is not None
+    return {
+        "candidate": validation.candidate.model_dump(mode="json"),
+        "mode_manifest_sha256": validation.mode_manifest_sha256,
+        "driver_skill_path": context.driver_skill_path,
+        "selected_skills": [_recorded_child_identity(item) for item in selected],
+        "documents": documents,
+    }
+
+
+def _recorded_child_identity(item: PluginSkillBinding) -> JsonValue:
+    candidate = item.validation.candidate
+    assert candidate is not None
+    return {"path": item.path, "candidate": candidate.model_dump(mode="json")}
+
+
+def _require_context_budget(payload: JsonValue) -> None:
     encoded_size = len(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
     if encoded_size > DEFAULT_PROVIDER_CALL_LIMITS.input_bytes:
         raise _error("invalid_matched_plugin_context", "plugin context exceeds the provider input budget")
-    _require_fresh(context, policy)
-    return payload
 
 
 def _request_matches_plugin_context(

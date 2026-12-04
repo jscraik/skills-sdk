@@ -5,11 +5,13 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from test_lifecycle_contracts import _bind_plan_id, _entry, _planned_payload, _reject_model_and_registry
 
 from skills_sdk.cli.main import main
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models import RuntimeCopyComparison
+from skills_sdk.models.lifecycle import InstallPlan, RuntimeFile, RuntimeLock
 
 REVISION = "a" * 40
 
@@ -62,12 +64,12 @@ def test_comparison_paths_are_portable_sorted_and_unique(tmp_path: Path, paths: 
 def test_recursive_metadata_becomes_comparison_blocker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from skills_sdk.validation import runtime_copy
+    from skills_sdk.validation import candidate_evidence
 
     source = _package(tmp_path / "source")
     runtime = _package(tmp_path / "runtime")
     monkeypatch.setattr(
-        runtime_copy, "validate_skill_package", lambda *_args, **_kwargs: (_ for _ in ()).throw(RecursionError())
+        candidate_evidence, "validate_skill_package", lambda *_args, **_kwargs: (_ for _ in ()).throw(RecursionError())
     )
     assert main(["compare-copy", str(source), str(runtime), "--source-revision", REVISION, "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "blocked"
@@ -97,13 +99,54 @@ def test_real_cli_does_not_call_invalid_sources_a_match(
     """Verify invalid metadata, paths, and revisions produce a blocker."""
     source = _package(tmp_path / "source")
     runtime = _package(tmp_path / "runtime")
-    revision = REVISION
+    _alter_copy_input(source, runtime, invalid)
+    revision = "not-a-revision" if invalid == "revision" else REVISION
+    assert main(["compare-copy", str(source), str(runtime), "--source-revision", revision]) == 2
+    assert "compare-copy: blocked" in capsys.readouterr().out
+
+
+def _alter_copy_input(source: Path, runtime: Path, invalid: str) -> None:
     if invalid == "metadata":
         for root in (source, runtime):
             (root / "SKILL.md").write_text("---\nname: example\nunknown: value\n---\n")
     elif invalid == "symlink":
         (runtime / "guide.md").symlink_to(source / "SKILL.md")
-    else:
-        revision = "not-a-revision"
-    assert main(["compare-copy", str(source), str(runtime), "--source-revision", revision]) == 2
-    assert "compare-copy: blocked" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("SKILL.md", "skill.md"),
+        ("assets/café.txt", "assets/cafe\u0301.txt"),
+        ("assets/a.txt", "Assets/b.txt"),
+    ],
+)
+def test_runtime_contracts_reject_portable_restore_collisions(paths: tuple[str, ...]) -> None:
+    entry_payload = _entry().model_dump(mode="json")
+    template = entry_payload["files"][0]
+    entry_payload["files"] = [{**template, "path": path} for path in paths]
+    lock_payload = {"schema_version": "runtime-lock/v1", "entries": [entry_payload]}
+
+    _reject_model_and_registry(RuntimeLock, "runtime-lock.v1", lock_payload, "paths collide on portable restore")
+    plan_payload = _planned_payload()
+    plan_payload["proposed_entry"] = entry_payload
+    _bind_plan_id(plan_payload)
+    _reject_model_and_registry(InstallPlan, "install-plan.v1", plan_payload, "paths collide on portable restore")
+
+
+def test_runtime_file_rejects_reserved_restore_component() -> None:
+    with pytest.raises(ValidationError, match="reserved device component"):
+        RuntimeFile(path="assets/CON.txt", sha256="c" * 64)
+
+
+def test_runtime_lock_rejects_forged_file_inventory_across_model_and_registry() -> None:
+    payload = RuntimeLock(entries=(_entry(),)).model_dump(mode="json")
+    payload["entries"][0]["files"][0]["sha256"] = "f" * 64
+
+    _reject_model_and_registry(RuntimeLock, "runtime-lock.v1", payload, "candidate digest must match runtime files")
+    plan_payload = _planned_payload()
+    plan_payload["proposed_entry"]["files"][0]["sha256"] = "f" * 64
+    _bind_plan_id(plan_payload)
+    _reject_model_and_registry(
+        InstallPlan, "install-plan.v1", plan_payload, "candidate digest must match runtime files"
+    )

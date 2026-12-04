@@ -7,42 +7,80 @@ from typing import ClassVar, Literal
 from pydantic import field_validator, model_validator
 
 from skills_sdk.core.digests import canonical_json_sha256
-from skills_sdk.models.matched_comparison import MatchedComparisonPlan
+from skills_sdk.models.matched_comparison import MatchedCaseBinding, MatchedComparisonPlan
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.matched_ingress import _MatchedContractModel
+from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope
 from skills_sdk.models.safety import PackageSafetyBlocker
 
 
 def _require_local_handoff(local: MatchedExecutionReceipt, cloud: MatchedComparisonPlan) -> None:
+    selected = _qualified_local_plan(local)
+    if not _cloud_follows_local(selected, cloud):
+        raise ValueError("cloud experiment must preserve the selected local candidate, cases and scoring policy")
+
+
+def _qualified_local_plan(local: MatchedExecutionReceipt) -> MatchedComparisonPlan:
     if local.status != "completed" or local.lane != "local" or local.plan is None or local.requires_regression:
         raise ValueError("cloud handoff requires complete local evidence without unresolved regressions")
+    _require_local_improvement(local)
+    return local.plan
+
+
+def _require_local_improvement(local: MatchedExecutionReceipt) -> None:
     if local.summary is None or local.summary.decision != "candidate":
         raise ValueError("cloud handoff requires qualifying within-model local improvement")
-    if (
-        cloud.plugin_scope.baseline != local.plan.plugin_scope.candidate
-        or tuple(item.baseline_input_sha256 for item in cloud.case_bindings)
-        != tuple(item.candidate_input_sha256 for item in local.plan.case_bindings)
-        or cloud.plugin_scope.baseline == cloud.plugin_scope.candidate
-        or cloud.baseline_scenarios != local.plan.candidate_scenarios
-        or cloud.plugin_scope.baseline_coverage != local.plan.plugin_scope.candidate_coverage
-        or cloud.rubric != local.plan.rubric
-        or cloud.selection_policy != local.plan.selection_policy
-        or tuple(item.semantic_signal_ids for item in cloud.case_bindings)
-        != tuple(item.semantic_signal_ids for item in local.plan.case_bindings)
-        or tuple(item.assertion_contract_sha256 for item in cloud.case_bindings)
-        != tuple(item.assertion_contract_sha256 for item in local.plan.case_bindings)
-        or tuple(item.check_contract_sha256 for item in cloud.case_bindings)
-        != tuple(item.check_contract_sha256 for item in local.plan.case_bindings)
-        or tuple(item.baseline_scenario_set_id for item in cloud.case_bindings)
-        != tuple(item.candidate_scenario_set_id for item in local.plan.case_bindings)
-        or any(
-            before.candidate_scorer != after.baseline_scorer
-            or before.model_dump(exclude={"baseline_scorer", "candidate_scorer"})
-            != after.model_dump(exclude={"baseline_scorer", "candidate_scorer"})
-            for before, after in zip(local.plan.plugin_scope.cases, cloud.plugin_scope.cases, strict=True)
-        )
-    ):
-        raise ValueError("cloud experiment must preserve the selected local candidate, cases and scoring policy")
+
+
+def _cloud_follows_local(local: MatchedComparisonPlan, cloud: MatchedComparisonPlan) -> bool:
+    return (
+        _cloud_baseline_matches_local(local, cloud)
+        and _cloud_case_contracts_match(local, cloud)
+        and _cloud_scorer_cases_match(local, cloud)
+    )
+
+
+def _cloud_baseline_matches_local(local: MatchedComparisonPlan, cloud: MatchedComparisonPlan) -> bool:
+    if cloud.plugin_scope.baseline != local.plugin_scope.candidate:
+        return False
+    if cloud.plugin_scope.baseline == cloud.plugin_scope.candidate:
+        return False
+    selected = local.candidate_scenarios, local.plugin_scope.candidate_coverage, local.rubric, local.selection_policy
+    baseline = cloud.baseline_scenarios, cloud.plugin_scope.baseline_coverage, cloud.rubric, cloud.selection_policy
+    return selected == baseline
+
+
+def _cloud_case_contracts_match(local: MatchedComparisonPlan, cloud: MatchedComparisonPlan) -> bool:
+    if len(local.case_bindings) != len(cloud.case_bindings):
+        return False
+    return all(
+        _cloud_case_binding_matches(before, after)
+        for before, after in zip(local.case_bindings, cloud.case_bindings, strict=True)
+    )
+
+
+def _cloud_case_binding_matches(local: MatchedCaseBinding, cloud: MatchedCaseBinding) -> bool:
+    selected = local.candidate_input_sha256, local.candidate_scenario_set_id, _case_contracts(local)
+    baseline = cloud.baseline_input_sha256, cloud.baseline_scenario_set_id, _case_contracts(cloud)
+    return baseline == selected
+
+
+def _case_contracts(binding: MatchedCaseBinding) -> tuple[tuple[str, ...], str, str]:
+    return binding.semantic_signal_ids, binding.assertion_contract_sha256, binding.check_contract_sha256
+
+
+def _cloud_scorer_cases_match(local: MatchedComparisonPlan, cloud: MatchedComparisonPlan) -> bool:
+    return all(
+        _matches_local_scorer(before, after)
+        for before, after in zip(local.plugin_scope.cases, cloud.plugin_scope.cases, strict=True)
+    )
+
+
+def _matches_local_scorer(local: MatchedPluginCaseScope, cloud: MatchedPluginCaseScope) -> bool:
+    if local.candidate_scorer != cloud.baseline_scorer:
+        return False
+    excluded = {"baseline_scorer", "candidate_scorer"}
+    return local.model_dump(exclude=excluded) == cloud.model_dump(exclude=excluded)
 
 
 class MatchedCloudHandoff(_MatchedContractModel):
@@ -67,23 +105,35 @@ class MatchedCloudHandoff(_MatchedContractModel):
 
     @model_validator(mode="after")
     def selection_matches_evidence(self) -> MatchedCloudHandoff:
-        if self.local_receipt_sha256 != (
-            None if self.local is None else canonical_json_sha256(self.local.model_dump(mode="json"))
-        ):
+        if self.local_receipt_sha256 != _receipt_digest(self.local):
             raise ValueError("cloud handoff must bind the complete retained local receipt")
-        eligible = False
-        if self.local is not None and self.cloud_plan is not None:
-            try:
-                _require_local_handoff(self.local, self.cloud_plan)
-                eligible = True
-            except ValueError:
-                pass
+        eligible = self._qualifies()
         if self.status == "ready":
-            if not eligible or self.blocker is not None:
-                raise ValueError("ready cloud handoff requires qualifying local evidence and matching cloud baseline")
-        elif eligible or self.blocker is None or self.blocker.code != "invalid_matched_handoff":
-            raise ValueError("blocked cloud handoff must describe an ineligible selection")
+            self._require_ready_evidence(eligible)
+        else:
+            self._require_blocked_evidence(eligible)
         return self
+
+    def _qualifies(self) -> bool:
+        if self.local is None or self.cloud_plan is None:
+            return False
+        try:
+            _require_local_handoff(self.local, self.cloud_plan)
+        except ValueError:
+            return False
+        return True
+
+    def _require_ready_evidence(self, eligible: bool) -> None:
+        if not eligible or self.blocker is not None:
+            raise ValueError("ready cloud handoff requires qualifying local evidence and matching cloud baseline")
+
+    def _require_blocked_evidence(self, eligible: bool) -> None:
+        if eligible or self.blocker is None or self.blocker.code != "invalid_matched_handoff":
+            raise ValueError("blocked cloud handoff must describe an ineligible selection")
+
+
+def _receipt_digest(receipt: _MatchedContractModel | None) -> str | None:
+    return None if receipt is None else canonical_json_sha256(receipt.model_dump(mode="json"))
 
 
 class MatchedCloudExecutionReceipt(_MatchedContractModel):
@@ -105,15 +155,18 @@ class MatchedCloudExecutionReceipt(_MatchedContractModel):
 
     @model_validator(mode="after")
     def cloud_evidence_retains_local_selection(self) -> MatchedCloudExecutionReceipt:
-        if (
-            self.handoff_sha256
-            != (None if self.handoff is None else canonical_json_sha256(self.handoff.model_dump(mode="json")))
-            or self.status != self.execution.status
-        ):
+        if self.handoff_sha256 != _receipt_digest(self.handoff) or self.status != self.execution.status:
             raise ValueError("cloud execution must bind its handoff digest and actual outcome")
         if self.handoff is None or self.handoff.status != "ready":
-            if self.status != "blocked" or self.execution.plan is not None or self.execution.provider_invocation_count:
-                raise ValueError("unqualified cloud handoff cannot retain execution")
-        elif self.execution.plan != self.handoff.cloud_plan or self.execution.lane != "cloud":
-            raise ValueError("cloud execution must retain its selected candidate and frozen cloud plan")
+            self._require_unqualified_outcome()
+        else:
+            self._require_selected_outcome(self.handoff)
         return self
+
+    def _require_unqualified_outcome(self) -> None:
+        if self.status != "blocked" or self.execution.plan is not None or self.execution.provider_invocation_count:
+            raise ValueError("unqualified cloud handoff cannot retain execution")
+
+    def _require_selected_outcome(self, handoff: MatchedCloudHandoff) -> None:
+        if self.execution.plan != handoff.cloud_plan or self.execution.lane != "cloud":
+            raise ValueError("cloud execution must retain its selected candidate and frozen cloud plan")

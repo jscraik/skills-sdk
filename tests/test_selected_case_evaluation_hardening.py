@@ -8,15 +8,78 @@ from pathlib import Path
 import pytest
 import yaml
 from jsonschema import Draft202012Validator
-from test_selected_case_evaluation import REVISION, _adapter, _evidence, _prepared_request, _safety_for, _skill
+from test_selected_case_evaluation import (
+    REVISION,
+    _adapter,
+    _case_prompt,
+    _evidence,
+    _prepared_request,
+    _safety_for,
+    _skill,
+)
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.evaluation import SelectedCaseDefinition
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.evaluation.selected_case import SuppliedTextProviderAdapter, execute_selected_case, load_selected_case
+from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
+from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
-from skills_sdk.providers import ProviderAdapterFailure
+from skills_sdk.providers import ProviderAdapterFailure, TextProviderAdapter
+
+
+def _prepared_case(root: Path) -> tuple[SelectedCaseDefinition, ProviderExecutionRequest]:
+    definition = load_selected_case(
+        _skill(root / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
+    )
+    return definition, _prepared_request(definition, _case_prompt(definition))
+
+
+def _run_with_evidence(
+    definition: SelectedCaseDefinition,
+    request: ProviderExecutionRequest,
+    adapter: TextProviderAdapter,
+    evidence: SelectedCaseJudgeEvidence,
+) -> EvaluationReceiptV2:
+    inputs = SelectedCaseExecutionInput(_case_prompt(definition), _safety_for(definition, request))
+    return asyncio.run(execute_selected_case(definition, request, inputs, adapter, evidence))
+
+
+def _blocked_request(request: ProviderExecutionRequest) -> ProviderExecutionRequest:
+    payload = request.model_dump(mode="json")
+    payload["status"] = "blocked"
+    payload["blocker"] = {"code": "safety_unavailable", "category": "safety", "evidence_refs": ["evidence/safety.json"]}
+    return ProviderExecutionRequest.model_validate(payload)
+
+
+def _assert_blocked(receipt: EvaluationReceiptV2, code: str) -> PackageReceiptBlocker:
+    assert receipt.status == "blocked"
+    blocker = receipt.case_results[0].blocker
+    assert blocker is not None and blocker.code == code
+    return blocker
+
+
+class _HostAdapter:
+    def __init__(self, request: ProviderExecutionRequest) -> None:
+        self.descriptor = _adapter(request, "reviewed").descriptor
+
+    async def cleanup(self) -> None:
+        """Complete the adapter protocol's no-op cleanup."""
+        return None
+
+
+class _NeverCallAdapter(_HostAdapter):
+    async def complete(self, request: object, input_payload: object) -> None:
+        """Fail if execution reaches the adapter unexpectedly."""
+        raise AssertionError("adapter must not be called")
+
+
+class _PrivateFailureAdapter(_HostAdapter):
+    async def complete(self, request: object, input_payload: object) -> None:
+        """Raise an adapter failure carrying a private code."""
+        raise ProviderAdapterFailure(code="client_secret", category="provider", retryable=False, evidence_refs=())
 
 
 @pytest.mark.parametrize("evidence_ref", ["evidence/eyJabc.def.ghi.json", "evidence/client_secret.json"])
@@ -37,51 +100,25 @@ def test_judge_evidence_model_matches_schema_credential_screening(tmp_path: Path
 
 def test_unserializable_forged_judge_evidence_returns_typed_blocker(tmp_path: Path) -> None:
     """Return a typed blocker for unserializable forged judge evidence."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
     output = "behavior"
     forged = _evidence(definition, request, output).model_copy(update={"evidence_refs": (object(),)})
 
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            _adapter(request, output),
-            forged,
-        )
-    )
+    receipt = _run_with_evidence(definition, request, _adapter(request, output), forged)
 
-    assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker is not None
-    assert receipt.case_results[0].blocker.code == "invalid_judge_evidence"
-    assert receipt.case_results[0].blocker.evidence_refs == ()
+    blocker = _assert_blocked(receipt, "invalid_judge_evidence")
+    assert blocker.evidence_refs == ()
 
 
 def test_existing_judge_result_ref_is_not_duplicated(tmp_path: Path) -> None:
     """Avoid duplicating an existing judge-result evidence reference."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
     output = "behavior"
     evidence = _evidence(definition, request, output)
     judge_result_ref = f"judge-results/{evidence.judge_result_sha256}"
     evidence = evidence.model_copy(update={"evidence_refs": (judge_result_ref,)})
 
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            _adapter(request, output),
-            evidence,
-        )
-    )
+    receipt = _run_with_evidence(definition, request, _adapter(request, output), evidence)
 
     assert receipt.status == "pass"
     assert receipt.case_results[0].evidence_refs.count(judge_result_ref) == 1
@@ -136,21 +173,10 @@ def test_selected_case_rejects_source_text_that_would_be_stripped(tmp_path: Path
 
 def test_provider_output_evidence_survives_selected_case_receipt(tmp_path: Path) -> None:
     """Preserve provider output evidence in the selected-case receipt."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
     output = "reviewed behavior"
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            _adapter(request, output),
-            _evidence(definition, request, output),
-        )
-    )
+    receipt = _run_with_evidence(definition, request, _adapter(request, output), _evidence(definition, request, output))
+
     assert "evidence/provider-output.json" in receipt.case_results[0].evidence_refs
 
 
@@ -216,82 +242,35 @@ def test_selected_case_rejects_private_or_padded_requirement_ids(tmp_path: Path,
 
 def test_blocked_provider_request_returns_bound_receipt_without_adapter(tmp_path: Path) -> None:
     """Return bound blocker evidence without invoking an adapter."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    prepared = _prepared_request(definition, input_payload)
-    payload = prepared.model_dump(mode="json")
-    payload["status"] = "blocked"
-    payload["blocker"] = {"code": "safety_unavailable", "category": "safety", "evidence_refs": ["evidence/safety.json"]}
-    blocked = ProviderExecutionRequest.model_validate(payload)
+    definition, request = _prepared_case(tmp_path)
+    blocked = _blocked_request(request)
+    inputs = SelectedCaseExecutionInput(_case_prompt(definition), None)
+    receipt = asyncio.run(execute_selected_case(definition, blocked, inputs, None, None))
 
-    receipt = asyncio.run(
-        execute_selected_case(definition, blocked, SelectedCaseExecutionInput(input_payload, None), None, None)
-    )
-
-    assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker is not None
-    assert receipt.case_results[0].blocker.code == "safety_unavailable"
-    assert receipt.case_results[0].blocker.evidence_refs == ("evidence/safety.json",)
+    blocker = _assert_blocked(receipt, "safety_unavailable")
+    assert blocker.evidence_refs == ("evidence/safety.json",)
 
 
 def test_mismatched_judge_binding_blocks_before_adapter_call(tmp_path: Path) -> None:
     """Block mismatched judge evidence before calling the provider adapter."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
     evidence = _evidence(definition, request, "reviewed").model_copy(update={"assertion_contract_sha256": "d" * 64})
 
-    class NeverCallAdapter:
-        descriptor = _adapter(request, "reviewed").descriptor
+    receipt = _run_with_evidence(definition, request, _NeverCallAdapter(request), evidence)
 
-        async def complete(self, request: object, input_payload: object) -> None:
-            """Fail if execution reaches the adapter unexpectedly."""
-            raise AssertionError("adapter must not be called")
-
-        async def cleanup(self) -> None:
-            """Complete the adapter protocol's no-op cleanup."""
-            return None
-
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            NeverCallAdapter(),
-            evidence,
-        )
-    )
-
-    assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker is not None
-    assert receipt.case_results[0].blocker.code == "selected_case_identity_mismatch"
-    assert receipt.case_results[0].blocker.evidence_refs == ()
+    blocker = _assert_blocked(receipt, "selected_case_identity_mismatch")
+    assert blocker.evidence_refs == ()
 
 
 def test_forged_provider_request_is_rejected_before_blocked_receipt(tmp_path: Path) -> None:
     """Reject a forged provider request before creating a blocked receipt."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
     forged_provider = request.provider.model_copy(update={"model_id": "ghp_secret"})
     forged_request = request.model_copy(update={"provider": forged_provider, "status": "blocked"})
+    inputs = SelectedCaseExecutionInput(_case_prompt(definition), _safety_for(definition, request))
 
     with pytest.raises(ContractError, match="invalid_provider_request"):
-        asyncio.run(
-            execute_selected_case(
-                definition,
-                forged_request,
-                SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-                None,
-                None,
-            )
-        )
+        asyncio.run(execute_selected_case(definition, forged_request, inputs, None, None))
 
 
 @pytest.mark.parametrize("field", ["case_id", "scenario_set_id", "satisfied_assertion_ids"])
@@ -361,28 +340,13 @@ def test_padded_judge_candidate_revision_is_rejected(tmp_path: Path) -> None:
 
 def test_private_provider_evidence_ref_returns_blocked_receipt(tmp_path: Path) -> None:
     """Block private provider evidence references without exposing them."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
     adapter = _adapter(request, "reviewed")
     adapter = adapter.__class__(adapter.descriptor, adapter.text, ("evidence/client_secret.json",))
+    receipt = _run_with_evidence(definition, request, adapter, _evidence(definition, request, "reviewed"))
 
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            adapter,
-            _evidence(definition, request, "reviewed"),
-        )
-    )
-
-    assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker is not None
-    assert receipt.case_results[0].blocker.code == "private_provider_evidence_ref"
-    assert receipt.case_results[0].blocker.evidence_refs == ()
+    blocker = _assert_blocked(receipt, "private_provider_evidence_ref")
+    assert blocker.evidence_refs == ()
     assert "client_secret" not in receipt.model_dump_json()
 
 
@@ -401,34 +365,9 @@ def test_supplied_text_adapter_rejects_stream_mode(tmp_path: Path) -> None:
 
 def test_private_provider_failure_code_is_not_published(tmp_path: Path) -> None:
     """Keep credential-shaped adapter failure codes out of public receipts."""
-    definition = load_selected_case(
-        _skill(tmp_path / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
-    )
-    input_payload = {"prompt": definition.scenario_set.cases[0].prompt}
-    request = _prepared_request(definition, input_payload)
+    definition, request = _prepared_case(tmp_path)
+    adapter = _PrivateFailureAdapter(request)
+    receipt = _run_with_evidence(definition, request, adapter, _evidence(definition, request, "reviewed"))
 
-    class FailingAdapter:
-        descriptor = _adapter(request, "reviewed").descriptor
-
-        async def complete(self, request: object, input_payload: object) -> None:
-            """Raise an adapter failure carrying a private code."""
-            raise ProviderAdapterFailure(code="client_secret", category="provider", retryable=False, evidence_refs=())
-
-        async def cleanup(self) -> None:
-            """Complete the adapter protocol's no-op cleanup."""
-            return None
-
-    receipt = asyncio.run(
-        execute_selected_case(
-            definition,
-            request,
-            SelectedCaseExecutionInput(input_payload, _safety_for(definition, request)),
-            FailingAdapter(),
-            _evidence(definition, request, "reviewed"),
-        )
-    )
-
-    assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker is not None
-    assert receipt.case_results[0].blocker.code == "invalid_provider_failure"
+    _assert_blocked(receipt, "invalid_provider_failure")
     assert "client_secret" not in receipt.model_dump_json()

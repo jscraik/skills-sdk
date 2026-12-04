@@ -353,53 +353,38 @@ source can change between them and a build can return a typed blocked receipt:
 ```python
 from pathlib import Path
 
-from skills_sdk.packaging import build_skill_package, harden_skill_package
-from skills_sdk.validation import validate_skill_package
+from examples.inventory_contract import inspect_local_package, read_inventory_record
 
-package_root = Path("./path/to/skill")
-source_revision = "0" * 40  # replace with the source's actual 40-character revision
-
-validation = validate_skill_package(package_root, source_revision=source_revision)
-if validation.status == "pass":
-    receipt = build_skill_package(package_root, source_revision=source_revision)
-    if receipt.status == "built":
-        assert receipt.manifest is not None
-        assert receipt.package_digest is not None
-        hardening = harden_skill_package(receipt)
-        print(hardening.status, receipt.package_digest)
-    else:
-        assert receipt.blocker is not None
-        print(receipt.blocker.code, receipt.blocker.message)
+inventory = read_inventory_record(Path("tests/fixtures/inventory/accepted.json"))
+print(inventory.package_id)
+# Replace this revision with the actual source commit when inspecting your skill.
+evidence = inspect_local_package(Path("./path/to/skill"), source_revision="0" * 40)
+if evidence.hardening is not None:
+    assert evidence.build is not None
+    print(evidence.hardening.status, evidence.build.package_digest)
+elif evidence.build is not None:
+    assert evidence.build.blocker is not None
+    print(evidence.build.blocker.code, evidence.build.blocker.message)
 else:
-    for finding in validation.findings:
+    for finding in evidence.validation.findings:
         print(finding.code, finding.message)
 ```
 
 For contract families, schema loading, model-level invariants, and the bare
-wire-shape exceptions, see [`docs/api.md`](docs/api.md). The small
-[`examples/inventory_contract.py`](examples/inventory_contract.py) example
-shows a portable candidate identity without requiring a provider, credential,
-runtime installation, or generated receipt.
+wire-shape exceptions, see [`docs/api.md`](docs/api.md). Run
+[`examples/inventory_contract.py`](examples/inventory_contract.py) to print a
+synthetic candidate identity. Its importable examples show inventory validation
+and the local package receipt workflow.
 
 After a successful v2 build and package-hardening pass, callers can prepare a
 private-registry candidate locally:
 
 ```python
-from skills_sdk.distribution import prepare_private_registry_candidate
-from skills_sdk.models import RegistryIdentity, RegistryPreparationRequest
+from examples.inventory_contract import prepare_registry_example
 
-registry_receipt = prepare_private_registry_candidate(
-    receipt,
-    hardening,
-    RegistryPreparationRequest(
-        registry=RegistryIdentity(registry_id="private-registry", namespace="example-team"),
-        package_name=receipt.candidate.package_id,
-        version=receipt.manifest.version,
-        evidence=("evidence/private-registry-preparation.json",),
-    ),
-)
-assert registry_receipt.mutation_performed is False
-assert registry_receipt.publication_performed is False
+assert evidence.build is not None
+assert evidence.hardening is not None
+registry_receipt = prepare_registry_example(evidence.build, evidence.hardening)
 ```
 
 This function validates immutable receipt inputs and returns either

@@ -1,7 +1,8 @@
-"""Platform-neutral public result contracts for host maintenance workflows."""
+"""Platform-neutral result contracts for host and repository maintenance."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -15,6 +16,7 @@ from pydantic import (
 )
 from pydantic.json_schema import JsonSchemaValue
 
+from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.inventory import NonEmptyText, PortablePath
 from skills_sdk.models.validation import SkillPackageValidation
@@ -35,7 +37,7 @@ MaintenanceBlockerCode = Annotated[
 
 
 def _validate_artifact_name(value: str) -> str:
-    if not value or value in {".", ".."} or "/" in value or "\\" in value or "\x00" in value:
+    if not value or value in {".", ".."} or not {"/", "\\", "\x00"}.isdisjoint(value):
         raise ValueError("artifact name must be one non-empty path component")
     return value
 
@@ -61,6 +63,62 @@ class EntrypointMaintenanceBlocker(BaseModel):
     message: NonEmptyText
 
 
+_EVIDENCE_TYPES = {"blocker": "object", "backup_name": "string", "recovery_name": "string"}
+
+
+@dataclass(frozen=True)
+class _EvidenceRule:
+    required: tuple[str, ...]
+    optional: tuple[str, ...]
+    diagnostic: str
+    schema_omits: tuple[str, ...] = ()
+
+    def _permits(self, fields: set[str]) -> bool:
+        return set(self.required) <= fields <= {*self.required, *self.optional}
+
+    def _schema(self) -> JsonSchemaValue:
+        properties = {field: self._field_schema(field) for field in _EVIDENCE_TYPES if field not in self.schema_omits}
+        outcome: JsonSchemaValue = {"properties": properties}
+        if self.required:
+            outcome["required"] = list(self.required)
+        return outcome
+
+    def _field_schema(self, field: str) -> JsonSchemaValue:
+        return {"type": self._field_type(field, _EVIDENCE_TYPES[field])}
+
+    def _field_type(self, field: str, kind: str) -> str | list[str]:
+        if field in self.required:
+            return kind
+        if field in self.optional:
+            return [kind, "null"]
+        return "null"
+
+
+_PREVIEW = _EvidenceRule((), (), "preview success must not carry failure or recovery evidence")
+_MAINTENANCE_EVIDENCE = {
+    "matching": _PREVIEW,
+    "repairable": _PREVIEW,
+    "repaired": _EvidenceRule(
+        ("backup_name",),
+        ("recovery_name",),
+        "repaired maintenance requires a backup and no blocker",
+        schema_omits=("recovery_name",),
+    ),
+    "blocked": _EvidenceRule(
+        ("blocker",), ("backup_name",), "blocked maintenance requires blocker evidence and no recovery name"
+    ),
+    "indeterminate": _EvidenceRule(
+        ("blocker", "backup_name", "recovery_name"),
+        (),
+        "indeterminate maintenance requires blocker, backup, and recovery evidence",
+    ),
+}
+
+
+def _when_status(status: str, constraints: JsonSchemaValue) -> JsonSchemaValue:
+    return {"if": {"properties": {"status": {"const": status}}}, "then": constraints}
+
+
 class EntrypointMaintenanceResult(BaseModel):
     """Versioned result for preview and explicitly authorized maintenance."""
 
@@ -73,57 +131,16 @@ class EntrypointMaintenanceResult(BaseModel):
 
     @model_validator(mode="after")
     def evidence_matches_status(self) -> Self:
-        if self.status in {"matching", "repairable"} and any(
-            value is not None for value in (self.blocker, self.backup_name, self.recovery_name)
-        ):
-            raise ValueError("preview success must not carry failure or recovery evidence")
-        if self.status == "repaired" and (self.blocker is not None or self.backup_name is None):
-            raise ValueError("repaired maintenance requires a backup and no blocker")
-        if self.status == "blocked" and (self.blocker is None or self.recovery_name is not None):
-            raise ValueError("blocked maintenance requires blocker evidence and no recovery name")
-        if self.status == "indeterminate" and (
-            self.blocker is None or self.backup_name is None or self.recovery_name is None
-        ):
-            raise ValueError("indeterminate maintenance requires blocker, backup, and recovery evidence")
+        rule = _MAINTENANCE_EVIDENCE[self.status]
+        present = {field for field in _EVIDENCE_TYPES if getattr(self, field) is not None}
+        if not rule._permits(present):
+            raise ValueError(rule.diagnostic)
         return self
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema: Any, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         schema = handler(core_schema)
-        schema["allOf"] = [
-            {
-                "if": {"properties": {"status": {"const": status}}},
-                "then": constraint,
-            }
-            for status, constraint in {
-                "matching": {
-                    "properties": {name: {"type": "null"} for name in ("blocker", "backup_name", "recovery_name")}
-                },
-                "repairable": {
-                    "properties": {name: {"type": "null"} for name in ("blocker", "backup_name", "recovery_name")}
-                },
-                "repaired": {
-                    "required": ["backup_name"],
-                    "properties": {"blocker": {"type": "null"}, "backup_name": {"type": "string"}},
-                },
-                "blocked": {
-                    "required": ["blocker"],
-                    "properties": {
-                        "blocker": {"type": "object"},
-                        "backup_name": {"type": ["string", "null"]},
-                        "recovery_name": {"type": "null"},
-                    },
-                },
-                "indeterminate": {
-                    "required": ["blocker", "backup_name", "recovery_name"],
-                    "properties": {
-                        "blocker": {"type": "object"},
-                        "backup_name": {"type": "string"},
-                        "recovery_name": {"type": "string"},
-                    },
-                },
-            }.items()
-        ]
+        schema["allOf"] = [_when_status(status, rule._schema()) for status, rule in _MAINTENANCE_EVIDENCE.items()]
         return schema
 
 
@@ -143,43 +160,135 @@ class RuntimeCopyComparison(BaseModel):
             require_portable_relative_path(path)
         if tuple(sorted(set(self.different_paths))) != self.different_paths:
             raise ValueError("comparison paths must be sorted and unique")
-        validations_pass = self.source.status == self.runtime.status == "pass"
-        if self.status == "pass" and (not validations_pass or self.different_paths):
-            raise ValueError("passing comparison requires passing validation and no differences")
-        if self.status == "drift" and (not validations_pass or not self.different_paths):
-            raise ValueError("drift comparison requires passing validation and differences")
-        if self.status == "blocked" and validations_pass:
-            raise ValueError("blocked comparison requires failed source or runtime validation")
+        self._validate_comparison_state()
         return self
+
+    def _validate_comparison_state(self) -> None:
+        validations_pass = self.source.status == self.runtime.status == "pass"
+        if self.status == "blocked":
+            if validations_pass:
+                raise ValueError("blocked comparison requires failed source or runtime validation")
+        else:
+            self._validate_compared_copies(validations_pass)
+
+    def _validate_compared_copies(self, validations_pass: bool) -> None:
+        has_differences = bool(self.different_paths)
+        if validations_pass and has_differences == (self.status == "drift"):
+            return
+        message = (
+            "passing comparison requires passing validation and no differences"
+            if self.status == "pass"
+            else "drift comparison requires passing validation and differences"
+        )
+        raise ValueError(message)
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema: Any, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         schema = handler(core_schema)
-        passed = {"properties": {"status": {"const": "pass"}}}
-        valid_copies = {
-            "source": {"properties": {"status": {"const": "pass"}}},
-            "runtime": {"properties": {"status": {"const": "pass"}}},
-        }
         schema["allOf"] = [
-            {
-                "if": passed,
-                "then": {"properties": {"different_paths": {"maxItems": 0}, **valid_copies}},
-            },
-            {
-                "if": {"properties": {"status": {"const": "drift"}}},
-                "then": {"properties": {"different_paths": {"minItems": 1}, **valid_copies}},
-            },
-            {
-                "if": {"properties": {"status": {"const": "blocked"}}},
-                "then": {
-                    "anyOf": [
-                        {"properties": {"source": {"properties": {"status": {"not": {"const": "pass"}}}}}},
-                        {"properties": {"runtime": {"properties": {"status": {"not": {"const": "pass"}}}}}},
-                    ]
-                },
-            },
+            _copy_status_rule("pass", {"maxItems": 0}),
+            _copy_status_rule("drift", {"minItems": 1}),
+            _when_status("blocked", {"anyOf": [_failed_copy("source"), _failed_copy("runtime")]}),
         ]
         return schema
+
+
+def _copy_status_rule(status: str, differences: dict[str, int]) -> JsonSchemaValue:
+    return _when_status(
+        status,
+        {
+            "properties": {
+                "different_paths": differences,
+                "source": {"properties": {"status": {"const": "pass"}}},
+                "runtime": {"properties": {"status": {"const": "pass"}}},
+            }
+        },
+    )
+
+
+def _failed_copy(field: str) -> JsonSchemaValue:
+    return {"properties": {field: {"properties": {"status": {"not": {"const": "pass"}}}}}}
+
+
+class PrSweepFinding(BaseModel):
+    """One actionable validation failure."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    code: NonEmptyText
+    message: NonEmptyText
+
+
+class PrSweepDirtyState(BaseModel):
+    """Repository-relative paths reported by Git."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    staged_paths: tuple[str, ...] = ()
+    unstaged_paths: tuple[str, ...] = ()
+    untracked_paths: tuple[str, ...] = ()
+    dirty_paths: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def paths_match_categories(self) -> Self:
+        paths = (*self.staged_paths, *self.unstaged_paths, *self.untracked_paths, *self.dirty_paths)
+        _require_pr_sweep_paths(paths, "dirty state contains a non-portable path")
+        categorized = set(self.staged_paths) | set(self.unstaged_paths) | set(self.untracked_paths)
+        if set(self.dirty_paths) != categorized:
+            raise ValueError("dirty paths must equal the union of staged, unstaged, and untracked paths")
+        return self
+
+
+class PrSweepValidationResult(BaseModel):
+    """Versioned result for one non-mutating PR-sweep guardrail."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    schema_version: Literal["pr-sweep-validation/v1"] = "pr-sweep-validation/v1"
+    kind: Literal["recurring_findings", "dirty_closeout"]
+    status: Literal["pass", "fail", "blocked"]
+    findings: tuple[PrSweepFinding, ...] = ()
+    dirty_state: PrSweepDirtyState | None = None
+    ledgered_paths: tuple[str, ...] = ()
+    unledgered_paths: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def findings_match_status(self) -> Self:
+        if (self.status == "pass") == bool(self.findings):
+            raise ValueError("passing validation requires no findings; failure requires findings")
+        if self.kind == "recurring_findings":
+            self._require_findings_only()
+        _require_pr_sweep_paths(
+            (*self.ledgered_paths, *self.unledgered_paths), "validation result contains a non-portable path"
+        )
+        if self.kind == "dirty_closeout":
+            self._require_dirty_closeout_evidence()
+        return self
+
+    def _require_findings_only(self) -> None:
+        if self.dirty_state is not None:
+            raise ValueError("recurring-findings validation cannot report Git dirty state")
+        if self.ledgered_paths or self.unledgered_paths:
+            raise ValueError("recurring-findings validation cannot report dirty-worktree paths")
+
+    def _require_dirty_closeout_evidence(self) -> None:
+        state = self.dirty_state
+        if state is not None:
+            self._require_matching_dirty_ledger(state)
+        elif self.status != "blocked":
+            raise ValueError("non-blocked dirty closeout requires inspected Git dirty state")
+
+    def _require_matching_dirty_ledger(self, state: PrSweepDirtyState) -> None:
+        unledgered = set(state.dirty_paths) - set(self.ledgered_paths)
+        if set(self.unledgered_paths) != unledgered:
+            raise ValueError("unledgered paths must equal dirty paths minus ledgered paths")
+        if self.status == "pass" and unledgered:
+            raise ValueError("passing dirty closeout requires all dirty paths to be ledgered")
+
+
+def _require_pr_sweep_paths(paths: tuple[str, ...], message: str) -> None:
+    for path in paths:
+        try:
+            require_portable_relative_path(path)
+        except ContractError as error:
+            raise ValueError(message) from error
 
 
 __all__ = ["EntrypointMaintenanceBlocker", "EntrypointMaintenanceResult", "RuntimeCopyComparison"]

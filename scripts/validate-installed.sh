@@ -28,8 +28,8 @@ fi
 run_timed create-venv mise exec -- uv venv --python 3.12 "$smoke_venv_dir"
 run_timed install-base-wheel mise exec -- uv pip install --python "$smoke_venv_dir/bin/python" "${sdk_built_wheels[0]}"
 run_timed pr-sweep "$smoke_venv_dir/bin/python" tests/installed_pr_sweep_smoke.py
-run_timed codex-judge "$smoke_venv_dir/bin/python" tests/installed_codex_judge_smoke.py
-run_timed fm-advisory "$smoke_venv_dir/bin/python" tests/installed_fm_advisory_smoke.py
+run_timed codex-judge "$smoke_venv_dir/bin/python" tests/installed_provider_smoke.py codex-judge
+run_timed fm-advisory "$smoke_venv_dir/bin/python" tests/installed_provider_smoke.py fm-advisory
 run_timed package-quality "$smoke_venv_dir/bin/python" tests/installed_package_quality_smoke.py
 run_timed plugin-intake "$smoke_venv_dir/bin/python" tests/installed_plugin_intake_smoke.py
 run_timed plugin-presentation-without-images "$smoke_venv_dir/bin/python" tests/installed_plugin_presentation_smoke.py --without-images

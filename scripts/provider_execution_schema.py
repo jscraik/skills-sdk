@@ -37,158 +37,167 @@ def _reject_private_text_patterns(schema: dict[str, Any]) -> None:
             _reject_private_text_patterns(branch)
 
 
+_IDENTITY_FIELDS = {
+    "ProviderExecutionRequest": ("request_id", "scenario_set_id", "case_id", "package_safety_receipt_id"),
+    "ProviderExecutionResult": ("result_id", "request_id", "scenario_set_id", "case_id", "replay_of_result_id"),
+    "PackageCandidateIdentity": ("package_id",),
+    "ProviderExecutionBlocker": ("code",),
+    "ProviderExecutionError": ("code",),
+}
+_WITH_EVIDENCE_REFS = frozenset(
+    {
+        "ProviderExecutionRequest",
+        "ProviderExecutionResult",
+        "ProviderExecutionBlocker",
+        "ProviderExecutionError",
+    }
+)
+_SEMANTIC_VALIDATOR = "skills_sdk.core.schema_registry.SchemaRegistry.validate"
+_BLOCKER = "#/$defs/ProviderExecutionBlocker"
+_ERROR = "#/$defs/ProviderExecutionError"
+
+
 def _append_public_id_constraints(schema: dict[str, Any]) -> None:
-    title = schema.get("title")
-    properties = schema.get("properties", {})
-    fields: tuple[str, ...] = ()
-    if title == "ProviderExecutionRequest":
-        fields = ("request_id", "scenario_set_id", "case_id", "package_safety_receipt_id")
-    elif title == "ProviderExecutionResult":
-        fields = ("result_id", "request_id", "scenario_set_id", "case_id", "replay_of_result_id")
-    elif title == "PackageCandidateIdentity":
-        fields = ("package_id",)
-    for field in fields:
-        _reject_private_text_patterns(properties[field])
-    if title in {"ProviderExecutionBlocker", "ProviderExecutionError"}:
-        _reject_private_text_patterns(properties["code"])
-        _reject_private_text_patterns(properties["evidence_refs"]["items"])
-    elif title in {"ProviderExecutionRequest", "ProviderExecutionResult"}:
-        _reject_private_text_patterns(properties["evidence_refs"]["items"])
+    _protect_identity_fields(schema.get("title"), schema.get("properties", {}))
     for value in schema.values():
-        if isinstance(value, dict):
-            _append_public_id_constraints(value)
-        elif isinstance(value, list):
-            for item in value:
-                if isinstance(item, dict):
-                    _append_public_id_constraints(item)
+        _visit_schema_child(value)
 
 
-def _append_semantic_validator_metadata(schema: dict[str, Any], filename: str) -> None:
-    request_schema = filename == "provider-execution-request.v1.schema.json"
-    schema["x-skills-sdk-semantic-validator"] = {
-        "entrypoint": "skills_sdk.core.schema_registry.SchemaRegistry.validate",
-        "required_for": (
-            ["request status and blocker must agree"]
-            if request_schema
-            else [
-                "timestamps must be ordered",
-                "usage totals must match their components",
-                "a replay result cannot reference itself",
-            ]
-        ),
-        "external_inputs_required_for": (
-            [
-                "safety receipt identity, canonical digest, and candidate must match the supplied receipt",
-                "prepared requests require a reviewed_no_issue supplied safety receipt",
-            ]
-            if request_schema
-            else [
-                "request canonical digest and duplicated candidate, scenario, provider, and idempotency bindings must "
-                "match the supplied request",
-                "result start time cannot precede the supplied request preparation time",
-                "replay identity and canonical digest must match the supplied prior result",
-            ]
-        ),
+def _visit_schema_child(value: object) -> None:
+    if isinstance(value, dict):
+        _append_public_id_constraints(value)
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                _append_public_id_constraints(item)
+
+
+def _protect_identity_fields(title: str | None, properties: dict[str, Any]) -> None:
+    for field in _IDENTITY_FIELDS.get(title or "", ()):
+        _reject_private_text_patterns(properties[field])
+    if title in _WITH_EVIDENCE_REFS:
+        _reject_private_text_patterns(properties["evidence_refs"]["items"])
+
+
+def _request_semantics() -> dict[str, Any]:
+    return {
+        "entrypoint": _SEMANTIC_VALIDATOR,
+        "required_for": ["request status and blocker must agree"],
+        "external_inputs_required_for": [
+            "safety receipt identity, canonical digest, and candidate must match the supplied receipt",
+            "prepared requests require a reviewed_no_issue supplied safety receipt",
+        ],
+    }
+
+
+def _result_semantics() -> dict[str, Any]:
+    return {
+        "entrypoint": _SEMANTIC_VALIDATOR,
+        "required_for": [
+            "timestamps must be ordered",
+            "usage totals must match their components",
+            "a replay result cannot reference itself",
+        ],
+        "external_inputs_required_for": [
+            "request canonical digest and duplicated candidate, scenario, provider, and idempotency bindings must "
+            "match the supplied request",
+            "result start time cannot precede the supplied request preparation time",
+            "replay identity and canonical digest must match the supplied prior result",
+        ],
     }
 
 
 def append_provider_execution_constraints(schema: dict[str, Any], filename: str) -> None:
-    """Project state-dependent provider execution invariants."""
-
+    """Add public identifiers and state-dependent provider execution invariants."""
     _append_public_id_constraints(schema)
-    properties = schema["properties"]
-    properties["evidence_refs"]["uniqueItems"] = True
+    schema["properties"]["evidence_refs"]["uniqueItems"] = True
+    _unique_evidence_refs(schema, "ProviderExecutionBlocker")
     if filename == "provider-execution-request.v1.schema.json":
-        properties["prepared_at"]["pattern"] = _RFC3339_PATTERN
-        schema["$defs"]["ProviderExecutionBlocker"]["properties"]["evidence_refs"]["uniqueItems"] = True
-        schema["allOf"] = [
-            {
-                "if": {"properties": {"status": {"const": "prepared"}}, "required": ["status"]},
-                "then": {"properties": {"blocker": {"type": "null"}}},
-            },
-            {
-                "if": {"properties": {"status": {"const": "blocked"}}, "required": ["status"]},
-                "then": {
-                    "properties": {"blocker": {"$ref": "#/$defs/ProviderExecutionBlocker"}},
-                    "required": ["blocker"],
-                },
-            },
-        ]
+        _append_request_constraints(schema)
+        schema["x-skills-sdk-semantic-validator"] = _request_semantics()
     else:
-        properties["started_at"]["pattern"] = _RFC3339_PATTERN
-        properties["finished_at"]["pattern"] = _RFC3339_PATTERN
-        schema["$defs"]["ProviderExecutionBlocker"]["properties"]["evidence_refs"]["uniqueItems"] = True
-        schema["$defs"]["ProviderExecutionError"]["properties"]["evidence_refs"]["uniqueItems"] = True
-        schema["allOf"] = [
-            {
-                "if": {
-                    "properties": {"replay_of_result_id": {"type": "string"}},
-                    "required": ["replay_of_result_id"],
-                },
-                "then": {
-                    "properties": {"replay_of_result_sha256": {"type": "string"}},
-                    "required": ["replay_of_result_sha256"],
-                },
-            },
-            {
-                "if": {
-                    "properties": {"replay_of_result_sha256": {"type": "string"}},
-                    "required": ["replay_of_result_sha256"],
-                },
-                "then": {
-                    "properties": {"replay_of_result_id": {"type": "string"}},
-                    "required": ["replay_of_result_id"],
-                },
-            },
-            {
-                "if": {"properties": {"status": {"const": "completed"}}, "required": ["status"]},
-                "then": {
-                    "properties": {
-                        "output_sha256": {"type": "string"},
-                        "evidence_refs": {"minItems": 1},
-                        "blocker": {"type": "null"},
-                        "error": {"type": "null"},
-                    },
-                    "required": ["output_sha256", "evidence_refs"],
-                },
-            },
-            {
-                "if": {"properties": {"status": {"const": "failed"}}, "required": ["status"]},
-                "then": {
-                    "properties": {
-                        "output_sha256": {"type": "null"},
-                        "blocker": {"type": "null"},
-                        "error": {"$ref": "#/$defs/ProviderExecutionError"},
-                    },
-                    "required": ["error"],
-                },
-            },
-            {
-                "if": {"properties": {"status": {"const": "blocked"}}, "required": ["status"]},
-                "then": {
-                    "properties": {
-                        "output_sha256": {"type": "null"},
-                        "usage": {"type": "null"},
-                        "error": {"type": "null"},
-                        "blocker": {"$ref": "#/$defs/ProviderExecutionBlocker"},
-                    },
-                    "required": ["blocker"],
-                },
-            },
-            {
-                "if": {"properties": {"status": {"const": "indeterminate"}}, "required": ["status"]},
-                "then": {
-                    "properties": {
-                        "output_sha256": {"type": "null"},
-                        "usage": {"type": "null"},
-                        "blocker": {"type": "null"},
-                        "error": {"$ref": "#/$defs/ProviderExecutionError"},
-                    },
-                    "required": ["error"],
-                },
-            },
-        ]
-    _append_semantic_validator_metadata(schema, filename)
+        _append_result_constraints(schema)
+        schema["x-skills-sdk-semantic-validator"] = _result_semantics()
+
+
+def _unique_evidence_refs(schema: dict[str, Any], definition: str) -> None:
+    schema["$defs"][definition]["properties"]["evidence_refs"]["uniqueItems"] = True
+
+
+def _append_request_constraints(schema: dict[str, Any]) -> None:
+    schema["properties"]["prepared_at"]["pattern"] = _RFC3339_PATTERN
+    schema["allOf"] = [
+        _status_rule("prepared", {"blocker": {"type": "null"}}),
+        _status_rule("blocked", {"blocker": {"$ref": _BLOCKER}}, ("blocker",)),
+    ]
+
+
+def _append_result_constraints(schema: dict[str, Any]) -> None:
+    properties = schema["properties"]
+    properties["started_at"]["pattern"] = _RFC3339_PATTERN
+    properties["finished_at"]["pattern"] = _RFC3339_PATTERN
+    _unique_evidence_refs(schema, "ProviderExecutionError")
+    schema["allOf"] = [
+        _replay_binding_rule("replay_of_result_id", "replay_of_result_sha256"),
+        _replay_binding_rule("replay_of_result_sha256", "replay_of_result_id"),
+        *_result_state_rules(),
+    ]
+
+
+def _status_rule(status: str, properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
+    outcome: dict[str, Any] = {"properties": properties}
+    if required:
+        outcome["required"] = list(required)
+    return {
+        "if": {"properties": {"status": {"const": status}}, "required": ["status"]},
+        "then": outcome,
+    }
+
+
+def _replay_binding_rule(field: str, bound_field: str) -> dict[str, Any]:
+    return {
+        "if": {"properties": {field: {"type": "string"}}, "required": [field]},
+        "then": {"properties": {bound_field: {"type": "string"}}, "required": [bound_field]},
+    }
+
+
+def _result_state_rules() -> list[dict[str, Any]]:
+    return [
+        _status_rule("completed", _completed_result(), ("output_sha256", "evidence_refs")),
+        _status_rule("failed", _failed_result(), ("error",)),
+        _status_rule("blocked", _blocked_result(), ("blocker",)),
+        _status_rule("indeterminate", _indeterminate_result(), ("error",)),
+    ]
+
+
+def _completed_result() -> dict[str, Any]:
+    return {
+        "output_sha256": {"type": "string"},
+        "evidence_refs": {"minItems": 1},
+        "blocker": {"type": "null"},
+        "error": {"type": "null"},
+    }
+
+
+def _failed_result() -> dict[str, Any]:
+    return {
+        "output_sha256": {"type": "null"},
+        "blocker": {"type": "null"},
+        "error": {"$ref": _ERROR},
+    }
+
+
+def _blocked_result() -> dict[str, Any]:
+    return {
+        "output_sha256": {"type": "null"},
+        "usage": {"type": "null"},
+        "error": {"type": "null"},
+        "blocker": {"$ref": _BLOCKER},
+    }
+
+
+def _indeterminate_result() -> dict[str, Any]:
+    return {**_failed_result(), "usage": {"type": "null"}}
 
 
 __all__ = ["append_provider_execution_constraints"]

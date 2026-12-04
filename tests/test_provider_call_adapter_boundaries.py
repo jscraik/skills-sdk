@@ -24,44 +24,42 @@ from skills_sdk.providers import (
 from tests.test_provider_call import FakeAdapter, FakeClock, _provider_request, _run
 
 
+class _SelectedModeAdapter:
+    def __init__(self, base: FakeAdapter) -> None:
+        self.base = base
+        self.descriptor = base.descriptor
+        self.clock = base.clock
+
+    async def cleanup(self) -> None:
+        self.base.cleanup_calls += 1
+
+
+class _CompleteOnlyAdapter(_SelectedModeAdapter):
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
+        return ProviderAdapterComplete("answer", ("evidence/output.json",))
+
+
+class _StreamOnlyAdapter(_SelectedModeAdapter):
+    async def _events(self) -> AsyncIterator[ProviderAdapterStreamItem]:
+        yield ProviderAdapterTerminal(("evidence/output.json",))
+
+    async def stream(
+        self, request: ProviderExecutionRequest, input_payload: object
+    ) -> AsyncIterator[ProviderAdapterStreamItem]:
+        return self._events()
+
+
 def test_selected_complete_mode_does_not_require_stream_member() -> None:
     request = _provider_request(None)
     base = FakeAdapter(request)
-
-    class CompleteOnlyAdapter:
-        descriptor = base.descriptor
-        clock = base.clock
-
-        async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
-            return ProviderAdapterComplete("answer", ("evidence/output.json",))
-
-        async def cleanup(self) -> None:
-            base.cleanup_calls += 1
-
-    assert _run(request, None, cast(object, CompleteOnlyAdapter())).complete_text == "answer"
+    assert _run(request, None, cast(object, _CompleteOnlyAdapter(base))).complete_text == "answer"
     assert base.cleanup_calls == 1
 
 
 def test_selected_stream_mode_does_not_require_complete_member() -> None:
     request = _provider_request(None)
     base = FakeAdapter(request, mode="stream")
-
-    class StreamOnlyAdapter:
-        descriptor = base.descriptor
-        clock = base.clock
-
-        async def _events(self) -> AsyncIterator[ProviderAdapterStreamItem]:
-            yield ProviderAdapterTerminal(("evidence/output.json",))
-
-        async def stream(
-            self, request: ProviderExecutionRequest, input_payload: object
-        ) -> AsyncIterator[ProviderAdapterStreamItem]:
-            return self._events()
-
-        async def cleanup(self) -> None:
-            base.cleanup_calls += 1
-
-    assert _run(request, None, cast(object, StreamOnlyAdapter())).public_result.status == "completed"
+    assert _run(request, None, cast(object, _StreamOnlyAdapter(base))).public_result.status == "completed"
     assert base.cleanup_calls == 1
 
 
@@ -79,44 +77,47 @@ def test_adapter_clock_members_are_not_used(member: str) -> None:
     assert asyncio.run(execute_provider_call(request, None, adapter, clock=FakeClock())).complete_text == "answer"
 
 
+class _StatefulClockAdapter(FakeAdapter):
+    def __init__(self, request: ProviderExecutionRequest, fallback: FakeClock) -> None:
+        self.fallback = fallback
+        self.reads = 0
+        super().__init__(request)
+
+    @property
+    def clock(self) -> FakeClock:
+        self.reads += 1
+        if self.reads > 1:
+            raise KeyError("PRIVATE_SECOND_CLOCK")
+        return self.fallback
+
+    @clock.setter
+    def clock(self, value: FakeClock) -> None:
+        pass
+
+
 def test_adapter_clock_property_is_never_read() -> None:
     request = _provider_request(None)
-    adapter = FakeAdapter(request)
-    reads = 0
-    clock = adapter.clock
-
-    class StatefulClockAdapter(FakeAdapter):
-        @property
-        def clock(self) -> FakeClock:
-            nonlocal reads
-            reads += 1
-            if reads > 1:
-                raise KeyError("PRIVATE_SECOND_CLOCK")
-            return clock
-
-        @clock.setter
-        def clock(self, value: FakeClock) -> None:
-            pass
-
-    adapter = StatefulClockAdapter(request)
+    clock = FakeAdapter(request).clock
+    adapter = _StatefulClockAdapter(request, clock)
     outcome = asyncio.run(execute_provider_call(request, None, adapter, clock=clock))
     assert outcome.complete_text == "answer"
-    assert reads == 0
+    assert adapter.reads == 0
+
+
+class _BypassClock(FakeClock):
+    async def wait_for(self, awaitable: Awaitable[object], timeout_seconds: float) -> object:
+        return await awaitable
+
+
+class _StalledAdapter(FakeAdapter):
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
 
 
 def test_adapter_cannot_bypass_sdk_owned_deadline() -> None:
     request = _provider_request(None)
-
-    class BypassClock(FakeClock):
-        async def wait_for(self, awaitable: Awaitable[object], timeout_seconds: float) -> object:
-            return await awaitable
-
-    class StalledAdapter(FakeAdapter):
-        async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
-            await asyncio.Event().wait()
-            raise AssertionError("unreachable")
-
-    adapter = StalledAdapter(request, clock=BypassClock())
+    adapter = _StalledAdapter(request, clock=_BypassClock())
     outcome = asyncio.run(
         execute_provider_call(request, None, adapter, limits=ProviderCallLimits(overall_seconds=0.01))
     )
@@ -184,6 +185,15 @@ def test_adapter_evidence_metadata_limits_precede_receipt_validation(
     evidence_refs: tuple[str, ...],
 ) -> None:
     request = _provider_request(None)
+    adapter = _evidence_adapter(request, mode, evidence_refs)
+    with pytest.raises(ContractError, match="provider_metadata_too_large"):
+        _run(request, None, adapter)
+    assert adapter.cleanup_calls == 1
+
+
+def _evidence_adapter(
+    request: ProviderExecutionRequest, mode: Literal["complete", "stream", "failure"], evidence_refs: tuple[str, ...]
+) -> FakeAdapter:
     adapter = FakeAdapter(request, mode="stream" if mode == "stream" else "complete")
     if mode == "complete":
         adapter.complete_value = ProviderAdapterComplete("answer", evidence_refs)
@@ -191,15 +201,9 @@ def test_adapter_evidence_metadata_limits_precede_receipt_validation(
         adapter.stream_values = [ProviderAdapterTerminal(evidence_refs)]
     else:
         adapter.complete_value = ProviderAdapterFailure(
-            code="provider_failed",
-            category="provider",
-            retryable=False,
-            evidence_refs=evidence_refs,
+            code="provider_failed", category="provider", retryable=False, evidence_refs=evidence_refs
         )
-
-    with pytest.raises(ContractError, match="provider_metadata_too_large"):
-        _run(request, None, adapter)
-    assert adapter.cleanup_calls == 1
+    return adapter
 
 
 @pytest.mark.parametrize("mode", ["complete", "stream"])
@@ -209,18 +213,12 @@ def test_oversized_nested_adapter_metadata_is_rejected_before_serialization(
     field_name: Literal["usage", "cost"],
 ) -> None:
     request = _provider_request(None)
-    usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    usage, cost = _fixture_cost_and_usage()
     if field_name == "usage":
         usage = usage.model_copy(update={"unit_kind": "x" * 4097})
     else:
         cost = cost.model_copy(update={"amount": "1" * 4097})
-    adapter = FakeAdapter(request, mode=mode)
-    if mode == "complete":
-        adapter.complete_value = ProviderAdapterComplete("answer", ("evidence/output.json",), usage=usage, cost=cost)
-    else:
-        adapter.stream_values = [ProviderAdapterTerminal(("evidence/output.json",), usage=usage, cost=cost)]
-
+    adapter = _adapter_with_metadata(request, mode, usage, cost)
     with pytest.raises(ContractError, match="provider_metadata_too_large"):
         _run(request, None, adapter)
     assert adapter.cleanup_calls == 1
@@ -244,15 +242,9 @@ def test_missing_forged_metadata_fields_are_contract_errors(
     mode: Literal["complete", "stream"], field_name: Literal["usage", "cost"], missing: str
 ) -> None:
     request = _provider_request(None)
-    usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    usage, cost = _fixture_cost_and_usage()
     object.__delattr__(usage if field_name == "usage" else cost, missing)
-    adapter = FakeAdapter(request, mode=mode)
-    if mode == "complete":
-        adapter.complete_value = ProviderAdapterComplete("answer", ("evidence/output.json",), usage=usage, cost=cost)
-    else:
-        adapter.stream_values = [ProviderAdapterTerminal(("evidence/output.json",), usage=usage, cost=cost)]
-
+    adapter = _adapter_with_metadata(request, mode, usage, cost)
     with pytest.raises(ContractError, match="invalid_provider_event") as error:
         _run(request, None, adapter)
     assert error.value.__cause__ is None
@@ -281,21 +273,35 @@ def test_unserializable_forged_adapter_evidence_is_redacted(
     mode: Literal["complete", "stream"], field_name: Literal["usage", "cost"]
 ) -> None:
     request = _provider_request(None)
-    usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    usage, cost = _fixture_cost_and_usage()
     if field_name == "usage":
         usage = usage.model_copy(update={"total_units": object()})
     else:
         cost = cost.model_copy(update={"amount": object()})
-    adapter = FakeAdapter(request, mode=mode)
-    terminal = ProviderAdapterComplete("answer", ("evidence/output.json",), usage=usage, cost=cost)
-    if mode == "complete":
-        adapter.complete_value = terminal
-    else:
-        adapter.stream_values = [ProviderAdapterTerminal(("evidence/output.json",), usage=usage, cost=cost)]
+    adapter = _adapter_with_metadata(request, mode, usage, cost)
     with pytest.raises(ContractError, match="invalid_provider_event") as error:
         _run(request, None, adapter)
-    formatted = "".join(traceback.format_exception(error.value))
-    assert "object at 0x" not in formatted
+    assert "object at 0x" not in "".join(traceback.format_exception(error.value))
     assert error.value.__cause__ is None
     assert adapter.cleanup_calls == 1
+
+
+def _fixture_cost_and_usage() -> tuple[ProviderUsageMetadata, ProviderCostObservation]:
+    usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
+    cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    return usage, cost
+
+
+def _adapter_with_metadata(
+    request: ProviderExecutionRequest,
+    mode: Literal["complete", "stream"],
+    usage: ProviderUsageMetadata,
+    cost: ProviderCostObservation,
+) -> FakeAdapter:
+    adapter = FakeAdapter(request, mode=mode)
+    refs = ("evidence/output.json",)
+    if mode == "complete":
+        adapter.complete_value = ProviderAdapterComplete("answer", refs, usage=usage, cost=cost)
+    else:
+        adapter.stream_values = [ProviderAdapterTerminal(refs, usage=usage, cost=cost)]
+    return adapter

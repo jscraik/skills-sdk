@@ -14,11 +14,22 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+from skills_sdk.models.plugin_presentation import PresentationFormat
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 _NAMESPACE = "http://www.w3.org/2000/svg"
-_EXTENSIONS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".svg": "svg"}
+_EXTENSIONS: dict[str, PresentationFormat] = {
+    ".png": "png",
+    ".jpg": "jpeg",
+    ".jpeg": "jpeg",
+    ".webp": "webp",
+    ".svg": "svg",
+}
 _TAGS = frozenset({"svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "title", "desc"})
 _ATTRIBUTES = frozenset(
     {
@@ -67,72 +78,122 @@ def _dimension(value: str) -> float:
     return number
 
 
-def _square(width: float, height: float, *, raster: bool = False) -> None:
+def _square(width: float, height: float) -> None:
     if not math.isfinite(width) or not math.isfinite(height) or width != height or width < 48:
         raise ValueError("image requires square dimensions of at least 48")
-    if raster and width > 4096:
-        raise ValueError("raster dimensions exceed 4096")
 
 
 def _svg_dimensions(attributes: dict[str, str]) -> tuple[float, float]:
     width, height = attributes.get("width"), attributes.get("height")
-    box = attributes.get("viewBox")
-    bounds: tuple[float, ...] | None = None
-    if box is not None:
-        parts = re.split(r"[\s,]+", box.strip())
-        if len(parts) != 4 or any(re.fullmatch(_NUMBER, item) is None for item in parts):
-            raise ValueError("SVG viewBox requires four finite numeric values")
-        bounds = tuple(float(item) for item in parts)
-        if any(not math.isfinite(item) for item in bounds) or bounds[2] <= 0 or bounds[2] != bounds[3]:
-            raise ValueError("SVG viewBox requires finite square bounds")
-    if width is not None or height is not None:
-        if width is None or height is None:
-            raise ValueError("SVG requires paired dimensions")
-        dimensions = _dimension(width), _dimension(height)
-    elif bounds is not None:
-        dimensions = bounds[2], bounds[3]
-    else:
-        raise ValueError("SVG requires numeric dimensions or square viewBox")
+    bounds = _viewbox_dimensions(attributes.get("viewBox"))
+    dimensions = _choose_svg_dimensions(width, height, bounds)
     _square(*dimensions)
     return dimensions
+
+
+def _viewbox_dimensions(box: str | None) -> tuple[float, float] | None:
+    if box is None:
+        return None
+    parts = re.split(r"[\s,]+", box.strip())
+    if len(parts) != 4 or not all(map(_is_number, parts)):
+        raise ValueError("SVG viewBox requires four finite numeric values")
+    return _square_viewbox_bounds(tuple(map(float, parts)))
+
+
+def _is_number(value: str) -> bool:
+    return re.fullmatch(_NUMBER, value) is not None
+
+
+def _square_viewbox_bounds(bounds: tuple[float, ...]) -> tuple[float, float]:
+    width, height = bounds[2:]
+    if not all(map(math.isfinite, bounds)) or width <= 0 or width != height:
+        raise ValueError("SVG viewBox requires finite square bounds")
+    return width, height
+
+
+def _choose_svg_dimensions(
+    width: str | None, height: str | None, bounds: tuple[float, float] | None
+) -> tuple[float, float]:
+    if width is None and height is None:
+        if bounds is None:
+            raise ValueError("SVG requires numeric dimensions or square viewBox")
+        return bounds
+    return _paired_svg_dimensions(width, height)
+
+
+def _paired_svg_dimensions(width: str | None, height: str | None) -> tuple[float, float]:
+    if width is None or height is None:
+        raise ValueError("SVG requires paired dimensions")
+    return _dimension(width), _dimension(height)
 
 
 def _svg_element(element: ET.Element) -> None:
     if not isinstance(element.tag, str) or not element.tag.startswith("{" + _NAMESPACE + "}"):
         raise ValueError("SVG requires its standard namespace")
-    tag = element.tag.split("}", 1)[1]
-    if tag not in _TAGS or any(key not in _ATTRIBUTES for key in element.attrib):
+    _validate_svg_attributes(element.tag.split("}", 1)[1], element.attrib)
+
+
+def _validate_svg_attributes(tag: str, attributes: dict[str, str]) -> None:
+    if tag not in _TAGS or not _ATTRIBUTES.issuperset(attributes):
         raise ValueError("SVG contains unsupported active or complex content")
-    for key, value in element.attrib.items():
-        if "url" in value.casefold() or "\\" in value or ":" in value:
-            raise ValueError("SVG linked resources are unsupported")
-        if key in {"fill", "stroke"} and re.fullmatch(r"(?:#[0-9A-Fa-f]{3,8}|[A-Za-z]+)", value) is None:
-            raise ValueError("SVG paint requires a plain colour")
+    for key, value in attributes.items():
+        _validate_svg_attribute(key, value)
 
 
-def _inspect_svg(payload: bytes) -> tuple[str, float, float]:
+def _validate_svg_attribute(key: str, value: str) -> None:
+    if _has_link(value):
+        raise ValueError("SVG linked resources are unsupported")
+    if key in {"fill", "stroke"} and re.fullmatch(r"(?:#[0-9A-Fa-f]{3,8}|[A-Za-z]+)", value) is None:
+        raise ValueError("SVG paint requires a plain colour")
+
+
+def _has_link(value: str) -> bool:
+    return "url" in value.casefold() or "\\" in value or ":" in value
+
+
+def _svg_text(payload: bytes) -> str:
+    text = payload.decode("utf-8-sig")
+    text = re.sub(r"^\s*<\?xml\s+[^?]*\?>", "", text, count=1)
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)|<\?", text, flags=re.IGNORECASE):
+        raise ValueError("SVG declarations and processing instructions are unsupported")
+    return text
+
+
+def _svg_root(text: str) -> ET.Element:
+    depth, count, root = 0, 0, None
+    for event, element in ET.iterparse(io.StringIO(text), events=("start", "end")):
+        if event == "end":
+            depth -= 1
+            continue
+        depth += 1
+        count += 1
+        _check_svg_bounds(element, depth, count)
+        _svg_element(element)
+        if root is None:
+            root = element
+    return _require_svg_root(root)
+
+
+def _check_svg_bounds(element: ET.Element, depth: int, count: int) -> None:
+    if depth > 32 or count > 2048 or len(element.attrib) > 64:
+        raise ValueError("SVG exceeds structural bounds")
+
+
+def _require_svg_root(root: ET.Element | None) -> ET.Element:
+    if root is None or root.tag != "{" + _NAMESPACE + "}svg":
+        raise ValueError("SVG requires a namespaced svg root")
+    return root
+
+
+def _inspect_svg(payload: bytes) -> tuple[Literal["svg"], float, float]:
     try:
-        text = payload.decode("utf-8-sig")
-        text = re.sub(r"^\s*<\?xml\s+[^?]*\?>", "", text, count=1)
-        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)|<\?", text, flags=re.IGNORECASE):
-            raise ValueError("SVG declarations and processing instructions are unsupported")
-        depth, count, root = 0, 0, None
-        for event, element in ET.iterparse(io.StringIO(text), events=("start", "end")):
-            if event == "start":
-                depth += 1
-                count += 1
-                if depth > 32 or count > 2048 or len(element.attrib) > 64:
-                    raise ValueError("SVG exceeds structural bounds")
-                _svg_element(element)
-                if root is None:
-                    root = element
-            else:
-                depth -= 1
-        if root is None or root.tag != "{" + _NAMESPACE + "}svg":
-            raise ValueError("SVG requires a namespaced svg root")
+        root = _svg_root(_svg_text(payload))
         return "svg", *_svg_dimensions(root.attrib)
     except (UnicodeError, ET.ParseError, OverflowError, ValueError):
         raise ValueError("SVG must satisfy bounded static image requirements") from None
+
+
+_RASTER_FORMATS = ["PNG", "JPEG", "WEBP"]
 
 
 def _inspect_raster(payload: bytes, kind: Literal["icon", "screenshot"]) -> tuple[str, float, float]:
@@ -141,45 +202,70 @@ def _inspect_raster(payload: bytes, kind: Literal["icon", "screenshot"]) -> tupl
     try:
         if ImageFile.LOAD_TRUNCATED_IMAGES is not False:
             raise ValueError("complete decoding cannot use permissive truncation settings")
-        with Image.open(io.BytesIO(payload), formats=["PNG", "JPEG", "WEBP"]) as image:
-            image_format = str(image.format).lower()
-            width, height = image.size
-            if kind == "icon":
-                _square(float(width), float(height), raster=True)
-            elif not (1 <= width <= 4096 and 1 <= height <= 4096):
-                raise ValueError("screenshot dimensions require one through 4096 pixels")
-            if getattr(image, "is_animated", False) or getattr(image, "n_frames", 1) != 1:
-                raise ValueError("animated images are unsupported")
-            image.verify()
-        with Image.open(io.BytesIO(payload), formats=["PNG", "JPEG", "WEBP"]) as decoded:
-            decoded.load()
-            if decoded.size != (width, height) or str(decoded.format).lower() != image_format:
-                raise ValueError("raster decoding changed its identity")
+        with Image.open(io.BytesIO(payload), formats=_RASTER_FORMATS) as image:
+            image_format, width, height = _verify_raster(image, kind)
+        with Image.open(io.BytesIO(payload), formats=_RASTER_FORMATS) as decoded:
+            _verify_decoded_identity(decoded, image_format, (width, height))
         return image_format, float(width), float(height)
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise ValueError("raster must satisfy complete static image decoding requirements") from None
 
 
-def inspect_plugin_image(
-    path: str,
-    payload: bytes,
-    *,
-    kind: Literal["icon", "screenshot"] = "icon",
-) -> tuple[str, float, float]:
-    """Inspect a named profile; paths select formats only and are never opened."""
-    if type(kind) is not str or kind not in {"icon", "screenshot"}:
-        raise ValueError("image inspection kind must be icon or screenshot")
-    if type(path) is not str or type(payload) is not bytes or not payload or len(payload) > MAX_IMAGE_BYTES:
-        raise ValueError("image bytes must be nonempty and within five MiB")
+def _verify_raster(image: Image.Image, kind: Literal["icon", "screenshot"]) -> tuple[str, int, int]:
+    image_format = str(image.format).lower()
+    width, height = image.size
+    _validate_raster_dimensions(width, height, kind)
+    if getattr(image, "is_animated", False) or getattr(image, "n_frames", 1) != 1:
+        raise ValueError("animated images are unsupported")
+    image.verify()
+    return image_format, width, height
+
+
+def _validate_raster_dimensions(width: int, height: int, kind: Literal["icon", "screenshot"]) -> None:
+    if kind == "icon":
+        _square(float(width), float(height))
+        if width > 4096:
+            raise ValueError("raster dimensions exceed 4096")
+    elif not (1 <= width <= 4096 and 1 <= height <= 4096):
+        raise ValueError("screenshot dimensions require one through 4096 pixels")
+
+
+def _verify_decoded_identity(image: Image.Image, image_format: str, dimensions: tuple[int, int]) -> None:
+    image.load()
+    if image.size != dimensions or str(image.format).lower() != image_format:
+        raise ValueError("raster decoding changed its identity")
+
+
+def _expected_format(path: str, kind: Literal["icon", "screenshot"]) -> PresentationFormat:
     expected = _EXTENSIONS.get(PurePosixPath(path).suffix.lower())
     if expected is None:
         raise ValueError("image extension is unsupported")
     if kind == "screenshot" and expected == "svg":
         raise ValueError("SVG screenshots require a separate rendering route")
-    result = _inspect_svg(payload) if expected == "svg" else _inspect_raster(payload, kind)
-    if result[0] != expected:
+    return expected
+
+
+def _check_named_payload(path: str, payload: bytes) -> None:
+    if type(path) is not str or type(payload) is not bytes or not payload or len(payload) > MAX_IMAGE_BYTES:
+        raise ValueError("image bytes must be nonempty and within five MiB")
+
+
+def _validate_kind(kind: object) -> None:
+    if type(kind) is not str or kind not in {"icon", "screenshot"}:
+        raise ValueError("image inspection kind must be icon or screenshot")
+
+
+def inspect_plugin_image(
+    path: str, payload: bytes, *, kind: Literal["icon", "screenshot"] = "icon"
+) -> tuple[PresentationFormat, float, float]:
+    """Inspect a named profile using only the supplied bytes."""
+    _validate_kind(kind)
+    _check_named_payload(path, payload)
+    expected = _expected_format(path, kind)
+    image_format, width, height = _inspect_svg(payload) if expected == "svg" else _inspect_raster(payload, kind)
+    if image_format != expected:
         raise ValueError("image extension must match decoded format")
-    return result
+    return expected, width, height
 
 
 __all__ = ["inspect_plugin_image"]

@@ -29,14 +29,7 @@ def _template() -> str:
 def _filled_body() -> str:
     validator = _load_validator()
     body = _template().replace("- [ ]", "- [x]")
-    body = validator.FIELD_LINE_RE.sub(
-        lambda match: (
-            match.group(0)
-            if match.group("label") == "Command" or match.group("value").strip()
-            else f"- {match.group('label')}: repo-relative evidence"
-        ),
-        body,
-    )
+    body = validator.FIELD_LINE_RE.sub(_fill_field, body)
     return body.replace(
         "- Regression coverage: repo-relative evidence",
         "- Regression coverage: focused contract proof\n"
@@ -44,6 +37,13 @@ def _filled_body() -> str:
         "- Command: `bash scripts/validate-repository.sh` -> pass",
         1,
     )
+
+
+def _fill_field(match: re.Match[str]) -> str:
+    label = match.group("label")
+    if label == "Command" or match.group("value").strip():
+        return match.group(0)
+    return f"- {label}: repo-relative evidence"
 
 
 def test_accepts_filled_sdk_template() -> None:

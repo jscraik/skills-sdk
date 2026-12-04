@@ -12,6 +12,7 @@ from skills_sdk import (
     EvaluationReceiptV2,
     ProviderIdentity,
     ProviderIdentityV2,
+    ScenarioCaseResultV2,
     ScenarioCaseV2,
     ScenarioObservationV2,
     ScenarioSetV2,
@@ -73,21 +74,15 @@ def _scorer() -> ScorerProfile:
 
 
 def _scenario_v2(*, expected_digest: str | None = "b" * 64) -> ScenarioSetV2:
-    return ScenarioSetV2(
-        candidate=_candidate(),
-        scenario_set_id="compatibility-v2",
-        release=False,
-        cases=(
-            ScenarioCaseV2(
-                case_id="exact",
-                category="boundary",
-                prompt="Compare only the externally supplied output digest.",
-                expected_signals=("digest supplied",),
-                oracle="exact_match",
-                expected_output_sha256=expected_digest,
-            ),
-        ),
+    exact = ScenarioCaseV2(
+        case_id="exact",
+        category="boundary",
+        prompt="Compare only the externally supplied output digest.",
+        expected_signals=("digest supplied",),
+        oracle="exact_match",
+        expected_output_sha256=expected_digest,
     )
+    return ScenarioSetV2(candidate=_candidate(), scenario_set_id="compatibility-v2", release=False, cases=(exact,))
 
 
 def _observations_v2(
@@ -118,30 +113,8 @@ def test_v1_generated_schema_bytes_are_unchanged() -> None:
 
 
 def test_v1_exact_match_semantics_remain_unsupported() -> None:
-    scenario_set = ScenarioSet(
-        candidate=_candidate(),
-        scenario_set_id="compatibility-v1",
-        release=False,
-        cases=(
-            ScenarioCase(
-                case_id="exact",
-                category="boundary",
-                prompt="Retain v1 semantics.",
-                expected_signals=("unchanged",),
-                oracle="exact_match",
-            ),
-        ),
-    )
-    observation = ScenarioObservation(
-        candidate=scenario_set.candidate,
-        scenario_set_id=scenario_set.scenario_set_id,
-        case_id="exact",
-        status="completed",
-        output_sha256="b" * 64,
-        runner_id="external-runner",
-        runner_version_or_digest="v1",
-    )
-
+    scenario_set = _v1_exact_match_scenario()
+    observation = _v1_exact_observation(scenario_set)
     receipt = evaluate_scenario_set(scenario_set, (observation,), scorer=_scorer())
 
     assert receipt.status == "blocked"
@@ -150,6 +123,29 @@ def test_v1_exact_match_semantics_remain_unsupported() -> None:
     generic = parse_receipt(receipt.model_dump(mode="json"))
     assert generic.status == "blocked"
     assert generic.candidate == CandidateIdentity("synthetic-skill", "1" * 40, "a" * 64)
+
+
+def _v1_exact_match_scenario() -> ScenarioSet:
+    case = ScenarioCase(
+        case_id="exact",
+        category="boundary",
+        prompt="Retain v1 semantics.",
+        expected_signals=("unchanged",),
+        oracle="exact_match",
+    )
+    return ScenarioSet(candidate=_candidate(), scenario_set_id="compatibility-v1", release=False, cases=(case,))
+
+
+def _v1_exact_observation(scenario_set: ScenarioSet) -> ScenarioObservation:
+    return ScenarioObservation(
+        candidate=scenario_set.candidate,
+        scenario_set_id=scenario_set.scenario_set_id,
+        case_id="exact",
+        status="completed",
+        output_sha256="b" * 64,
+        runner_id="external-runner",
+        runner_version_or_digest="v1",
+    )
 
 
 def test_v1_models_do_not_accept_v2_provider_or_digest_fields() -> None:
@@ -364,14 +360,7 @@ def test_provider_bearing_v2_contracts_reject_v1_identity(
     schema_name: str,
     model_name: str,
 ) -> None:
-    scenario_set = _scenario_v2()
-    receipt = evaluate_scenario_set_v2(scenario_set, _observations_v2(scenario_set), scorer=_scorer())
-    models = {
-        "observation": _observations_v2(scenario_set)[0],
-        "case_result": receipt.case_results[0],
-        "receipt": receipt,
-    }
-    model = models[model_name]
+    model = _provider_bearing_model(model_name)
     payload = model.model_dump(mode="json")
     payload["provider"]["schema_version"] = "provider-identity/v1"
 
@@ -381,6 +370,13 @@ def test_provider_bearing_v2_contracts_reject_v1_identity(
         SchemaRegistry().validate(schema_name, payload)
     schema = SchemaRegistry().load(schema_name)
     assert list(Draft202012Validator(schema).iter_errors(payload))
+
+
+def _provider_bearing_model(model_name: str) -> ScenarioObservationV2 | ScenarioCaseResultV2 | EvaluationReceiptV2:
+    scenario_set = _scenario_v2()
+    observations = _observations_v2(scenario_set)
+    receipt = evaluate_scenario_set_v2(scenario_set, observations, scorer=_scorer())
+    return {"observation": observations[0], "case_result": receipt.case_results[0], "receipt": receipt}[model_name]
 
 
 def test_generic_receipt_parser_rejects_provider_v1_inside_evaluation_v2() -> None:
