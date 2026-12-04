@@ -21,8 +21,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_external_read
 def test_default_developer_environment_keeps_parser_dependency() -> None:
     project = tomllib.loads((SCRIPT.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
     groups = project["dependency-groups"]
-    assert "markdown-it-py==4.2.0" in groups["dev"]
-    assert groups["readiness-integration"] == ["markdown-it-py==4.2.0"]
+    assert "markdown-it-py==4.3.0" in groups["dev"]
+    assert groups["readiness-integration"] == ["markdown-it-py==4.3.0"]
 
 
 def _sha(path: Path) -> str:
