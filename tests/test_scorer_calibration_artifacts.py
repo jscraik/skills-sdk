@@ -181,6 +181,23 @@ def test_bundle_scorer_identity_must_match_candidate_declaration(tmp_path: Path)
     assert "scorer_identity_mismatch" in _codes(blocked)
 
 
+@pytest.mark.parametrize("invalid_version", [None, "   ", 7], ids=["missing", "blank", "numeric"])
+def test_bundle_prompt_version_must_be_nonempty_text(tmp_path: Path, invalid_version: object) -> None:
+    package = _package(tmp_path)
+    manifest_path = package / "references" / "scorer-calibration" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if invalid_version is None:
+        del manifest["prompt_version"]
+    else:
+        manifest["prompt_version"] = invalid_version
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    blocked = assess_scorer_calibration(package, source_revision=_REVISION_1)
+    assert blocked.status == "blocked"
+    assert "prompt_version_present" in _codes(blocked)
+    _bundle(package)
+    assert assess_scorer_calibration(package, source_revision=_REVISION_2).status == "pass"
+
+
 def test_bundle_threshold_must_match_candidate_declaration(tmp_path: Path) -> None:
     package = _package(tmp_path)
     manifest_path = package / "references" / "scorer-calibration" / "manifest.json"

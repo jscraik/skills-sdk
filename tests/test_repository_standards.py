@@ -71,8 +71,12 @@ def test_python_module_size_bounds(tmp_path: Path, line_count: int, passes: bool
     [
         ("__init__.py", '"""Package marker."""\n', True),
         ("exports.py", 'from pathlib import Path\n__all__ = ["Path"]\n', True),
+        ("exports.py", '"""Forward Path."""\nfrom pathlib import Path\n__all__ = ("Path",)\n', True),
         ("__init__.py", "value = 1\n", False),
         ("exports.py", "from pathlib import Path\n__all__ = make_exports()\n", False),
+        ("exports.py", 'from pathlib import Path\n__all__: list[str] = ["Path"]\n', False),
+        ("exports.py", "from pathlib import Path\n__all__ = []\n", False),
+        ("exports.py", 'from pathlib import Path\n__all__ = ["Path", "Path"]\n', False),
         ("exports.py", 'from pathlib import Path\n__all__ = ["Unbound"]\n', False),
         ("exports.py", 'from pathlib import Path\n__all__ = ["Path"]\n' + "\n" * 499, False),
     ],

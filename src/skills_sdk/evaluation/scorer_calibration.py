@@ -77,7 +77,7 @@ def _manifest_header_findings(manifest: Mapping[str, object]) -> list[ScenarioQu
 def _manifest_identity_findings(manifest: Mapping[str, object]) -> list[ScenarioQualityFinding]:
     return [
         _finding(f"{field}_present", f"{field} must be non-empty text")
-        for field in ("scorer_id", "scorer_version_or_digest")
+        for field in ("scorer_id", "scorer_version_or_digest", "prompt_version")
         if not _text(manifest.get(field))
     ]
 

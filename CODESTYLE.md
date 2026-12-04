@@ -19,8 +19,10 @@ runtime policy are not dependencies of this SDK.
 - Limit control-flow nesting to three levels and cyclomatic complexity to five
   per function or method. An `elif` stays at the level of its `if`.
 - Keep Python files between 150 and 500 physical lines, inclusive. Empty or
-  docstring-only `__init__.py` files and modules containing only imports and a
-  literal `__all__` may be shorter.
+  docstring-only `__init__.py` files may be shorter. A re-export module may
+  also be shorter if it contains only an optional docstring, imports, and a
+  final unannotated `__all__` assignment to a nonempty literal list or tuple
+  of distinct imported names.
 - Avoid mutable global state, broad exception handlers, hidden I/O, and
   nondeterministic identity generation in core code.
 
