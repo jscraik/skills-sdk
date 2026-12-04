@@ -10,9 +10,12 @@ From the checkout root, use the tracked synthetic fixture. The two Git checks
 ensure the fixture starts and ends clean, including any ignored files.
 
 ```bash
-test -z "$(git status --porcelain --ignored -- tests/fixtures/synthetic-skill)" &&
-  MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen skills-sdk validate tests/fixtures/synthetic-skill --source-revision "$(git rev-parse HEAD)" --json --robot &&
-  test -z "$(git status --porcelain --ignored -- tests/fixtures/synthetic-skill)" &&
+fixture_status="$(git status --porcelain --ignored --untracked-files=all -- tests/fixtures/synthetic-skill)" &&
+  test -z "$fixture_status" &&
+  source_revision="$(git rev-parse HEAD)" &&
+  MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen skills-sdk validate tests/fixtures/synthetic-skill --source-revision "$source_revision" --json --robot &&
+  fixture_status="$(git status --porcelain --ignored --untracked-files=all -- tests/fixtures/synthetic-skill)" &&
+  test -z "$fixture_status" &&
   echo "validation passed; fixture unchanged"
 ```
 
