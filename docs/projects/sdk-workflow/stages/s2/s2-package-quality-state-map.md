@@ -8,6 +8,8 @@ composed checks below. The current composition supports skill-only
 plugins for create or external-check intent, using supplied content review.
 For a standalone skill or a skill update with a baseline, use
 [`check-quality`](../../../../cli.md#explicit-local-quality-workflow).
+The [Stage 2 algorithm](ALGORITHM.md) gives the decision order for both routes
+and a worked example of a blocker and retry.
 
 Arrows name an event and its guard. **Planned** marks the additional
 managed release preparation that follows local quality. A blocker ends the
