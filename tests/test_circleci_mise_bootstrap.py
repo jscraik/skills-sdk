@@ -133,8 +133,9 @@ def test_key_changes_with_pin_and_has_no_fallback() -> None:
     jobs = cfg["jobs"]
     key = next(step["restore_cache"]["key"] for step in jobs["prepare"]["steps"] if "restore_cache" in step)
     pin = _assert_pin_controls_key(key)
-    for job in jobs.values():
-        _assert_job_bootstrap(job["steps"], key, pin)
+    for entry in cfg["workflows"]["validation"]["jobs"]:
+        name = entry if isinstance(entry, str) else next(iter(entry))
+        _assert_job_bootstrap(jobs[name]["steps"], key, pin)
     _assert_cache_writes(jobs, key)
 
 

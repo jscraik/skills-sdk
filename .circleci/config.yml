@@ -1,6 +1,40 @@
 version: 2.1
 
+parameters:
+  publisher_preflight:
+    type: boolean
+    default: false
+
 jobs:
+  publisher-preflight:
+    docker:
+      - image: cimg/python:3.12.12
+    steps:
+      - checkout
+      - run:
+          name: Verify protected Dots installation and checkout binding
+          command: |
+            set -euo pipefail
+            test "$(uname -m)" = x86_64
+            sudo -n /usr/bin/true
+            bash .tessl/install-pr-create-profile.sh
+
+            helper="$HOME/.codex/scripts/pr-readiness.py"
+            /usr/bin/python3 -I -B "$helper" --check-installation
+            outside="$(mktemp -d)"
+            trap 'rmdir -- "$outside"' EXIT
+            for target in repo-root receipt; do
+              path="$outside"
+              if [[ "$target" == receipt ]]; then
+                path="$outside/receipt.json"
+              fi
+              status=0
+              output="$(/usr/bin/python3 -I -B "$helper" --phase create --check-receipt "--$target" "$path" 2>&1)" || status=$?
+              printf '%s\n' "$output"
+              test "$status" -eq 2
+              [[ "$output" == *outside*checkout* ]]
+            done
+
   prepare:
     docker:
       - image: cimg/python:3.12.12
@@ -157,6 +191,14 @@ jobs:
             fi
 
 workflows:
+  publisher-preflight:
+    when:
+      and:
+        - << pipeline.parameters.publisher_preflight >>
+        - equal: [main, << pipeline.git.branch >>]
+    jobs:
+      - publisher-preflight
+
   validation:
     jobs:
       - prepare
