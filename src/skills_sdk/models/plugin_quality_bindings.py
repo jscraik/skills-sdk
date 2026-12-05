@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from skills_sdk.models.package import PackageCandidateIdentity
-from skills_sdk.models.plugin import PluginPackageValidation, PluginSkillBinding
+from skills_sdk.models.plugin import PluginPackageValidation, PluginSkillBinding, PluginValidationPolicy
 from skills_sdk.models.plugin_presentation import PluginPresentationCheck
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 
@@ -34,10 +34,14 @@ def supported_quality_root(request: PluginQualityRequest, capture: PluginPackage
     return (
         capture.status == "pass"
         and _skill_only_policy(capture)
-        and _root_identity_matches(request, capture)
-        and _children_match_capture(request, capture)
+        and _matches_quality_capture(request, capture)
         and _supported_root_manifest(request, capture)
     )
+
+
+def _plugin_quality_capture_policy() -> PluginValidationPolicy:
+    """Require the manifest metadata shared by plugin quality and its intake handoff."""
+    return PluginValidationPolicy(require_version=True, require_description=True)
 
 
 def _skill_only_policy(capture: PluginPackageValidation) -> bool:
@@ -48,10 +52,21 @@ def _root_identity_matches(request: PluginQualityRequest, capture: PluginPackage
     return capture.candidate == request.candidate and capture.mode_manifest_sha256 == request.mode_manifest_sha256
 
 
-def _children_match_capture(request: PluginQualityRequest, capture: PluginPackageValidation) -> bool:
-    actual = tuple((child.path, child.validation.candidate) for child in capture.skills)
+def _matches_quality_capture(request: PluginQualityRequest, capture: PluginPackageValidation) -> bool:
     expected = tuple((child.path, child.request.candidate) for child in request.children)
-    return actual == expected
+    return capture.candidate == request.candidate and _matches_plugin_capture_pins(
+        capture, request.mode_manifest_sha256, expected
+    )
+
+
+def _matches_plugin_capture_pins(
+    capture: PluginPackageValidation,
+    expected_modes: str | None,
+    expected_children: tuple[tuple[str, PackageCandidateIdentity], ...],
+) -> bool:
+    """Compare mode and ordered child pins against an already captured plugin."""
+    observed_children = tuple((child.path, child.validation.candidate) for child in capture.skills)
+    return capture.mode_manifest_sha256 == expected_modes and observed_children == expected_children
 
 
 def _supported_root_manifest(request: PluginQualityRequest, capture: PluginPackageValidation) -> bool:

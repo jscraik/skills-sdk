@@ -50,6 +50,18 @@ digest from captured paths and file bytes. After source correction, capture
 again and rebind any affected downstream evidence to the new identity. After a
 context-only correction, rerun intake with the corrected evidence.
 
+## Shared intake for local quality
+
+The [Stage 1 Python API](api.md#shared-stage-1-intake) joins capture and
+verified admission for the bounded routes in the
+[accepted algorithm](projects/sdk-workflow/stage-1-intake/ALGORITHM.md).
+A failure returns `blocked`, unresolved ownership returns
+`needs_owner_decision`, and verified current evidence returns `ready` for the
+named [S2 local check](s2-package-quality-state-map.md). The API requires an
+operator-provided verifier and confirms its evidence version before returning
+the handoff. The managed intake transitions above describe the broader target,
+including complete-plugin updates.
+
 Start with the [CLI commands](cli.md#existing-local-routes),
 [repository-backed intake API](api.md#repository-backed-intake), or
 [plugin inspection](cli.md#portable-plugin-inspection). A standalone skill can

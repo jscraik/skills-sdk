@@ -32,6 +32,7 @@ from skills_sdk.models.plugin_quality import (
     bounded_json_size,
     supported_quality_root,
 )
+from skills_sdk.models.plugin_quality_bindings import _plugin_quality_capture_policy
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation.plugin_package import validate_plugin_package
@@ -203,7 +204,7 @@ def _capture_quality_root(root: Path, request: PluginQualityRequest) -> PluginPa
     return validate_plugin_package(
         root,
         source_revision=request.candidate.source_revision,
-        policy=PluginValidationPolicy(require_version=True, require_description=True),
+        policy=_plugin_quality_capture_policy(),
     )
 
 
