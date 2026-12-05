@@ -10,14 +10,18 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+from urllib.request import Request as HttpRequest
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "jscraik/skills-sdk"
+REPOSITORY_ID = 1345531189
 ORIGIN = f"https://github.com/{REPOSITORY}.git"
 API = f"repos/{REPOSITORY}"
 MAIN = "refs/heads/main"
@@ -32,6 +36,8 @@ PYTHON = "/usr/bin/python3"
 GIT = "/usr/bin/git"
 GH = "/opt/dots-hook-tools/current/bin/gh"
 KEYGEN = "/usr/bin/ssh-keygen"
+OPENSSL = "/usr/bin/openssl"
+MAX_TOKEN_RESPONSE = 64 * 1024
 
 
 class PublisherError(Exception):
@@ -57,7 +63,7 @@ class Request:
 
 
 class NoRedirect(HTTPRedirectHandler):
-    """Keep the unauthenticated request on the fixed GitHub API endpoint."""
+    """Keep requests and credentials on the fixed GitHub API host."""
 
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         """Decline all redirects."""
@@ -253,6 +259,70 @@ def _credential(name: str) -> str:
     return value
 
 
+def _app_id(name: str) -> str:
+    value = _credential(name)
+    if re.fullmatch(r"[1-9][0-9]{0,19}", value) is None:
+        raise PublisherError(f"Invalid CircleCI publisher setting SDK_PUBLISHER_{name}")
+    return value
+
+
+def _jwt_segment(data: bytes) -> bytes:
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def _sign_assertion(trusted: Runner, scratch: Path, message: bytes) -> bytes:
+    with tempfile.NamedTemporaryFile(dir=scratch) as key:
+        key.write(_credential("GITHUB_APP_PRIVATE_KEY").encode())
+        key.flush()
+        command = (OPENSSL, "dgst", "-sha256", "-sign", key.name, "-passin", "pass:")
+        return trusted.run("GitHub App assertion signing", *command, data=message)
+
+
+def _app_assertion(trusted: Runner, scratch: Path) -> str:
+    now = int(time.time())
+    claims = {"iat": now - 60, "exp": now + 540, "iss": _app_id("GITHUB_APP_ID")}
+    header = _jwt_segment(b'{"alg":"RS256","typ":"JWT"}')
+    message = header + b"." + _jwt_segment(json.dumps(claims).encode())
+    signature = _sign_assertion(trusted, scratch, message)
+    return (message + b"." + _jwt_segment(signature)).decode("ascii")
+
+
+def _token_request(installation: str, assertion: str) -> HttpRequest:
+    endpoint = f"https://api.github.com/app/installations/{installation}/access_tokens"
+    payload = {"repository_ids": [REPOSITORY_ID], "permissions": {"contents": "write", "pull_requests": "write"}}
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {assertion}",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    return HttpRequest(endpoint, data=json.dumps(payload).encode(), headers=headers, method="POST")
+
+
+def _exchange_token(request: HttpRequest) -> bytes:
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(request, timeout=15) as response:
+            if response.status != 201:
+                raise PublisherError("GitHub App token exchange did not return HTTP 201")
+            raw = response.read(MAX_TOKEN_RESPONSE + 1)
+    except (URLError, TimeoutError):
+        raise PublisherError("GitHub App token exchange failed") from None
+    if len(raw) > MAX_TOKEN_RESPONSE:
+        raise PublisherError("GitHub App token response exceeds the size limit")
+    return raw
+
+
+def _installation_token(trusted: Runner, scratch: Path) -> str:
+    installation = _app_id("GITHUB_APP_INSTALLATION_ID")
+    request = _token_request(installation, _app_assertion(trusted, scratch))
+    response = json.loads(_exchange_token(request))
+    token = response.get("token") if isinstance(response, dict) else None
+    if not isinstance(token, str) or re.fullmatch(r"[!-~]+", token) is None:
+        raise PublisherError("GitHub App token exchange returned an invalid token")
+    return token
+
+
 def _signing_files(candidate: Runner, scratch: Path) -> tuple[Path, Path]:
     key, signers = scratch / "signing-key", scratch / "allowed-signers"
     key.touch(mode=0o600, exist_ok=False)
@@ -349,7 +419,7 @@ def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path)
     if _remote_ref(candidate, ref):
         raise PublisherError(f"Publisher branch {request.branch} exists. Read GitHub before retrying")
     print(f"Publishing branch {request.branch}", flush=True)
-    token = _credential("GITHUB_TOKEN")
+    token = _installation_token(trusted, scratch)
     scope = _install_dots(trusted, candidate, request)
     head = _sign(candidate, request.title, scratch)
     _publish_branch(candidate, ref, request.base_sha, token)

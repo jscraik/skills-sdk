@@ -7,6 +7,8 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
+from urllib.request import Request as HttpRequest
 
 import pytest
 import yaml
@@ -22,6 +24,8 @@ NEW_FILE = (
 RECEIPT_EVENTS = [
     "prepare",
     "base",
+    "mint token",
+    "sign",
     "push",
     "verify pushed head and signature",
     "Write Dots create receipt",
@@ -141,9 +145,9 @@ def _fake_publication(monkeypatch: pytest.MonkeyPatch, status: str, events: list
     monkeypatch.setattr(publisher, "prepare", lambda *_: events.append("prepare"))
     monkeypatch.setattr(publisher, "_remote_ref", lambda *_: "")
     monkeypatch.setattr(publisher, "_require_remote_base", lambda *_: events.append("base"))
-    monkeypatch.setattr(publisher, "_credential", lambda _: "fixture")
+    monkeypatch.setattr(publisher, "_installation_token", lambda *_: events.append("mint token") or "fixture")
     monkeypatch.setattr(publisher, "_install_dots", lambda *_: Path("scope.json"))
-    monkeypatch.setattr(publisher, "_sign", lambda *_: HEAD)
+    monkeypatch.setattr(publisher, "_sign", lambda *_: events.append("sign") or HEAD)
     monkeypatch.setattr(publisher, "_publish_branch", lambda *_: events.append("push"))
     monkeypatch.setattr(publisher, "_verify_pushed", lambda *_: events.append("verify pushed head and signature"))
     monkeypatch.setattr(publisher, "_open_draft", lambda *_: _record_draft(events))
@@ -170,6 +174,103 @@ def test_failed_receipt_stops_before_draft(monkeypatch: pytest.MonkeyPatch, tmp_
     with pytest.raises(publisher.PublisherError, match="receipt did not admit"):
         _publish_fixture(tmp_path)
     assert events == RECEIPT_EVENTS
+
+
+def test_failed_exchange_stops_before_signing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A token exchange failure cannot sign, push or open a draft."""
+
+    def reject(*_: Any) -> str:
+        raise publisher.PublisherError("GitHub App token exchange failed")
+
+    events: list[str] = []
+    _fake_publication(monkeypatch, "pass", events)
+    monkeypatch.setattr(publisher, "_installation_token", reject)
+    with pytest.raises(publisher.PublisherError, match="token exchange failed"):
+        _publish_fixture(tmp_path)
+    assert events == ["prepare", "base"]
+
+
+def _github_app_fixture(monkeypatch: pytest.MonkeyPatch, runner: publisher.Runner, key: Path) -> None:
+    runner.run("Generate fixture RSA key", publisher.OPENSSL, "genrsa", "-out", str(key), "2048")
+    monkeypatch.setenv("SDK_PUBLISHER_GITHUB_APP_PRIVATE_KEY", key.read_text(encoding="utf-8"))
+    monkeypatch.setenv("SDK_PUBLISHER_GITHUB_APP_ID", "123")
+    monkeypatch.setenv("SDK_PUBLISHER_GITHUB_APP_INSTALLATION_ID", "456")
+
+
+def _verify_assertion(runner: publisher.Runner, key: Path, assertion: str) -> None:
+    header, claims, signature = assertion.split(".")
+    assert json.loads(base64.urlsafe_b64decode(header + "==")) == {"alg": "RS256", "typ": "JWT"}
+    assert json.loads(base64.urlsafe_b64decode(claims + "==")) == {"iat": 940, "exp": 1540, "iss": "123"}
+    public, signed = runner.directory / "public.pem", runner.directory / "signature"
+    public.write_bytes(runner.run("Read fixture public key", publisher.OPENSSL, "rsa", "-in", str(key), "-pubout"))
+    signed.write_bytes(base64.urlsafe_b64decode(signature + "=="))
+    command = (publisher.OPENSSL, "dgst", "-sha256", "-verify", str(public), "-signature", str(signed))
+    result = runner.run("Verify assertion", *command, data=f"{header}.{claims}".encode())
+    assert result.strip() == b"Verified OK"
+
+
+def _capture_exchanges(monkeypatch: pytest.MonkeyPatch, requests: list[HttpRequest]) -> None:
+    def exchange(request: HttpRequest) -> bytes:
+        requests.append(request)
+        return json.dumps({"token": f"fixture-{len(requests)}"}).encode()
+
+    monkeypatch.setattr(publisher, "_exchange_token", exchange)
+
+
+def _verify_exchange(runner: publisher.Runner, key: Path, request: HttpRequest) -> None:
+    assert request.method == "POST"
+    assert request.full_url == "https://api.github.com/app/installations/456/access_tokens"
+    assert request.data is not None
+    assert json.loads(request.data) == {
+        "repository_ids": [1345531189],
+        "permissions": {"contents": "write", "pull_requests": "write"},
+    }
+    _verify_assertion(runner, key, request.get_header("Authorization").removeprefix("Bearer "))
+
+
+def test_mints_fresh_repo_scoped_installation_tokens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Repeated runs exchange real RSA assertions for separate, repository-scoped tokens."""
+    runner, key = publisher.Runner(tmp_path), tmp_path / "fixture.pem"
+    _github_app_fixture(monkeypatch, runner, key)
+    monkeypatch.setattr(publisher.time, "time", lambda: 1000)
+    requests: list[HttpRequest] = []
+    _capture_exchanges(monkeypatch, requests)
+    assert [publisher._installation_token(runner, tmp_path) for _ in range(2)] == ["fixture-1", "fixture-2"]
+    assert list(tmp_path.iterdir()) == [key]
+    for request in requests:
+        _verify_exchange(runner, key, request)
+
+
+@pytest.mark.parametrize("installation", ["", "456/extra"])
+def test_app_requires_installation_id(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, installation: str) -> None:
+    """A static token or invalid installation cannot stand in for the App configuration."""
+    monkeypatch.setenv("SDK_PUBLISHER_GITHUB_TOKEN", "legacy-fixture")
+    monkeypatch.setenv("SDK_PUBLISHER_GITHUB_APP_INSTALLATION_ID", installation)
+    with pytest.raises(publisher.PublisherError, match=r"context is incomplete|Invalid CircleCI publisher setting"):
+        publisher._installation_token(publisher.Runner(tmp_path), tmp_path)
+
+
+@pytest.mark.parametrize("response", [b"{}", b'{"token":null}', b'{"token":"value\\nsecond"}'])
+def test_rejects_invalid_minted_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, response: bytes) -> None:
+    """An invalid response token cannot reach publication tooling."""
+    monkeypatch.setenv("SDK_PUBLISHER_GITHUB_APP_INSTALLATION_ID", "456")
+    monkeypatch.setattr(publisher, "_app_assertion", lambda *_: "fixture")
+    monkeypatch.setattr(publisher, "_exchange_token", lambda *_: response)
+    with pytest.raises(publisher.PublisherError, match="invalid token"):
+        publisher._installation_token(publisher.Runner(tmp_path), tmp_path)
+
+
+def test_exchange_hides_provider_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Network failures report the operation without revealing request or response text."""
+
+    class FailedExchange:
+        def open(self, request: HttpRequest, timeout: int) -> None:
+            assert timeout == 15
+            raise URLError(request.get_header("Authorization"))
+
+    monkeypatch.setattr(publisher, "build_opener", lambda *_: FailedExchange())
+    with pytest.raises(publisher.PublisherError, match=r"^GitHub App token exchange failed$"):
+        publisher._exchange_token(publisher._token_request("456", "fixture-secret"))
 
 
 def test_publisher_context_is_limited_to_trusted_main() -> None:
