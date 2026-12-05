@@ -1,7 +1,7 @@
 # S2 package quality state map
 
 This map follows one whole-plugin quality attempt on a local candidate.
-After [S1 intake](../../../../s1-candidate-intake-state-map.md), use
+After [S1 intake](../s1/s1-candidate-intake-state-map.md), use
 `validate-plugin` for structural inspection or
 [`check-plugin-quality`](../../../../cli.md#whole-plugin-quality-composition) for the
 composed checks below. The current composition supports skill-only
