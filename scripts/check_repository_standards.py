@@ -8,13 +8,24 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from functools import partial
+from html.parser import HTMLParser
+from itertools import pairwise
 from pathlib import Path
+from unicodedata import category
+from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline, backtick, html_inline
+from markdown_it.token import Token
+from markdown_it.utils import EnvType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.repository_config_standards import _config_findings
 from scripts.repository_python_standards import Finding, _iter_files, _python_findings, _relative
 
+INSTRUCTION_FILENAME = "AGENTS.md"
 PYTHON_ROOTS = ("src", "scripts", "tests", "examples", ".github/scripts")
 TEXT_ROOTS = ("src", "scripts", "tests", "examples", "docs", ".github")
 PORTABLE_TEXT_FILES = (
@@ -92,7 +103,17 @@ def _local_link_findings(root: Path) -> list[Finding]:
     paths = set(_iter_files(root, ("docs",), (".md",)))
     paths.update(_root_markdown_files(root))
     repository_root = root.resolve()
+    paths.update(_instruction_paths(root, repository_root))
     return [finding for path in sorted(paths) for finding in _markdown_file_findings(root, repository_root, path)]
+
+
+def _instruction_paths(root: Path, repository_root: Path) -> Iterable[Path]:
+    candidates: Iterable[Path]
+    if (root / ".git").exists():
+        candidates = _git_paths(root, "--cached", "--", f":(glob)**/{INSTRUCTION_FILENAME}")
+    else:
+        candidates = root.rglob(INSTRUCTION_FILENAME)
+    return (path for path in candidates if path.is_file() and path.resolve().is_relative_to(repository_root))
 
 
 def _root_markdown_files(root: Path) -> Iterable[Path]:
@@ -100,11 +121,69 @@ def _root_markdown_files(root: Path) -> Iterable[Path]:
 
 
 def _markdown_file_findings(root: Path, repository_root: Path, path: Path) -> Iterable[Finding]:
-    lines = _visible_markdown_lines(path.read_text(encoding="utf-8").splitlines())
+    source = path.read_text(encoding="utf-8")
+    if path.name == INSTRUCTION_FILENAME:
+        source = _mask_instruction_examples(source)
+    lines = _visible_markdown_lines(source.splitlines())
     definitions = _reference_definitions(lines)
     for number, line in lines:
         if not REFERENCE_DEFINITION_RE.match(line):
             yield from _markdown_line_findings(root, repository_root, path, (number, line), definitions)
+
+
+def _mask_instruction_examples(source: str) -> str:
+    lines = source.splitlines(keepends=True)
+    parser = MarkdownIt()
+    environment: EnvType = {}
+    tokens = parser.parse(source, environment)
+    parser.inline.ruler.at("backticks", partial(_capture_inline_literal, backtick))
+    parser.inline.ruler.at("html_inline", partial(_capture_inline_literal, html_inline))
+    for token in tokens:
+        _mask_instruction_block(parser, environment, token, lines)
+    return "".join(lines)
+
+
+def _mask_instruction_block(parser: MarkdownIt, environment: EnvType, token: Token, lines: list[str]) -> None:
+    if token.map is None:
+        return
+    start, end = token.map
+    if _literal_block(token):
+        lines[start:end] = ["\n"] * (end - start)
+    elif token.type == "inline":
+        block = "".join(lines[start:end])
+        lines[start:end] = _mask_inline_examples(parser, block, environment).splitlines(keepends=True)
+
+
+def _literal_block(token: Token) -> bool:
+    return token.type in {"fence", "code_block"} or (
+        token.type == "html_block" and token.content.lstrip().startswith("<!--")
+    )
+
+
+def _mask_inline_examples(parser: MarkdownIt, block: str, environment: EnvType) -> str:
+    spans: list[tuple[int, int]] = []
+    environment["instruction_literals"] = (block, spans)
+    parser.inline.parse(block, parser, environment, [])
+    masked = list(block)
+    for start, end in spans:
+        # Hide delimiters without shifting any line or column positions.
+        masked[start:end] = block[start:end].translate(str.maketrans("[]", "xx"))
+    return "".join(masked)
+
+
+def _capture_inline_literal(rule: Callable[[StateInline, bool], bool], state: StateInline, silent: bool) -> bool:
+    start, count = state.pos, len(state.tokens)
+    matched = rule(state, silent)
+    if silent or len(state.tokens) == count:
+        return matched
+    source, spans = state.env["instruction_literals"]
+    if state.src is source and _inline_literal(state.tokens[-1]):
+        spans.append((start, state.pos))
+    return matched
+
+
+def _inline_literal(token: Token) -> bool:
+    return token.type == "code_inline" or (token.type == "html_inline" and token.content.startswith("<!--"))
 
 
 def _reference_definitions(lines: Sequence[tuple[int, str]]) -> dict[str, tuple[str, int]]:
@@ -182,22 +261,94 @@ def _remaining_fence(line: str, fence: str) -> str:
 def _link_destination_findings(
     root: Path, repository_root: Path, path: Path, line_number: int, raw_destination: str
 ) -> list[Finding]:
-    destination = _local_destination(raw_destination)
+    instruction_link = path.name == INSTRUCTION_FILENAME
+    destination = _local_destination(raw_destination, instruction_link)
     if not destination:
         return []
-    target = (path.parent / destination.split("#", 1)[0]).resolve()
-    if not target.is_relative_to(repository_root):
-        message = f"local target escapes repository root {destination!r}"
-        return [Finding(_relative(root, path), line_number, "broken-link", message)]
-    if not target.exists():
-        return [Finding(_relative(root, path), line_number, "broken-link", f"missing local target {destination!r}")]
+    filename, _, fragment = destination.partition("#")
+    target = (path.parent / filename).resolve() if filename else path.resolve()
+    if problem := _local_link_problem(repository_root, target, fragment if instruction_link else ""):
+        return [Finding(_relative(root, path), line_number, "broken-link", f"{problem} {destination!r}")]
     return []
 
 
-def _local_destination(raw_destination: str) -> str:
+def _local_link_problem(repository_root: Path, target: Path, fragment: str) -> str | None:
+    if not target.is_relative_to(repository_root):
+        return "local target escapes repository root"
+    if not target.exists():
+        return "missing local target"
+    if _missing_markdown_fragment(target, fragment):
+        return "missing Markdown heading or HTML anchor in"
+    return None
+
+
+def _missing_markdown_fragment(target: Path, fragment: str) -> bool:
+    return (
+        bool(fragment)
+        and target.suffix.lower() == ".md"
+        and target.is_file()
+        and unquote(fragment) not in _markdown_fragments(target)
+    )
+
+
+def _markdown_fragments(path: Path) -> set[str]:
+    tokens = MarkdownIt().parse(path.read_text(encoding="utf-8"))
+    anchors = _MarkdownAnchors()
+    _feed_html_anchors(anchors, tokens)
+    anchors.close()
+    return _markdown_heading_slugs(tokens) | anchors.fragments
+
+
+class _MarkdownAnchors(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fragments: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self.fragments.update(value for name, value in attrs if name in {"id", "name"} and value)
+
+
+def _feed_html_anchors(anchors: _MarkdownAnchors, tokens: Sequence[Token]) -> None:
+    for token in tokens:
+        if token.type in {"html_block", "html_inline"}:
+            anchors.feed(token.content)
+        elif token.type == "inline" and token.children:
+            _feed_html_anchors(anchors, token.children)
+
+
+def _markdown_heading_slugs(tokens: Sequence[Token]) -> set[str]:
+    headings: set[str] = set()
+    for heading, inline in pairwise(tokens):
+        if heading.type == "heading_open":
+            headings.add(_available_heading_slug(_heading_slug(inline.children or ()), headings))
+    return headings
+
+
+def _heading_slug(children: Sequence[Token]) -> str:
+    text = "".join(child.content for child in children if child.type in {"text", "code_inline"})
+    return "".join(character for character in text.strip().lower() if _heading_character(character)).replace(" ", "-")
+
+
+def _heading_character(character: str) -> bool:
+    kind = category(character)
+    return kind[0] in "LMN" or kind == "Pc" or character in " -"
+
+
+def _available_heading_slug(slug: str, headings: set[str]) -> str:
+    candidate = slug
+    suffix = 1
+    while candidate in headings:
+        candidate = f"{slug}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _local_destination(raw_destination: str, instruction_link: bool) -> str:
     tokens = raw_destination.strip().split()
     destination = tokens[0].strip("<>") if tokens else ""
-    if destination.startswith(("#", "http://", "https://", "mailto:")):
+    ignored = ("http://", "https://", "mailto:")
+    if destination.startswith(ignored if instruction_link else (*ignored, "#")):
         return ""
     return destination
 
@@ -222,7 +373,11 @@ def _python_paths(root: Path) -> Iterable[Path]:
 
 
 def _git_python_paths(root: Path) -> set[Path]:
-    command = ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.py"]
+    return _git_paths(root, "--cached", "--others", "--exclude-standard", "--", "*.py")
+
+
+def _git_paths(root: Path, *arguments: str) -> set[Path]:
+    command = ["git", "ls-files", "-z", *arguments]
     environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     paths = subprocess.check_output(command, cwd=root, env=environment)
     return {root / os.fsdecode(path) for path in paths.split(b"\0") if path}

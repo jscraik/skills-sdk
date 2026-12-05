@@ -155,3 +155,151 @@ def test_existing_documentation_link_outside_repository_is_rejected(tmp_path: Pa
     findings = _local_link_findings(repository)
 
     assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 1)]
+
+
+@pytest.mark.parametrize(
+    ("destination", "message"),
+    [("missing.md", "missing local target"), ("guide.md#old-heading", "missing Markdown heading")],
+)
+def test_instruction_links_reject_missing_files_and_headings(tmp_path: Path, destination: str, message: str) -> None:
+    source = tmp_path / "src" / "skills_sdk" / "AGENTS.md"
+    source.parent.mkdir(parents=True)
+    source.write_text(f"[Guide]({destination})\n", encoding="utf-8")
+    source.with_name("guide.md").write_text("# New heading\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.path, finding.line, finding.code) for finding in findings] == [
+        ("src/skills_sdk/AGENTS.md", 1, "broken-link"),
+    ]
+    assert message in findings[0].message
+
+
+def test_instruction_links_accept_rendered_headings(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "## Local heading\n[Local](#local-heading)\n[Schema][route]\n[route]: guide.md#schema-validation-1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "guide.md").write_text(
+        "# Schema `validation`\n\nSchema validation\n-----------------\n", encoding="utf-8"
+    )
+
+    assert _local_link_findings(tmp_path) == []
+
+
+def test_instruction_links_ignore_fenced_headings_and_external_fragments(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "```markdown\n# Demo\n```\n[Demo](#demo)\n[External](https://example.com/guide#demo)\n",
+        encoding="utf-8",
+    )
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 4)]
+
+
+def test_checkout_scans_tracked_nested_instructions(tmp_path: Path) -> None:
+    tracked = tmp_path / "src" / "skills_sdk" / "AGENTS.md"
+    tracked.parent.mkdir(parents=True)
+    tracked.write_text("[Guide](missing.md)\n", encoding="utf-8")
+    untracked = tmp_path / "src" / "AGENTS.md"
+    untracked.write_text("[Draft](missing.md)\n", encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "--", str(tracked)], cwd=tmp_path, check=True)
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.path, finding.line, finding.code) for finding in findings] == [
+        ("src/skills_sdk/AGENTS.md", 1, "broken-link"),
+    ]
+
+
+def test_instruction_links_accept_only_rendered_html_anchors(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "[Block](guide.md#acceptance-for-implementation)\n[Inline](guide.md#legacy)\n"
+        "[Fence](guide.md#fenced)\n[Code](guide.md#code)\n[Comment](guide.md#comment)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "guide.md").write_text(
+        '<a id="acceptance-for-implementation"></a>\n\n## Implementation and verification\n\n'
+        "See <a name='legacy'></a> this section.\n\n"
+        '```html\n<a id="fenced"></a>\n```\n\n`<a id="code"></a>`\n\n<!-- <a id="comment"></a> -->\n',
+        encoding="utf-8",
+    )
+    assert [finding.line for finding in _local_link_findings(tmp_path)] == [3, 4, 5]
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "`[Inline](#missing-inline)`",
+        "`` `[Double delimiter](#missing-double)` ``",
+        "`Prefix\n[Multiline code](#missing-multiline-code)`",
+        "<!-- [Inline comment](#missing-comment) -->",
+        "<!--\n```markdown\n[Comment body](#missing-comment-body)\n-->",
+        "<!--\n\n[Hidden link](#missing-comment-after-blank)\n-->",
+    ],
+)
+def test_instruction_link_examples_do_not_hide_rendered_links(tmp_path: Path, example: str) -> None:
+    source = tmp_path / "AGENTS.md"
+    source.write_text(f"# Start\n\n{example}\n\n[Valid](#start) [Broken](#missing-rendered)\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", example.count("\n") + 5)]
+    assert "#missing-rendered" in findings[0].message
+
+
+def test_instruction_links_keep_rendered_text_after_inline_literals(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "`[Hidden](#hidden)` [Broken](#inline)\nText <!-- [Hidden](#hidden) --> [Broken](#comment)\n",
+        encoding="utf-8",
+    )
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [finding.line for finding in findings] == [1, 2]
+    assert all("#hidden" not in finding.message for finding in findings)
+
+
+def test_instruction_link_code_spans_stay_within_their_block(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "- A single unmatched `\n- [Broken](#between-markers)\n- Another unmatched `\n",
+        encoding="utf-8",
+    )
+
+    assert [finding.line for finding in _local_link_findings(tmp_path)] == [2]
+
+
+def test_instruction_link_keeps_inline_code_in_reference_labels(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text("[Command][`route`]\n\n[`route`]: #missing-target\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 3)]
+    assert "#missing-target" in findings[0].message
+
+
+def test_instruction_link_titles_do_not_hide_the_links_between_them(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        '[First](guide.md "`") [Broken](missing.md) [Last](guide.md "`")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "guide.md").write_text("# Guide\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 1)]
+    assert "missing.md" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("heading", "fragment"),
+    [("![SDK](logo.svg) Setup", "setup"), ("cafe\u0301", "cafe%CC%81"), ("नमस्ते", "नमस्ते")],
+)
+def test_instruction_links_accept_rendered_heading_fragments(tmp_path: Path, heading: str, fragment: str) -> None:
+    source = tmp_path / "AGENTS.md"
+    source.write_text(f"[Heading](guide.md#{fragment})\n", encoding="utf-8")
+    source.with_name("guide.md").write_text(f"# {heading}\n", encoding="utf-8")
+
+    assert _local_link_findings(tmp_path) == []
