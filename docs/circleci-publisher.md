@@ -34,10 +34,15 @@ The submission file is a JSON object with these fields.
 | `body` | Completed PR description, up to 24,000 characters |
 
 The complete JSON body is limited to 64 KiB. Scope contains up to 200 unique
-repository-relative paths. The publisher reserves `.tmp` for Dots evidence and
-rejects new or modified symlink and submodule entries. Submit only content that
-can appear in a public PR. Keep credentials and private source out of the
-request.
+repository-relative paths. The publisher rejects `.github/workflows/` paths
+at admission, including paths in nested directories. Workflow changes require
+GitHub's Workflows permission. The publisher keeps only Contents and Pull
+requests write access and rejects these submissions before minting a token.
+Use the signed local PR route for workflow changes.
+
+The publisher reserves `.tmp` for Dots evidence and rejects new or modified
+symlink and submodule entries. Submit only content that can appear in a public
+PR. Keep credentials and private source out of the request.
 
 ## Check an interrupted publication
 
@@ -71,13 +76,27 @@ and not job.ssh.enabled
 ```
 
 Restrict writes to the publisher branch namespace to the publisher identity.
-Supply the GitHub repository credential as `SDK_PUBLISHER_GITHUB_TOKEN`. It
-needs to read the exact pushed commit, push its branch, and open and read back
-a draft. Supply the dedicated OpenSSH signing key as
+Install the dedicated GitHub App on Skills SDK only, with Contents and Pull
+requests read/write permissions. Add these values to the restricted context
+before using the updated publisher.
+
+| Context variable | Value |
+| --- | --- |
+| `SDK_PUBLISHER_GITHUB_APP_ID` | Numeric GitHub App ID |
+| `SDK_PUBLISHER_GITHUB_APP_INSTALLATION_ID` | Numeric ID of the Skills SDK installation |
+| `SDK_PUBLISHER_GITHUB_APP_PRIVATE_KEY` | Full GitHub App private key in PEM format |
+
+After admitting the request, the worker uses OpenSSL to sign an App assertion
+and exchanges it for a fresh installation token scoped to Skills SDK and the
+two write permissions. A failed exchange stops before signing the commit or
+pushing. The worker requires the App settings even if the old
+`SDK_PUBLISHER_GITHUB_TOKEN` context value is still present.
+
+Supply the dedicated OpenSSH signing key as
 `SDK_PUBLISHER_SIGNING_KEY`, with `SDK_PUBLISHER_SIGNING_NAME` and
 `SDK_PUBLISHER_SIGNING_EMAIL` matching its registered GitHub signing identity.
-The job must run without a passphrase prompt. Keep these values in the restricted
-CircleCI context.
+The job must run without a passphrase prompt. Keep the App key and the commit
+signing key in the restricted CircleCI context.
 
 The worker applies the patch in a disposable checkout and validates the body
 using the trusted template. It checks the base again before pushing, verifies
