@@ -17,6 +17,9 @@ jobs:
             set -euo pipefail
             test "$(uname -m)" = x86_64
             sudo -n /usr/bin/true
+            # The executor image creates the checkout directory group-writable.
+            chmod go-w -- .
+            stat -c 'Publisher checkout owner=%u mode=%a' .
             bash .tessl/install-pr-create-profile.sh
 
             helper="$HOME/.codex/scripts/pr-readiness.py"
@@ -33,6 +36,7 @@ jobs:
               printf '%s\n' "$output"
               test "$status" -eq 2
               [[ "$output" == *outside*checkout* ]]
+              printf 'Rejected outside-checkout --%s (exit %s)\n' "$target" "$status"
             done
 
   prepare:
