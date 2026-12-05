@@ -12,3 +12,8 @@ build/
 .harness/
 .tmp/
 /test-results/
+
+# Rehearsal: expose only the generated publisher scope.
+!/.tmp/
+/.tmp/*
+!/.tmp/publisher-scope.json
