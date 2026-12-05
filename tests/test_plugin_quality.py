@@ -123,6 +123,38 @@ def test_root_drift_or_uncovered_components_stop_before_child_checks(tmp_path: P
     assert result.children == ()
 
 
+@pytest.mark.parametrize("defect", ["omitted", "mismatched"])
+def test_quality_rejects_wrong_child_pins_with_matching_root(tmp_path: Path, defect: str) -> None:
+    fixture = _PluginFixture.create(tmp_path)
+    _add_extra_child(fixture)
+    _change_quality_child_pins(fixture.request, defect)
+    result = fixture.check(presentation=False)
+    assert result.blocker is not None and result.blocker.code == "plugin_quality_root_mismatch"
+    capture = _capture(fixture.root)
+    assert (capture.status, result.initial_capture) == ("pass", capture)
+    assert result.request.candidate == capture.candidate
+    assert result.request.mode_manifest_sha256 == capture.mode_manifest_sha256
+    assert (result.children, result.presentation, result.final_capture) == ((), None, None)
+
+
+def test_quality_rejects_reordered_child_pins_before_capture(tmp_path: Path) -> None:
+    fixture = _PluginFixture.create(tmp_path)
+    _add_extra_child(fixture)
+    fixture.request["children"].reverse()
+    result = fixture.check(presentation=False)
+    assert result.blocker is not None and result.blocker.code == "plugin_quality_request_invalid"
+    assert (result.request, result.initial_capture, result.children) == (None, None, ())
+
+
+def _change_quality_child_pins(request: dict[str, Any], defect: str) -> None:
+    if defect == "omitted":
+        request["children"].pop()
+    else:
+        child = request["children"][-1]["request"]
+        child["candidate"]["content_sha256"] = "0" * 64
+        child["coverage_plan"]["candidate"]["content_sha256"] = "0" * 64
+
+
 def test_child_blocker_retains_actual_stage_and_rejects_false_success(tmp_path: Path) -> None:
     """Missing review stops at content review without a presentation success claim."""
     root, request, _assessments, presentation = _plugin(tmp_path)

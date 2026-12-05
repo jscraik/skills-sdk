@@ -1033,6 +1033,50 @@ spending. See [CLI input boundaries](cli.md#matched-evaluation) and
 
 ## Read-only intake
 
+### Shared Stage 1 intake
+
+`skills_sdk.intake.stage_one_intake(request, verifier=verifier)` is the
+read-only Python entry point for the
+[Stage 1 algorithm](projects/sdk-workflow/stage-1-intake/ALGORITHM.md).
+Use `StageOneRequest` and the verifier and handoff types in
+`skills_sdk.intake.stage_one_contracts`. The first version handles
+repository-backed standalone create, update and external checks, plus
+repository-backed skill-only plugin create and external checks. The existing
+standalone and plugin commands retain their contracts.
+
+Give the request a local root, candidate pin, repository-backed context,
+intent and supplied review inputs for the selected quality route. For a skill
+update, provide the known baseline directory and candidate pin. For a plugin,
+also pin the mode digest and the ordered child path, candidate and context
+records. Child repository paths are relative to the same repository and
+revision as the plugin root. The quality request must bind the same subjects,
+intent and, for standalone skills, the same capture policy.
+
+Configure `StageOneEvidenceVerifier` in the calling workflow. Its `open_view`
+method receives the observed selection and the requested owner and rights
+descriptor for each subject. It authenticates the supplied evidence and returns
+the effective owner records, scoped attestations, per-file rights,
+delegations and applicable ownership decisions. Paths in rights claims are
+relative to the captured root. Include a root claim for every captured
+non-child file and a child claim for every file in that child's subtree.
+`confirm` checks the same selection and evidence version immediately before a
+ready result. Return `None` when the evidence service is unavailable. Stage 1
+derives the downstream admission flags from the verified view and fails the
+attempt if its evidence cannot be confirmed.
+
+The entry point returns `blocked` with its first stopped gate,
+`needs_owner_decision` with the pending subjects, or `ready` with the
+confirmed evidence version and consumer inputs. For a
+`StageOneSkillHandoff`, pass its `root`, `request`, `baseline_root` and
+`assessment` to `check_local_quality`. For a `StageOnePluginHandoff`, pass
+`root`, `request`, `assessments` and `presentation_request` to
+`check_plugin_quality`. Both consumers retain their own recapture and
+quality gates. Freshness describes the instant the verifier confirms the
+view. The handoff grants no release authority.
+
+Stage 1 uses in-process request and result types. It adds no persisted
+receipt family, JSON Schema resource or CLI route.
+
 ### Local recovery archive candidate
 
 The local repair adds explicit archive-source families for user-supplied recovery
