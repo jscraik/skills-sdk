@@ -97,6 +97,32 @@ Then parse stdout only when the invocation reached a service, and check its
 `schema_version` and `status`. Never run skill or plugin content to diagnose a
 result.
 
+#### Build receipt examples
+
+Reuse `$DEMO` and `$REV` from the example above. The commands below exercise
+the successful build, revision blockers and a readable directory without an
+entrypoint.
+
+```bash
+mkdir "$DEMO/missing-entrypoint"
+mise exec -- uv run --frozen skills-sdk build "$DEMO/demo-skill" --source-revision "$REV" --json --robot
+mise exec -- uv run --frozen skills-sdk build "$DEMO/demo-skill" --source-revision abc123 --json --robot
+mise exec -- uv run --frozen skills-sdk build "$DEMO/demo-skill" --json --robot
+mise exec -- uv run --frozen skills-sdk build "$DEMO/missing-entrypoint" --source-revision "$REV" --json --robot
+```
+
+| Input | Exit | What to read in the `package-receipt/v2` |
+| --- | --- | --- |
+| Valid skill and revision | 0 | `status: built`. The receipt and manifest agree on the candidate, `included_files` contains `SKILL.md`, and `package_digest` hashes the canonical manifest. |
+| Short revision `abc123` or omitted `--source-revision` | 2 | `status: blocked`, `blocker.code: invalid_source_revision`, and `candidate: null`. |
+| Readable empty directory and valid revision | 2 | `status: blocked`, `blocker.code: missing_skill_md`, and a candidate is present. `manifest` and `package_digest` are null. |
+
+All four invocations return `mutation_performed: false`. Repeat the successful
+command with the same package contents and revision to compare
+`package_digest`. Receipt timestamps can differ. If you omit the required
+package directory, the CLI returns exit 2 and a usage error on stderr before
+producing a receipt.
+
 ### Whole-plugin quality composition
 
 The local archive-source repair accepts `plugin-quality-request/v3` with
