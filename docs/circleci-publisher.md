@@ -18,8 +18,9 @@ been verified. The publisher configuration alone grants no credentials.
    [CircleCI pipeline API](https://circleci.com/docs/guides/orchestrate/triggers-overview/#trigger-a-pipeline-using-the-api).
    Use `main` for both config and checkout refs. Set `publisher_request_ref` to
    the Gist ID, revision and SHA-256 joined with colons.
-5. Read `publisher-result.json` from the `cloud-publisher` job. The opened
-   draft follows the usual PR checks and review process.
+5. Read `publisher-result.json` from the `cloud-publisher` job. Compare its
+   `head_sha` with the GitHub draft head before reporting the result. The draft
+   follows the usual PR checks and review process.
 
 The submission file is a JSON object with these fields.
 
