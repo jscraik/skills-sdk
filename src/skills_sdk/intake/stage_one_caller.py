@@ -158,8 +158,15 @@ async def _wait_for_result(
         if stopped := _stopped(budget, cancel):
             return stopped
         if worker.done():
-            return worker.result()
+            return _read_completed_result(worker, budget, cancel)
         await asyncio.wait(waiters, timeout=budget.remaining(), return_when=asyncio.FIRST_COMPLETED)
+
+
+def _read_completed_result(
+    worker: asyncio.Future[StageOneAttemptResult], budget: _AttemptBudget, cancel: asyncio.Future[None] | None
+) -> StageOneAttemptResult:
+    result = worker.result()
+    return _stopped(budget, cancel) or result
 
 
 def _stopped(budget: _AttemptBudget, cancel: asyncio.Future[None] | None) -> StageOneAttemptStopped | None:

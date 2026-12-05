@@ -286,3 +286,27 @@ async def _cancellation_race(ready: StageOneReady) -> None:
     worker.set_result(ready)
     loop.call_soon(cancel.cancel)
     assert await observer == StageOneAttemptStopped("cancelled")
+
+
+def test_deadline_expiring_during_result_read_discards_handoff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ready = stage_one.stage_one_intake(_standalone(tmp_path), verifier=_Verifier())
+    assert isinstance(ready, StageOneReady)
+    clock = [100.0]
+    monkeypatch.setattr(caller_module, "monotonic", lambda: clock[0])
+    assert asyncio.run(_read_at_deadline(ready, clock)) == StageOneAttemptStopped("timed_out")
+
+
+async def _read_at_deadline(ready: StageOneReady, clock: list[float]) -> StageOneAttemptResult:
+    worker = _ResultReadFuture(clock)
+    worker.set_result(ready)
+    return await caller_module._wait_for_result(worker, caller_module._AttemptBudget(105.0), None)
+
+
+class _ResultReadFuture(asyncio.Future[StageOneAttemptResult]):
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def result(self) -> StageOneAttemptResult:
+        self.clock[0] = 105.0
+        return super().result()
