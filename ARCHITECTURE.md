@@ -40,6 +40,10 @@ validation finding. An invalid source revision can leave the candidate
 unresolved. A passing result binds the manifest and receipt to the captured
 candidate. Both paths leave package bytes unchanged.
 
+The builder uses the validator's path-sorted file records to compose the
+manifest. A second scan could read a file changed after validation and put
+those bytes in a manifest under the earlier candidate identity.
+
 ### Package, schema and integration paths
 
 There are three related package-processing paths. A package path captures a filesystem view
