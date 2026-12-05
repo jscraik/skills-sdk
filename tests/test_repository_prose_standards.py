@@ -155,3 +155,60 @@ def test_existing_documentation_link_outside_repository_is_rejected(tmp_path: Pa
     findings = _local_link_findings(repository)
 
     assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 1)]
+
+
+@pytest.mark.parametrize(
+    ("destination", "message"),
+    [("missing.md", "missing local target"), ("guide.md#old-heading", "missing Markdown heading")],
+)
+def test_instruction_links_reject_missing_files_and_headings(tmp_path: Path, destination: str, message: str) -> None:
+    source = tmp_path / "src" / "skills_sdk" / "AGENTS.md"
+    source.parent.mkdir(parents=True)
+    source.write_text(f"[Guide]({destination})\n", encoding="utf-8")
+    source.with_name("guide.md").write_text("# New heading\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.path, finding.line, finding.code) for finding in findings] == [
+        ("src/skills_sdk/AGENTS.md", 1, "broken-link"),
+    ]
+    assert message in findings[0].message
+
+
+def test_instruction_links_accept_rendered_headings(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "## Local heading\n[Local](#local-heading)\n[Schema][route]\n[route]: guide.md#schema-validation-1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "guide.md").write_text(
+        "# Schema `validation`\n\nSchema validation\n-----------------\n", encoding="utf-8"
+    )
+
+    assert _local_link_findings(tmp_path) == []
+
+
+def test_instruction_links_ignore_fenced_headings_and_external_fragments(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "```markdown\n# Demo\n```\n[Demo](#demo)\n[External](https://example.com/guide#demo)\n",
+        encoding="utf-8",
+    )
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 4)]
+
+
+def test_checkout_scans_tracked_nested_instructions(tmp_path: Path) -> None:
+    tracked = tmp_path / "src" / "skills_sdk" / "AGENTS.md"
+    tracked.parent.mkdir(parents=True)
+    tracked.write_text("[Guide](missing.md)\n", encoding="utf-8")
+    untracked = tmp_path / "src" / "AGENTS.md"
+    untracked.write_text("[Draft](missing.md)\n", encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "--", str(tracked)], cwd=tmp_path, check=True)
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.path, finding.line, finding.code) for finding in findings] == [
+        ("src/skills_sdk/AGENTS.md", 1, "broken-link"),
+    ]

@@ -9,12 +9,18 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from itertools import pairwise
 from pathlib import Path
+from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.repository_config_standards import _config_findings
 from scripts.repository_python_standards import Finding, _iter_files, _python_findings, _relative
 
+INSTRUCTION_FILENAME = "AGENTS.md"
 PYTHON_ROOTS = ("src", "scripts", "tests", "examples", ".github/scripts")
 TEXT_ROOTS = ("src", "scripts", "tests", "examples", "docs", ".github")
 PORTABLE_TEXT_FILES = (
@@ -92,7 +98,17 @@ def _local_link_findings(root: Path) -> list[Finding]:
     paths = set(_iter_files(root, ("docs",), (".md",)))
     paths.update(_root_markdown_files(root))
     repository_root = root.resolve()
+    paths.update(_instruction_paths(root, repository_root))
     return [finding for path in sorted(paths) for finding in _markdown_file_findings(root, repository_root, path)]
+
+
+def _instruction_paths(root: Path, repository_root: Path) -> Iterable[Path]:
+    candidates: Iterable[Path]
+    if (root / ".git").exists():
+        candidates = _git_paths(root, "--cached", "--", f":(glob)**/{INSTRUCTION_FILENAME}")
+    else:
+        candidates = root.rglob(INSTRUCTION_FILENAME)
+    return (path for path in candidates if path.is_file() and path.resolve().is_relative_to(repository_root))
 
 
 def _root_markdown_files(root: Path) -> Iterable[Path]:
@@ -182,22 +198,64 @@ def _remaining_fence(line: str, fence: str) -> str:
 def _link_destination_findings(
     root: Path, repository_root: Path, path: Path, line_number: int, raw_destination: str
 ) -> list[Finding]:
-    destination = _local_destination(raw_destination)
+    instruction_link = path.name == INSTRUCTION_FILENAME
+    destination = _local_destination(raw_destination, instruction_link)
     if not destination:
         return []
-    target = (path.parent / destination.split("#", 1)[0]).resolve()
-    if not target.is_relative_to(repository_root):
-        message = f"local target escapes repository root {destination!r}"
-        return [Finding(_relative(root, path), line_number, "broken-link", message)]
-    if not target.exists():
-        return [Finding(_relative(root, path), line_number, "broken-link", f"missing local target {destination!r}")]
+    filename, _, fragment = destination.partition("#")
+    target = (path.parent / filename).resolve() if filename else path.resolve()
+    if problem := _local_link_problem(repository_root, target, fragment if instruction_link else ""):
+        return [Finding(_relative(root, path), line_number, "broken-link", f"{problem} {destination!r}")]
     return []
 
 
-def _local_destination(raw_destination: str) -> str:
+def _local_link_problem(repository_root: Path, target: Path, fragment: str) -> str | None:
+    if not target.is_relative_to(repository_root):
+        return "local target escapes repository root"
+    if not target.exists():
+        return "missing local target"
+    if _missing_markdown_heading(target, fragment):
+        return "missing Markdown heading in"
+    return None
+
+
+def _missing_markdown_heading(target: Path, fragment: str) -> bool:
+    return (
+        bool(fragment)
+        and target.suffix.lower() == ".md"
+        and target.is_file()
+        and unquote(fragment) not in _markdown_heading_slugs(target)
+    )
+
+
+def _markdown_heading_slugs(path: Path) -> set[str]:
+    tokens = MarkdownIt().parse(path.read_text(encoding="utf-8"))
+    headings: set[str] = set()
+    for heading, inline in pairwise(tokens):
+        if heading.type == "heading_open":
+            headings.add(_available_heading_slug(_heading_slug(inline.children or ()), headings))
+    return headings
+
+
+def _heading_slug(children: Sequence[Token]) -> str:
+    text = "".join(child.content for child in children if child.type in {"text", "code_inline"})
+    return re.sub(r"[^\w -]", "", text.lower()).replace(" ", "-")
+
+
+def _available_heading_slug(slug: str, headings: set[str]) -> str:
+    candidate = slug
+    suffix = 1
+    while candidate in headings:
+        candidate = f"{slug}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _local_destination(raw_destination: str, instruction_link: bool) -> str:
     tokens = raw_destination.strip().split()
     destination = tokens[0].strip("<>") if tokens else ""
-    if destination.startswith(("#", "http://", "https://", "mailto:")):
+    ignored = ("http://", "https://", "mailto:")
+    if destination.startswith(ignored if instruction_link else (*ignored, "#")):
         return ""
     return destination
 
@@ -222,7 +280,11 @@ def _python_paths(root: Path) -> Iterable[Path]:
 
 
 def _git_python_paths(root: Path) -> set[Path]:
-    command = ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.py"]
+    return _git_paths(root, "--cached", "--others", "--exclude-standard", "--", "*.py")
+
+
+def _git_paths(root: Path, *arguments: str) -> set[Path]:
+    command = ["git", "ls-files", "-z", *arguments]
     environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     paths = subprocess.check_output(command, cwd=root, env=environment)
     return {root / os.fsdecode(path) for path in paths.split(b"\0") if path}
