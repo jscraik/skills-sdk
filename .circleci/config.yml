@@ -4,6 +4,9 @@ parameters:
   publisher_preflight:
     type: boolean
     default: false
+  publisher_request_ref:
+    type: string
+    default: ""
 
 jobs:
   publisher-preflight:
@@ -43,7 +46,7 @@ jobs:
     docker:
       - image: cimg/python:3.12.12
     environment:
-      SDK_PUBLISHER_REQUEST: << pipeline.trigger_parameters.webhook.body >>
+      SDK_PUBLISHER_REQUEST_REF: << pipeline.parameters.publisher_request_ref >>
     steps:
       - checkout:
           method: full
@@ -221,7 +224,9 @@ workflows:
   cloud-publisher:
     when:
       and:
-        - equal: [webhook, << pipeline.trigger.type >>]
+        - equal: [api, << pipeline.trigger.type >>]
+        - not:
+            equal: ["", << pipeline.parameters.publisher_request_ref >>]
         - equal: [jscraik/skills-sdk, << pipeline.config.repository.name >>]
         - equal: [refs/heads/main, << pipeline.config.ref >>]
         - equal: [.circleci/config.yml, << pipeline.config.file_path >>]

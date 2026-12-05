@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import shutil
 from dataclasses import replace
@@ -176,15 +177,15 @@ def test_publisher_context_is_limited_to_trusted_main() -> None:
     config = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
     workflow = config["workflows"]["cloud-publisher"]
     assert workflow["jobs"] == [{"cloud-publisher": {"context": "skills-sdk-cloud-publisher"}}]
-    guards = [item["equal"] for item in workflow["when"]["and"]]
-    assert ["webhook", "<< pipeline.trigger.type >>"] in guards
+    rules = workflow["when"]["and"]
+    guards = [item["equal"] for item in rules if "equal" in item]
+    assert ["api", "<< pipeline.trigger.type >>"] in guards
+    assert {"not": {"equal": ["", "<< pipeline.parameters.publisher_request_ref >>"]}} in rules
     assert ["jscraik/skills-sdk", "<< pipeline.config.repository.name >>"] in guards
     assert ["refs/heads/main", "<< pipeline.config.ref >>"] in guards
     assert ["main", "<< pipeline.git.branch >>"] in guards
-    assert ["<< pipeline.config.sha >>", "<< pipeline.git.revision >>"] in guards
     assert config["jobs"]["cloud-publisher"]["steps"][0] == {"checkout": {"method": "full"}}
-    step = config["jobs"]["cloud-publisher"]["steps"][1]["run"]
-    assert step["command"] == "/usr/bin/python3 -I -B scripts/circleci_publisher.py"
+    assert ["<< pipeline.config.sha >>", "<< pipeline.git.revision >>"] in guards
 
 
 def _signing_fixture(monkeypatch: pytest.MonkeyPatch, runner: publisher.Runner, fixture: Path) -> None:
@@ -221,3 +222,58 @@ def test_rejects_unverified_hosted_commit(monkeypatch: pytest.MonkeyPatch, ref: 
     monkeypatch.setattr(publisher, "_github", lambda *_: next(outputs))
     with pytest.raises(publisher.PublisherError, match=r"exact pushed head|commit signature"):
         publisher._verify_pushed(publisher.Runner(ROOT), "codex/cloud-fixture", HEAD, "fixture")
+
+
+def test_publisher_binds_api_reference_as_data() -> None:
+    """Keep the request reference out of the shell and use a complete trusted clone."""
+    config = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
+    job = config["jobs"]["cloud-publisher"]
+    assert config["parameters"]["publisher_request_ref"]["default"] == ""
+    assert job["environment"] == {"SDK_PUBLISHER_REQUEST_REF": "<< pipeline.parameters.publisher_request_ref >>"}
+    assert job["steps"][0] == {"checkout": {"method": "full"}}
+    assert job["steps"][1]["run"]["command"] == "/usr/bin/python3 -I -B scripts/circleci_publisher.py"
+
+
+GIST_ID, GIST_REVISION = "d" * 32, "e" * 40
+
+
+def _gist_response(raw: str, owner: str = "jscraik", truncated: bool = False) -> dict[str, Any]:
+    return {
+        "id": GIST_ID,
+        "owner": {"login": owner},
+        "files": {"request.json": {"content": raw, "truncated": truncated}},
+    }
+
+
+def test_loads_exact_gist_revision_and_digest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify the specific revision is requested and bind the exact returned bytes."""
+    raw = json.dumps(_payload())
+    seen: list[tuple[str, str]] = []
+
+    def fetch(gist: str, revision: str) -> dict[str, Any]:
+        seen.append((gist, revision))
+        return _gist_response(raw)
+
+    monkeypatch.setattr(publisher, "_fetch_gist", fetch)
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    assert publisher.load_submission(f"{GIST_ID}:{GIST_REVISION}:{digest}") == publisher.parse_request(raw)
+    assert seen == [(GIST_ID, GIST_REVISION)]
+
+
+@pytest.mark.parametrize(
+    ("owner", "truncated", "match"),
+    [("other", False, "expected Gist and owner"), ("jscraik", True, "complete request"), ("jscraik", False, "digest")],
+)
+def test_rejects_unbound_or_truncated_gist(
+    monkeypatch: pytest.MonkeyPatch, owner: str, truncated: bool, match: str
+) -> None:
+    """Reject an unsafe or altered remote submission before parsing it as a request."""
+    monkeypatch.setattr(publisher, "_fetch_gist", lambda *_: _gist_response(json.dumps(_payload()), owner, truncated))
+    with pytest.raises(publisher.PublisherError, match=match):
+        publisher.load_submission(f"{GIST_ID}:{GIST_REVISION}:{'0' * 64}")
+
+
+def test_rejects_arbitrary_url_in_submission_reference() -> None:
+    """Only a fixed-shape immutable GitHub reference can reach the fetcher."""
+    with pytest.raises(publisher.PublisherError, match="Submission reference"):
+        publisher.load_submission("https://example.org/untrusted")

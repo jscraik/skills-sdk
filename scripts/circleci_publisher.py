@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "jscraik/skills-sdk"
@@ -22,6 +23,9 @@ API = f"repos/{REPOSITORY}"
 MAIN = "refs/heads/main"
 SCHEMA = "skills-sdk-publisher/v1"
 MAX_REQUEST_BYTES = 64 * 1024
+MAX_GIST_RESPONSE = 512 * 1024
+GIST_REF = re.compile(r"([a-f0-9]{32}):([a-f0-9]{40}):([a-f0-9]{64})")
+GIST_FILE = "request.json"
 SHA = re.compile(r"[a-f0-9]{40}")
 FIELDS = {"schema", "base_sha", "patch", "scope", "title", "body"}
 PYTHON = "/usr/bin/python3"
@@ -50,6 +54,47 @@ class Request:
         content = (self.base_sha, self.patch.hex(), self.scope, self.title, self.body)
         digest = hashlib.sha256(json.dumps(content).encode()).hexdigest()
         return f"codex/cloud-{digest[:32]}"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    """Keep the unauthenticated request on the fixed GitHub API endpoint."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        """Decline all redirects."""
+        return None
+
+
+def _fetch_gist(gist: str, revision: str) -> Any:
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    with opener.open(f"https://api.github.com/gists/{gist}/{revision}", timeout=15) as response:
+        raw = response.read(MAX_GIST_RESPONSE + 1)
+    if len(raw) > MAX_GIST_RESPONSE:
+        raise PublisherError("GitHub submission response exceeds the size limit")
+    return json.loads(raw)
+
+
+def _gist_file(response: Any, gist: str) -> str:
+    if (response["id"], response["owner"]["login"]) != (gist, REPOSITORY.split("/")[0]):
+        raise PublisherError("GitHub submission does not match the expected Gist and owner")
+    files = response["files"]
+    if files.keys() != {GIST_FILE} or files[GIST_FILE]["truncated"] is not False:
+        raise PublisherError("GitHub submission must contain one complete request.json")
+    content = files[GIST_FILE]["content"]
+    if not isinstance(content, str):
+        raise PublisherError("GitHub submission must be UTF-8 text")
+    return content
+
+
+def load_submission(reference: str) -> Request:
+    """Read a pinned GitHub submission and authenticate its supplied digest."""
+    match = GIST_REF.fullmatch(reference)
+    if match is None:
+        raise PublisherError("Submission reference must bind the Gist ID, revision and SHA-256")
+    gist, revision, digest = match.groups()
+    raw = _gist_file(_fetch_gist(gist, revision), gist)
+    if hashlib.sha256(raw.encode()).hexdigest() != digest:
+        raise PublisherError("GitHub submission does not match the request digest")
+    return parse_request(raw)
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -313,10 +358,18 @@ def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path)
     return _open_draft(candidate, request, head, token)
 
 
+def _request_for_main() -> Request:
+    revision = os.environ.get("CIRCLE_SHA1", "")
+    if os.environ.get("CIRCLE_BRANCH") != "main" or SHA.fullmatch(revision) is None:
+        raise PublisherError("Publisher requires the trusted CircleCI main checkout")
+    request = load_submission(os.environ.get("SDK_PUBLISHER_REQUEST_REF", ""))
+    if request.base_sha != revision:
+        raise PublisherError("Publisher request base differs from the CircleCI revision")
+    return request
+
+
 def _run_on_main() -> None:
-    request = parse_request(os.environ.get("SDK_PUBLISHER_REQUEST", ""))
-    if os.environ.get("CIRCLE_BRANCH") != "main" or os.environ.get("CIRCLE_SHA1") != request.base_sha:
-        raise PublisherError("Publisher requires the trusted main revision as its request base")
+    request = _request_for_main()
     with tempfile.TemporaryDirectory(prefix="sdk-publisher-") as directory:
         scratch = Path(directory).resolve()
         checkout = scratch / "checkout"
