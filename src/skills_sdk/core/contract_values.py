@@ -11,7 +11,7 @@ import json
 import math
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any, Protocol
@@ -58,16 +58,32 @@ def candidate_content_sha256(files: Iterable[_ContentDigestFile]) -> str:
 
 type JsonValue = str | int | float | bool | dict[str, "JsonValue"] | list["JsonValue"] | None
 MAX_JSON_NESTING_DEPTH = 100
+_MAX_JSON_VALUES = 4_194_304
 
 
-def _require_json_value(value: object, active_containers: set[int] | None = None, depth: int = 0) -> JsonValue:
-    """Normalize a bounded acyclic value into the public JSON value contract."""
+@dataclass
+class _JsonNormalization:
+    remaining: int
+    active: set[int] = field(default_factory=set)
+
+    def consume(self) -> None:
+        if self.remaining == 0:
+            raise ContractError("invalid_json_value", "schema payload exceeds the maximum JSON value count")
+        self.remaining -= 1
+
+
+def _require_json_value(value: object) -> JsonValue:
+    """Normalize JSON-compatible input with a budget for each occurrence visited."""
+    return _normalize_value(value, _JsonNormalization(_MAX_JSON_VALUES), 0)
+
+
+def _normalize_value(value: object, state: _JsonNormalization, depth: int) -> JsonValue:
+    state.consume()
     _check_json_limits(value, depth)
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, (Mapping, Sequence)):
-        active = active_containers if active_containers is not None else set()
-        return _normalize_container(value, active, depth)
+        return _normalize_container(value, state, depth)
     raise ContractError("invalid_json_value", "schema payload must contain only JSON-compatible values")
 
 
@@ -80,23 +96,28 @@ def _check_json_limits(value: object, depth: int) -> None:
         raise ContractError("invalid_json_value", "schema payload must contain only JSON-compatible values")
 
 
-def _normalize_container(value: Mapping[object, object] | Sequence[object], active: set[int], depth: int) -> JsonValue:
+def _normalize_container(
+    value: Mapping[object, object] | Sequence[object], state: _JsonNormalization, depth: int
+) -> JsonValue:
     container_id = id(value)
-    if container_id in active:
+    if container_id in state.active:
         raise ContractError("invalid_json_value", "schema payload cannot contain cyclic containers")
-    active.add(container_id)
+    state.active.add(container_id)
     try:
         if isinstance(value, Mapping):
-            return _normalize_object(value, active, depth + 1)
-        return [_require_json_value(item, active, depth + 1) for item in value]
+            return _normalize_object(value, state, depth + 1)
+        return [_normalize_value(item, state, depth + 1) for item in value]
     finally:
-        active.remove(container_id)
+        state.active.remove(container_id)
 
 
-def _normalize_object(value: Mapping[object, object], active: set[int], depth: int) -> dict[str, JsonValue]:
-    if not all(isinstance(key, str) for key in value):
-        raise ContractError("invalid_json_value", "JSON object keys must be strings")
-    return {str(key): _require_json_value(item, active, depth) for key, item in value.items()}
+def _normalize_object(value: Mapping[object, object], state: _JsonNormalization, depth: int) -> dict[str, JsonValue]:
+    normalized: dict[str, JsonValue] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise ContractError("invalid_json_value", "JSON object keys must be strings")
+        normalized[str(key)] = _normalize_value(item, state, depth)
+    return normalized
 
 
 def _is_payload_sequence(value: object) -> bool:
