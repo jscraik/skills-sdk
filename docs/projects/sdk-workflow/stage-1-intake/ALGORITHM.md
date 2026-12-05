@@ -235,7 +235,14 @@ Each row uses the case name from the [approved hand traces](#worked-checks) and 
 
 Use the [local Python entry point](../../../api.md#shared-stage-1-intake),
 `skills_sdk.intake.stage_one_intake(request, verifier=verifier)`.
-On 4 December 2026, all 33 local Stage 1 tests passed with an injected verifier.
+On 5 December 2026, all 39 local Stage 1 tests passed with an injected verifier
+at revision `92bb458ccc79b865d0e1b1cf52be9421899e4033`. The command ran from
+the repository root in the pinned environment.
+
+```bash
+mise exec -- uv run --frozen --extra images pytest -o addopts= -q tests/test_stage_one_intake.py tests/test_stage_one_intake_evidence.py
+```
+
 The [handoff tests](../../../../tests/test_stage_one_intake.py) passed ready
 handoffs to both quality consumers. The
 [evidence tests](../../../../tests/test_stage_one_intake_evidence.py) covered

@@ -229,7 +229,7 @@ def _confirm(
         return admission.stop("H", "stage_one_evidence_unconfirmed")
     if code := _confirmation_problem(admission, confirmation):
         return admission.stop("H", code)
-    return confirmation
+    return _expired_approval_blocker(admission, confirmation) or confirmation
 
 
 def _confirmation_problem(admission: _Admission, confirmation: StageOneEvidenceConfirmation) -> str | None:
@@ -239,10 +239,14 @@ def _confirmation_problem(admission: _Admission, confirmation: StageOneEvidenceC
         return f"stage_one_evidence_{confirmation.reason}"
     if (confirmation.valid, confirmation.current_version) != (True, admission.view.version):
         return "stage_one_evidence_changed"
-    if _decision_expired(admission.view, confirmation):
-        return "stage_one_evidence_expired"
     return None
 
 
-def _decision_expired(view: StageOneEvidenceView, confirmation: StageOneEvidenceConfirmation) -> bool:
-    return any(item.decision and item.decision.expires_at <= confirmation.confirmed_at for item in view.subjects)
+def _expired_approval_blocker(
+    admission: _Admission, confirmation: StageOneEvidenceConfirmation
+) -> StageOneBlocked | None:
+    for item in admission.view.subjects:
+        decision = item.decision
+        if decision is not None and decision.expires_at <= confirmation.confirmed_at:
+            return admission.stop("H", "stage_one_evidence_expired", item.subject.source_path, decision.reference)
+    return None

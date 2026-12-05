@@ -199,6 +199,7 @@ def test_gate_h_blocks_an_approval_expiring_at_confirmation_even_with_same_versi
     blocked = stage_one_intake(request, verifier=verifier)
     assert isinstance(blocked, StageOneBlocked) and blocked.gate == "H"
     assert blocked.code == "stage_one_evidence_expired" and blocked.evidence_version == "17"
+    assert blocked.evidence_refs == (request.intake.source_path, "decisions/transfer")
 
 
 def test_gate_h_blocks_when_the_evidence_verifier_is_unavailable(tmp_path: Path) -> None:
