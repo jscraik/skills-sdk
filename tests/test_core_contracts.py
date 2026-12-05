@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 from jsonschema import Draft202012Validator
 
+from skills_sdk.core import contract_values
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import (
     PORTABLE_PATH_CONTROL_PATTERN,
@@ -248,6 +249,28 @@ def test_schema_registry_rejects_excessive_json_nesting() -> None:
         SchemaRegistry().validate("receipt-base.v1", payload)
 
     assert error.value.code == "invalid_json_value"
+
+
+@pytest.mark.parametrize("shared", [[None], {"entry": None}])
+def test_schema_registry_counts_repeated_container_occurrences(monkeypatch: pytest.MonkeyPatch, shared: object) -> None:
+    monkeypatch.setattr(contract_values, "_MAX_JSON_VALUES", 17)
+    payload = _receipt()
+    payload["evidence"] = [shared, shared, shared]
+
+    with pytest.raises(ContractError, match="maximum JSON value count") as error:
+        SchemaRegistry().validate("receipt-base.v1", payload)
+
+    assert error.value.code == "invalid_json_value"
+
+
+def test_schema_registry_accepts_normal_nested_input_at_value_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contract_values, "_MAX_JSON_VALUES", 13)
+    registry = SchemaRegistry()
+    payload = _receipt()
+    payload["evidence"] = ("tests/fixtures/synthetic-skill/SKILL.md",)
+
+    registry.validate("receipt-base.v1", payload)
+    registry.validate("receipt-base.v1", payload)
 
 
 def test_public_core_parser_keeps_explicit_receipt_base_support() -> None:
