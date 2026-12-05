@@ -1037,7 +1037,7 @@ spending. See [CLI input boundaries](cli.md#matched-evaluation) and
 
 `skills_sdk.intake.stage_one_intake(request, verifier=verifier)` is the
 read-only Python entry point for the
-[Stage 1 algorithm](projects/sdk-workflow/stage-1-intake/ALGORITHM.md).
+[Stage 1 algorithm](projects/sdk-workflow/stages/s1/ALGORITHM.md).
 Use `StageOneRequest` and the verifier and handoff types in
 `skills_sdk.intake.stage_one_contracts`. The first version handles
 repository-backed standalone create, update and external checks, plus

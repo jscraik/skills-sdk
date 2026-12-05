@@ -23,7 +23,7 @@ records delivery status and links to the available maps.
 
 | Stage | State maps |
 | --- | --- |
-| S1 | [Candidate intake and identity](s1-candidate-intake-state-map.md) |
+| S1 | [Candidate intake and identity](projects/sdk-workflow/stages/s1/s1-candidate-intake-state-map.md) |
 | S2 | [Package validation and quality](projects/sdk-workflow/stages/s2/s2-package-quality-state-map.md) |
 | S3 | [Pre-execution admission](projects/sdk-workflow/stages/s3/s3-pre-execution-admission-state-map.md) |
 | S4 | [Matched evaluation](projects/sdk-workflow/stages/s4/matched-evaluation-state-map.md) |
