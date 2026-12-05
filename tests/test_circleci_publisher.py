@@ -89,21 +89,24 @@ def test_rejects_ambiguous_or_reserved_scope(scope: list[str]) -> None:
         publisher.parse_request(json.dumps({**_payload(), "scope": scope}))
 
 
+def _unexpected_scope_side_effect(*_: Any) -> None:
+    pytest.fail("scope mismatch reached publication")
+
+
+@pytest.mark.parametrize("patch_path", [b"note.md", b".github/workflows/ci.yml"])
 def test_scope_mismatch_stops_before_provider_or_signing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     checkout: tuple[publisher.Runner, publisher.Runner, publisher.Request],
+    patch_path: bytes,
 ) -> None:
     """Reject an incomplete declaration before even looking up the remote base."""
-
-    def unexpected(*_: Any) -> str:
-        pytest.fail("scope mismatch reached the remote or signer")
-
     trusted, candidate, request = checkout
-    monkeypatch.setattr(publisher, "_remote_ref", unexpected)
-    monkeypatch.setattr(publisher, "_sign", unexpected)
+    for step in ("_remote_ref", "_installation_token", "_sign", "_publish_branch", "_open_draft"):
+        monkeypatch.setattr(publisher, step, _unexpected_scope_side_effect)
+    request = replace(request, patch=NEW_FILE.replace(b"note.md", patch_path), scope=("other.md",))
     with pytest.raises(publisher.PublisherError, match="scope does not match"):
-        publisher.publish(trusted, candidate, replace(request, scope=("other.md",)), tmp_path)
+        publisher.publish(trusted, candidate, request, tmp_path)
 
 
 def test_rejects_untrusted_base_and_invalid_body(
@@ -344,6 +347,31 @@ def _gist_response(raw: str, owner: str = "jscraik", truncated: bool = False) ->
         "owner": {"login": owner},
         "files": {"request.json": {"content": raw, "truncated": truncated}},
     }
+
+
+@pytest.mark.parametrize(
+    "path", [".github/workflows/ci.yml", ".github/workflows/nested/ci.yml", ".GitHub/WorkFlows/ci.yml"]
+)
+def test_workflow_scope_stops_before_publication(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    """Reject workflow submissions through the CircleCI job's admission path."""
+    payload = _payload()
+    payload["patch"] = base64.b64encode(NEW_FILE.replace(b"note.md", path.encode())).decode()
+    raw = json.dumps({**payload, "scope": [path]})
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    monkeypatch.setenv("CIRCLE_BRANCH", "main")
+    monkeypatch.setenv("CIRCLE_SHA1", payload["base_sha"])
+    monkeypatch.setenv("SDK_PUBLISHER_REQUEST_REF", f"{GIST_ID}:{GIST_REVISION}:{digest}")
+    monkeypatch.setattr(publisher, "_fetch_gist", lambda *_: _gist_response(raw))
+    monkeypatch.setattr(publisher, "publish", lambda *_: pytest.fail("workflow scope reached publication"))
+    with pytest.raises(publisher.PublisherError, match="GitHub Actions workflow paths"):
+        publisher._run_on_main()
+
+
+@pytest.mark.parametrize("path", ["README.md", ".github/workflows-guide.md", "docs/.github/workflows/example.yml"])
+def test_admits_scope_outside_github_workflows(path: str) -> None:
+    """Allow ordinary files and near-neighbours outside the workflow directory."""
+    payload = {**_payload(), "scope": [path]}
+    assert publisher.parse_request(json.dumps(payload)).scope == (path,)
 
 
 def test_loads_exact_gist_revision_and_digest(monkeypatch: pytest.MonkeyPatch) -> None:

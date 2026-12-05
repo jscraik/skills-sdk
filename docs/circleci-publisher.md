@@ -34,10 +34,15 @@ The submission file is a JSON object with these fields.
 | `body` | Completed PR description, up to 24,000 characters |
 
 The complete JSON body is limited to 64 KiB. Scope contains up to 200 unique
-repository-relative paths. The publisher reserves `.tmp` for Dots evidence and
-rejects new or modified symlink and submodule entries. Submit only content that
-can appear in a public PR. Keep credentials and private source out of the
-request.
+repository-relative paths. The publisher rejects `.github/workflows/` paths
+at admission, including paths in nested directories. Workflow changes require
+GitHub's Workflows permission. The publisher keeps only Contents and Pull
+requests write access and rejects these submissions before minting a token.
+Use the signed local PR route for workflow changes.
+
+The publisher reserves `.tmp` for Dots evidence and rejects new or modified
+symlink and submodule entries. Submit only content that can appear in a public
+PR. Keep credentials and private source out of the request.
 
 ## Check an interrupted publication
 

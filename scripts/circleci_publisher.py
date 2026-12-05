@@ -135,6 +135,8 @@ def _safe_path(value: object) -> str:
     valid_shape = parts[0] != ".tmp" and not {"", ".", "..", ".git"}.intersection(parts)
     if not all((valid_shape, path == path.strip(), "\\" not in path, _no_controls(path))):
         raise PublisherError("Scope contains an unsafe or reserved path")
+    if parts[:2] == [".github", "workflows"]:
+        raise PublisherError("Scope contains unsupported GitHub Actions workflow paths")
     return path
 
 
