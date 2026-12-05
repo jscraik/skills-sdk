@@ -43,12 +43,14 @@ stateDiagram-v2
 | `blocked` | Inspect the first stopped gate and any retained evidence references. Correct the responsible input or obtain current evidence and start a fresh attempt. |
 | `ready` | Retain the confirmed evidence version and time. Pass the returned arguments to `check_local_quality` for a skill or `check_plugin_quality` for a plugin. The quality service recaptures source and applies the [S2 checks](../s2/s2-package-quality-state-map.md). Release authority is assessed separately. |
 
-## Planned caller deadline and cancellation
+## Caller deadline and cancellation
 
-The caller-side [deadline and cancellation design](ALGORITHM.md#stage-1-deadline-and-cancellation)
-is **planned**. The synchronous SDK call still waits for capture and verifier
-responses. The planned caller owns one monotonic deadline for the whole
-attempt and passes the remaining budget to the verifier for each request.
+The [async caller](../../../../api.md#bound-the-callers-wait) implements the
+[deadline and cancellation design](ALGORITHM.md#stage-1-deadline-and-cancellation).
+It owns one monotonic deadline and passes the remaining budget to each
+verifier request. The synchronous SDK call still waits for its dependencies.
+
+<a id="planned-caller-deadline-and-cancellation"></a>
 
 ```mermaid
 stateDiagram-v2
@@ -57,10 +59,10 @@ stateDiagram-v2
     state "Stage 1 result received" as Received
     state "Attempt timed out" as TimedOut
     state "Attempt cancelled" as Cancelled
-    [*] --> Waiting: Start attempt [planned]
-    Waiting --> Received: Receive result [planned, before timeout or cancellation]
-    Waiting --> TimedOut: Stop waiting [planned, deadline reached]
-    Waiting --> Cancelled: Stop waiting [planned, caller cancels]
+    [*] --> Waiting: Start attempt [worker slot available]
+    Waiting --> Received: Receive result [before timeout or cancellation]
+    Waiting --> TimedOut: Stop waiting [deadline reached]
+    Waiting --> Cancelled: Stop waiting [caller cancels]
     Received --> [*]
     TimedOut --> [*]
     Cancelled --> [*]
@@ -68,7 +70,9 @@ stateDiagram-v2
 
 Timeout and cancellation withhold the handoff. The caller discards late
 results, including `ready`. Any underlying work can continue, so a
-worker-based caller keeps that slot occupied until the worker exits.
+worker-based caller keeps that slot occupied until the worker exits. If all
+slots are occupied, an attempt returns `capacity_exceeded` before entering
+the map. Native task cancellation propagates to the caller.
 
 For standalone inspection, `intake` reports skill validation and a decision
 based on caller-supplied checks. A normalized receipt can still have a

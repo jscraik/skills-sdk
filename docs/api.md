@@ -1077,6 +1077,32 @@ view. The handoff grants no release authority.
 Stage 1 uses in-process request and result types. It adds no persisted
 receipt family, JSON Schema resource or CLI route.
 
+#### Bound the caller's wait
+
+Use `skills_sdk.intake.StageOneCaller` from an async calling workflow that
+needs a deadline. Reuse one caller for the workflow so its worker limit
+applies across attempts. Each `await caller.run(request, verifier=verifier,
+timeout_seconds=seconds, cancel=cancel_signal)` uses one monotonic budget.
+`timeout_seconds` must be positive and finite. Implement
+`StageOneDeadlineVerifier` from `skills_sdk.intake.stage_one_caller` to accept
+the remaining `timeout_seconds` on both evidence requests and enforce it in
+the adapter.
+
+A result observed before the deadline is the existing Stage 1 result.
+Otherwise the caller returns `StageOneAttemptStopped` with `timed_out`,
+`cancelled`, or `capacity_exceeded` when all workers are occupied. For explicit
+cancellation, create a fresh `asyncio.Future[None]` on the calling event loop
+and pass it as `cancel`. Complete it with `set_result(None)` or call its
+`cancel()` method to signal cancellation. Once done, the signal stays set and
+takes precedence over a result the caller has yet to receive. Native task
+cancellation propagates `asyncio.CancelledError`.
+
+Stopped attempts carry no handoff. Late results are discarded, and a worker
+keeps its slot until it exits. Start a new attempt for a fresh capture and
+evidence view. Call `close()` when finished to close submissions while active
+workers finish. A deadline bounds the caller's wait. A blocked synchronous
+dependency can keep running, including during interpreter shutdown.
+
 ### Local recovery archive candidate
 
 The local repair adds explicit archive-source families for user-supplied recovery

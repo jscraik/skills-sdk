@@ -2,7 +2,7 @@
 
 **Accepted design · 4 December 2026.** A developer or automation submits a prepared local candidate with explicit intent and source and owner evidence. Stage 1 decides whether it can proceed to the named local quality check, needs an ownership decision, or is blocked. The shared entry point is **Implemented** for the [local Python API](../../../../api.md#shared-stage-1-intake) using an operator-provided verifier. See the [decision record](decision-record.md).
 
-The [S1 candidate intake state map](s1-candidate-intake-state-map.md) shows the implemented quality handoff and the planned caller deadline and cancellation outcomes. The [S2 package quality state map](../s2/s2-package-quality-state-map.md) covers the local checks that receive the handoff.
+The [S1 candidate intake state map](s1-candidate-intake-state-map.md) shows the implemented quality handoff and caller deadline and cancellation outcomes. The [S2 package quality state map](../s2/s2-package-quality-state-map.md) covers the local checks that receive the handoff.
 
 ## Implemented flow
 
@@ -270,19 +270,19 @@ If the caller uses workers, bound in-flight attempts and count a timed-out or
 cancelled worker until it exits. Guaranteed termination of the underlying
 work would require a separate execution boundary and cleanup evidence.
 
-**Implementation and proof pending.** The synchronous Stage 1 entry point
-still waits for current-source capture (B), baseline capture (D), evidence
-open (E) and evidence confirmation (H). Its unavailable-verifier test covers
-a verifier that returns without usable evidence. The Algorithmic Design
-0.1.7 step checker reported four unresolved silence checks inside that entry
-point.
+**Implemented for the [async caller](../../../../api.md#bound-the-callers-wait).**
+`StageOneCaller` uses one budget across worker submission and the running
+attempt, and passes the remaining duration to both verifier calls. A full
+worker pool returns `capacity_exceeded` without starting intake. The synchronous
+entry point still waits for its dependencies. The original Algorithmic Design
+0.1.7 step checker identified four unresolved silence checks inside that
+synchronous entry point.
 
-Verify the deadline at the calling workflow with a controlled silent
-dependency at each of B, D, E and H. Exercise explicit cancellation, a late
-successful confirmation, a prompt existing blocker and a successful handoff.
-For a worker-based caller, also verify that a timed-out worker holds its
-slot until it exits. Use a fresh attempt to prove that retry recaptures source
-and opens a new evidence view.
+The [caller tests](../../../../../tests/test_stage_one_caller.py) exercise
+controlled silence at B, D, E and H, explicit and native task cancellation,
+late success, prompt blockers and verified handoffs. They also cover
+retention of a worker slot and fresh retry. Adapter-specific network timeout
+behavior and termination of a blocked worker are outside this proof.
 
 ## Related workflow state maps
 
