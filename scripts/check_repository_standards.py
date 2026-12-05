@@ -44,6 +44,11 @@ MACHINE_PATH_PATTERNS = (
     re.compile(r"[A-Za-z]:\\" + r"Users\\[^\\\s]+\\"),
 )
 MARKDOWN_FENCE_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*$")
+INSTRUCTION_INLINE_LITERAL_RE = re.compile(
+    r"(?<!\\)(?:\\\\)*<!--.*?-->"
+    r"|(?<![`\\])(?:\\\\)*(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)",
+    re.DOTALL,
+)
 
 
 PROSE_SUFFIXES = (".md", ".mdx", ".adoc", ".rst")
@@ -117,11 +122,39 @@ def _root_markdown_files(root: Path) -> Iterable[Path]:
 
 
 def _markdown_file_findings(root: Path, repository_root: Path, path: Path) -> Iterable[Finding]:
-    lines = _visible_markdown_lines(path.read_text(encoding="utf-8").splitlines())
+    source = path.read_text(encoding="utf-8")
+    if path.name == INSTRUCTION_FILENAME:
+        source = _mask_instruction_examples(source)
+    lines = _visible_markdown_lines(source.splitlines())
     definitions = _reference_definitions(lines)
     for number, line in lines:
         if not REFERENCE_DEFINITION_RE.match(line):
             yield from _markdown_line_findings(root, repository_root, path, (number, line), definitions)
+
+
+def _mask_instruction_examples(source: str) -> str:
+    lines = source.splitlines(keepends=True)
+    for token in MarkdownIt().parse(source):
+        if token.map is None:
+            continue
+        start, end = token.map
+        if _literal_block(token):
+            lines[start:end] = ["\n"] * (end - start)
+        elif token.type == "inline":
+            block = "".join(lines[start:end])
+            lines[start:end] = INSTRUCTION_INLINE_LITERAL_RE.sub(_mask_inline_example, block).splitlines(keepends=True)
+    return "".join(lines)
+
+
+def _literal_block(token: Token) -> bool:
+    return token.type in {"fence", "code_block"} or (
+        token.type == "html_block" and token.content.lstrip().startswith("<!--")
+    )
+
+
+def _mask_inline_example(match: re.Match[str]) -> str:
+    # Hide link delimiters while preserving line numbers and reference labels.
+    return match.group().translate(str.maketrans("[]", "xx"))
 
 
 def _reference_definitions(lines: Sequence[tuple[int, str]]) -> dict[str, tuple[str, int]]:

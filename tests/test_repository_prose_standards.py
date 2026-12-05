@@ -227,3 +227,54 @@ def test_instruction_links_accept_only_rendered_html_anchors(tmp_path: Path) -> 
         encoding="utf-8",
     )
     assert [finding.line for finding in _local_link_findings(tmp_path)] == [3, 4, 5]
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "`[Inline](#missing-inline)`",
+        "`` `[Double delimiter](#missing-double)` ``",
+        "`Prefix\n[Multiline code](#missing-multiline-code)`",
+        "<!-- [Inline comment](#missing-comment) -->",
+        "<!--\n```markdown\n[Comment body](#missing-comment-body)\n-->",
+        "<!--\n\n[Hidden link](#missing-comment-after-blank)\n-->",
+    ],
+)
+def test_instruction_link_examples_do_not_hide_rendered_links(tmp_path: Path, example: str) -> None:
+    source = tmp_path / "AGENTS.md"
+    source.write_text(f"# Start\n\n{example}\n\n[Valid](#start) [Broken](#missing-rendered)\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", example.count("\n") + 5)]
+    assert "#missing-rendered" in findings[0].message
+
+
+def test_instruction_links_keep_rendered_text_after_inline_literals(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "`[Hidden](#hidden)` [Broken](#inline)\nText <!-- [Hidden](#hidden) --> [Broken](#comment)\n",
+        encoding="utf-8",
+    )
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [finding.line for finding in findings] == [1, 2]
+    assert all("#hidden" not in finding.message for finding in findings)
+
+
+def test_instruction_link_code_spans_stay_within_their_block(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "- A single unmatched `\n- [Broken](#between-markers)\n- Another unmatched `\n",
+        encoding="utf-8",
+    )
+
+    assert [finding.line for finding in _local_link_findings(tmp_path)] == [2]
+
+
+def test_instruction_link_keeps_inline_code_in_reference_labels(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text("[Command][`route`]\n\n[`route`]: #missing-target\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 3)]
+    assert "#missing-target" in findings[0].message
