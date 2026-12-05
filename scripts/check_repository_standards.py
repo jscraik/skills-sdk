@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from html.parser import HTMLParser
 from itertools import pairwise
 from pathlib import Path
 from urllib.parse import unquote
@@ -214,22 +215,47 @@ def _local_link_problem(repository_root: Path, target: Path, fragment: str) -> s
         return "local target escapes repository root"
     if not target.exists():
         return "missing local target"
-    if _missing_markdown_heading(target, fragment):
-        return "missing Markdown heading in"
+    if _missing_markdown_fragment(target, fragment):
+        return "missing Markdown heading or HTML anchor in"
     return None
 
 
-def _missing_markdown_heading(target: Path, fragment: str) -> bool:
+def _missing_markdown_fragment(target: Path, fragment: str) -> bool:
     return (
         bool(fragment)
         and target.suffix.lower() == ".md"
         and target.is_file()
-        and unquote(fragment) not in _markdown_heading_slugs(target)
+        and unquote(fragment) not in _markdown_fragments(target)
     )
 
 
-def _markdown_heading_slugs(path: Path) -> set[str]:
+def _markdown_fragments(path: Path) -> set[str]:
     tokens = MarkdownIt().parse(path.read_text(encoding="utf-8"))
+    anchors = _MarkdownAnchors()
+    _feed_html_anchors(anchors, tokens)
+    anchors.close()
+    return _markdown_heading_slugs(tokens) | anchors.fragments
+
+
+class _MarkdownAnchors(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fragments: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self.fragments.update(value for name, value in attrs if name in {"id", "name"} and value)
+
+
+def _feed_html_anchors(anchors: _MarkdownAnchors, tokens: Sequence[Token]) -> None:
+    for token in tokens:
+        if token.type in {"html_block", "html_inline"}:
+            anchors.feed(token.content)
+        elif token.type == "inline" and token.children:
+            _feed_html_anchors(anchors, token.children)
+
+
+def _markdown_heading_slugs(tokens: Sequence[Token]) -> set[str]:
     headings: set[str] = set()
     for heading, inline in pairwise(tokens):
         if heading.type == "heading_open":

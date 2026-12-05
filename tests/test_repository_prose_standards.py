@@ -212,3 +212,18 @@ def test_checkout_scans_tracked_nested_instructions(tmp_path: Path) -> None:
     assert [(finding.path, finding.line, finding.code) for finding in findings] == [
         ("src/skills_sdk/AGENTS.md", 1, "broken-link"),
     ]
+
+
+def test_instruction_links_accept_only_rendered_html_anchors(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "[Block](guide.md#acceptance-for-implementation)\n[Inline](guide.md#legacy)\n"
+        "[Fence](guide.md#fenced)\n[Code](guide.md#code)\n[Comment](guide.md#comment)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "guide.md").write_text(
+        '<a id="acceptance-for-implementation"></a>\n\n## Implementation and verification\n\n'
+        "See <a name='legacy'></a> this section.\n\n"
+        '```html\n<a id="fenced"></a>\n```\n\n`<a id="code"></a>`\n\n<!-- <a id="comment"></a> -->\n',
+        encoding="utf-8",
+    )
+    assert [finding.line for finding in _local_link_findings(tmp_path)] == [3, 4, 5]
