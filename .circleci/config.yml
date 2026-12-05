@@ -4,6 +4,9 @@ parameters:
   publisher_preflight:
     type: boolean
     default: false
+  publisher_request_ref:
+    type: string
+    default: ""
 
 jobs:
   publisher-preflight:
@@ -38,6 +41,21 @@ jobs:
               [[ "$output" == *outside*checkout* ]]
               printf 'Rejected outside-checkout --%s (exit %s)\n' "$target" "$status"
             done
+
+  cloud-publisher:
+    docker:
+      - image: cimg/python:3.12.12
+    environment:
+      SDK_PUBLISHER_REQUEST_REF: << pipeline.parameters.publisher_request_ref >>
+    steps:
+      - checkout:
+          method: full
+      - run:
+          name: Publish verified draft from trusted main
+          command: /usr/bin/python3 -I -B scripts/circleci_publisher.py
+      - store_artifacts:
+          path: .tmp/publisher-result.json
+          destination: publisher-result.json
 
   prepare:
     docker:
@@ -202,6 +220,21 @@ workflows:
         - equal: [main, << pipeline.git.branch >>]
     jobs:
       - publisher-preflight
+
+  cloud-publisher:
+    when:
+      and:
+        - equal: [api, << pipeline.trigger.type >>]
+        - not:
+            equal: ["", << pipeline.parameters.publisher_request_ref >>]
+        - equal: [jscraik/skills-sdk, << pipeline.config.repository.name >>]
+        - equal: [refs/heads/main, << pipeline.config.ref >>]
+        - equal: [.circleci/config.yml, << pipeline.config.file_path >>]
+        - equal: [main, << pipeline.git.branch >>]
+        - equal: [<< pipeline.config.sha >>, << pipeline.git.revision >>]
+    jobs:
+      - cloud-publisher:
+          context: skills-sdk-cloud-publisher
 
   validation:
     jobs:
