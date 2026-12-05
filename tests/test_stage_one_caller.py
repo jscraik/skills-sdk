@@ -118,11 +118,11 @@ async def _run_timeout(gate: _Gate, request: StageOneRequest, monkeypatch: pytes
 
 
 async def _cancel_confirmation(caller: StageOneCaller, request: StageOneRequest, pause: _Pause) -> None:
-    cancel = asyncio.Event()
+    cancel: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     verifier = _BudgetVerifier("H", pause)
     attempt = asyncio.create_task(caller.run(request, verifier=verifier, timeout_seconds=4, cancel=cancel))
     await asyncio.wait_for(pause.entered.wait(), 3)
-    cancel.set()
+    cancel.cancel()
     assert await asyncio.wait_for(attempt, 2) == StageOneAttemptStopped("cancelled")
     assert await caller.run(request, verifier=verifier, timeout_seconds=1) == StageOneAttemptStopped(
         "capacity_exceeded"
@@ -209,14 +209,31 @@ def test_prompt_blocker_is_preserved(tmp_path: Path) -> None:
 def test_pre_cancelled_attempt_does_not_open_evidence(tmp_path: Path) -> None:
     request = _standalone(tmp_path)
     verifier = _BudgetVerifier()
-    cancel = asyncio.Event()
-    cancel.set()
     caller = StageOneCaller()
     try:
-        result = asyncio.run(caller.run(request, verifier=verifier, timeout_seconds=3, cancel=cancel))
+        result = asyncio.run(_run_pre_cancelled(caller, request, verifier))
     finally:
         caller.close()
     assert result == StageOneAttemptStopped("cancelled") and verifier.budgets == []
+
+
+async def _run_pre_cancelled(
+    caller: StageOneCaller, request: StageOneRequest, verifier: _BudgetVerifier
+) -> StageOneAttemptResult:
+    cancel: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    cancel.set_result(None)
+    return await caller.run(request, verifier=verifier, timeout_seconds=3, cancel=cancel)
+
+
+def test_cancel_signal_from_another_loop_is_rejected() -> None:
+    loop = asyncio.new_event_loop()
+    caller = StageOneCaller()
+    try:
+        with pytest.raises(ValueError, match="caller's running event loop"):
+            asyncio.run(caller.run(None, verifier=_BudgetVerifier(), timeout_seconds=3, cancel=loop.create_future()))
+    finally:
+        loop.close()
+        caller.close()
 
 
 @pytest.mark.parametrize("seconds", [0, -1, float("inf"), float("nan"), True, 10**500])
@@ -251,3 +268,21 @@ class _LateVerifier(_BudgetVerifier):
         accepted = super().confirm(selection, version, timeout_seconds=timeout_seconds)
         self.clock[0] += timeout_seconds
         return accepted
+
+
+def test_cancellation_before_observing_worker_wins(tmp_path: Path) -> None:
+    ready = stage_one.stage_one_intake(_standalone(tmp_path), verifier=_Verifier())
+    assert isinstance(ready, StageOneReady)
+    asyncio.run(_cancellation_race(ready))
+
+
+async def _cancellation_race(ready: StageOneReady) -> None:
+    loop = asyncio.get_running_loop()
+    worker: asyncio.Future[StageOneAttemptResult] = loop.create_future()
+    cancel: asyncio.Future[None] = loop.create_future()
+    budget = caller_module._AttemptBudget(caller_module.monotonic() + 5)
+    observer = asyncio.create_task(caller_module._wait_for_result(worker, budget, cancel))
+    await asyncio.sleep(0)
+    worker.set_result(ready)
+    loop.call_soon(cancel.cancel)
+    assert await observer == StageOneAttemptStopped("cancelled")

@@ -82,10 +82,10 @@ class StageOneCaller:
         *,
         verifier: StageOneDeadlineVerifier,
         timeout_seconds: float,
-        cancel: asyncio.Event | None = None,
+        cancel: asyncio.Future[None] | None = None,
     ) -> StageOneAttemptResult:
         """Wait for one attempt. Task cancellation propagates as CancelledError."""
-        budget = _AttemptBudget(_deadline(timeout_seconds))
+        budget = _attempt_budget(timeout_seconds, cancel)
         if stopped := _stopped(budget, cancel):
             return stopped
         if (future := self._submit(request, _AttemptVerifier(verifier, budget))) is None:
@@ -111,6 +111,13 @@ class StageOneCaller:
         self._slots.release()
 
 
+def _attempt_budget(timeout_seconds: float, cancel: asyncio.Future[None] | None) -> _AttemptBudget:
+    budget = _AttemptBudget(_deadline(timeout_seconds))
+    if cancel is not None and cancel.get_loop() is not asyncio.get_running_loop():
+        raise ValueError("cancel must belong to the caller's running event loop")
+    return budget
+
+
 def _deadline(timeout_seconds: float) -> float:
     started = monotonic()
     if type(timeout_seconds) not in (int, float):
@@ -131,40 +138,32 @@ def _run_attempt(request: object, verifier: _AttemptVerifier) -> StageOneAttempt
 
 
 async def _await_attempt(
-    future: Future[StageOneAttemptResult], budget: _AttemptBudget, cancel: asyncio.Event | None
+    future: Future[StageOneAttemptResult], budget: _AttemptBudget, cancel: asyncio.Future[None] | None
 ) -> StageOneAttemptResult:
     worker = asyncio.wrap_future(future)
     worker.add_done_callback(_observe_detached_error)
-    cancellation = None if cancel is None else asyncio.create_task(cancel.wait())
     try:
-        return await _wait_for_result(worker, budget, cancel, cancellation)
+        return await _wait_for_result(worker, budget, cancel)
     finally:
         budget.abandoned.set()
-        if cancellation is not None:
-            cancellation.cancel()
 
 
 async def _wait_for_result(
     worker: asyncio.Future[StageOneAttemptResult],
     budget: _AttemptBudget,
-    cancel: asyncio.Event | None,
-    cancellation: asyncio.Task[bool] | None,
+    cancel: asyncio.Future[None] | None,
 ) -> StageOneAttemptResult:
-    waiters = (worker,) if cancellation is None else (worker, cancellation)
+    waiters = (worker,) if cancel is None else (worker, cancel)
     while True:
-        if stopped := _stopped(budget, cancel, cancellation):
+        if stopped := _stopped(budget, cancel):
             return stopped
         if worker.done():
             return worker.result()
         await asyncio.wait(waiters, timeout=budget.remaining(), return_when=asyncio.FIRST_COMPLETED)
 
 
-def _stopped(
-    budget: _AttemptBudget, cancel: asyncio.Event | None, cancellation: asyncio.Task[bool] | None = None
-) -> StageOneAttemptStopped | None:
-    signalled = cancel is not None and cancel.is_set()
-    observed = cancellation is not None and cancellation.done()
-    if any((signalled, observed)):
+def _stopped(budget: _AttemptBudget, cancel: asyncio.Future[None] | None) -> StageOneAttemptStopped | None:
+    if cancel is not None and cancel.done():
         return StageOneAttemptStopped("cancelled")
     return None if budget.remaining() else StageOneAttemptStopped("timed_out")
 

@@ -1082,7 +1082,7 @@ receipt family, JSON Schema resource or CLI route.
 Use `skills_sdk.intake.StageOneCaller` from an async calling workflow that
 needs a deadline. Reuse one caller for the workflow so its worker limit
 applies across attempts. Each `await caller.run(request, verifier=verifier,
-timeout_seconds=seconds, cancel=cancel_event)` uses one monotonic budget.
+timeout_seconds=seconds, cancel=cancel_signal)` uses one monotonic budget.
 `timeout_seconds` must be positive and finite. Implement
 `StageOneDeadlineVerifier` from `skills_sdk.intake.stage_one_caller` to accept
 the remaining `timeout_seconds` on both evidence requests and enforce it in
@@ -1090,10 +1090,12 @@ the adapter.
 
 A result observed before the deadline is the existing Stage 1 result.
 Otherwise the caller returns `StageOneAttemptStopped` with `timed_out`,
-`cancelled` when the optional `asyncio.Event` is observed, or
-`capacity_exceeded` when all workers are occupied. If timeout and explicit
-cancellation are observed together, cancellation takes precedence. Native
-task cancellation propagates `asyncio.CancelledError`.
+`cancelled`, or `capacity_exceeded` when all workers are occupied. For explicit
+cancellation, create a fresh `asyncio.Future[None]` on the calling event loop
+and pass it as `cancel`. Complete it with `set_result(None)` or call its
+`cancel()` method to signal cancellation. Once done, the signal stays set and
+takes precedence over a result the caller has yet to receive. Native task
+cancellation propagates `asyncio.CancelledError`.
 
 Stopped attempts carry no handoff. Late results are discarded, and a worker
 keeps its slot until it exits. Start a new attempt for a fresh capture and

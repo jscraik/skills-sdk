@@ -2,7 +2,7 @@
 
 **Accepted design · 4 December 2026.** A developer or automation submits a prepared local candidate with explicit intent and source and owner evidence. Stage 1 decides whether it can proceed to the named local quality check, needs an ownership decision, or is blocked. The shared entry point is **Implemented** for the [local Python API](../../../../api.md#shared-stage-1-intake) using an operator-provided verifier. See the [decision record](decision-record.md).
 
-The [S1 candidate intake state map](s1-candidate-intake-state-map.md) shows the implemented quality handoff and the planned caller deadline and cancellation outcomes. The [S2 package quality state map](../s2/s2-package-quality-state-map.md) covers the local checks that receive the handoff.
+The [S1 candidate intake state map](s1-candidate-intake-state-map.md) shows the implemented quality handoff and caller deadline and cancellation outcomes. The [S2 package quality state map](../s2/s2-package-quality-state-map.md) covers the local checks that receive the handoff.
 
 ## Implemented flow
 
