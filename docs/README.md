@@ -36,6 +36,7 @@ records delivery status and links to the available maps.
   cover changes and validation.
 - [Architecture](../ARCHITECTURE.md), [glossary](../GLOSSARY.md), and
   [security policy](../SECURITY.md) describe the code and its boundaries.
+- [CircleCI Cloud publisher](circleci-publisher.md) covers draft submission and runner setup.
 - [Documentation agent guidance](AGENTS.md) covers edits within this directory.
 
 ## Project records

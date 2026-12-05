@@ -1,0 +1,80 @@
+# CircleCI Cloud publisher
+
+Cloud submits a staged patch to the dedicated CircleCI webhook. CircleCI returns
+the draft PR URL and exact head SHA in `publisher-result.json`. Use the signed
+local PR workflow until a restricted context and one hosted draft rehearsal have
+been verified. The publisher configuration alone grants no credentials.
+
+## Submit a change
+
+1. Start from current `main` and stage the intended files. Run the applicable
+   [contributor checks](../CONTRIBUTING.md#before-commit-and-pr).
+2. Build the request below with the exact base SHA and the filled
+   [PR template](../.github/PULL_REQUEST_TEMPLATE.md).
+3. POST the request as JSON to the dedicated webhook once it has been provisioned.
+   Open that pipeline's `cloud-publisher` job and read `publisher-result.json`.
+   The opened draft follows the usual PR checks and review process.
+
+The webhook body is a JSON object with these fields.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `skills-sdk-publisher/v1` |
+| `base_sha` | Full lowercase SHA of the current GitHub `main` commit |
+| `patch` | Standard base64 of `git diff --cached --binary --no-renames "$base"` |
+| `scope` | Exact array of paths from `git diff --cached --name-only --no-renames -z "$base"` |
+| `title` | Single-line draft title, up to 120 characters |
+| `body` | Completed PR description, up to 24,000 characters |
+
+The complete JSON body is limited to 64 KiB. Scope contains up to 200 unique
+repository-relative paths. The publisher reserves `.tmp` for Dots evidence and
+rejects new or modified symlink and submodule entries. Submit only content that
+can appear in a public PR. Keep credentials and private source out of the
+request.
+
+## Check an interrupted publication
+
+Each equivalent request maps to the same `codex/cloud-` branch. If a job stops
+after reporting that branch, read the branch and any draft on GitHub before
+resubmitting. The publisher stops on an existing branch. A failed receipt can
+leave a signed branch without a draft. Preserve it for inspection. If `main`
+advanced, prepare a fresh patch against the new base.
+
+## Provision the publisher
+
+The job takes configuration and tooling from the same commit on
+`jscraik/skills-sdk` `main`. Configure a dedicated
+[CircleCI custom webhook](https://circleci.com/docs/guides/orchestrate/custom-webhooks/)
+with both refs set to `main`. Keep its URL in the Cloud environment as a submit
+credential and give Cloud only the access it needs to read the artifact.
+
+Before adding any publishing secrets, restrict the
+`skills-sdk-cloud-publisher` context to the Skills SDK CircleCI project.
+Set a [context expression restriction](https://circleci.com/docs/guides/security/contexts/)
+that independently enforces the code and configuration refs:
+
+```text
+pipeline.trigger.type == "webhook"
+and pipeline.config.repository.name == "jscraik/skills-sdk"
+and pipeline.config.ref == "refs/heads/main"
+and pipeline.config.file_path == ".circleci/config.yml"
+and pipeline.git.branch == "main"
+and pipeline.config.sha == pipeline.git.revision
+and not job.ssh.enabled
+```
+
+Restrict writes to the publisher branch namespace to the publisher identity.
+Supply the GitHub repository credential as `SDK_PUBLISHER_GITHUB_TOKEN`. It
+needs to read the exact pushed commit, push its branch, and open and read back
+a draft. Supply the dedicated OpenSSH signing key as
+`SDK_PUBLISHER_SIGNING_KEY`, with `SDK_PUBLISHER_SIGNING_NAME` and
+`SDK_PUBLISHER_SIGNING_EMAIL` matching its registered GitHub signing identity.
+The job must run without a passphrase prompt. Keep these values in the restricted
+CircleCI context.
+
+The worker applies the patch in a disposable checkout and validates the body
+using the trusted template. It checks the base again before pushing, verifies
+the new GitHub ref and signature, then writes and checks the protected Dots
+create receipt before requesting a draft. The result records the draft and head
+returned by GitHub. Verify rejected scope and receipt cases and one authorized
+draft on CircleCI before enabling Cloud's end-to-end route.
