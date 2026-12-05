@@ -8,14 +8,18 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 from html.parser import HTMLParser
 from itertools import pairwise
 from pathlib import Path
+from unicodedata import category
 from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline, backtick, html_inline
 from markdown_it.token import Token
+from markdown_it.utils import EnvType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.repository_config_standards import _config_findings
@@ -44,11 +48,6 @@ MACHINE_PATH_PATTERNS = (
     re.compile(r"[A-Za-z]:\\" + r"Users\\[^\\\s]+\\"),
 )
 MARKDOWN_FENCE_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*$")
-INSTRUCTION_INLINE_LITERAL_RE = re.compile(
-    r"(?<!\\)(?:\\\\)*<!--.*?-->"
-    r"|(?<![`\\])(?:\\\\)*(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)",
-    re.DOTALL,
-)
 
 
 PROSE_SUFFIXES = (".md", ".mdx", ".adoc", ".rst")
@@ -134,16 +133,25 @@ def _markdown_file_findings(root: Path, repository_root: Path, path: Path) -> It
 
 def _mask_instruction_examples(source: str) -> str:
     lines = source.splitlines(keepends=True)
-    for token in MarkdownIt().parse(source):
-        if token.map is None:
-            continue
-        start, end = token.map
-        if _literal_block(token):
-            lines[start:end] = ["\n"] * (end - start)
-        elif token.type == "inline":
-            block = "".join(lines[start:end])
-            lines[start:end] = INSTRUCTION_INLINE_LITERAL_RE.sub(_mask_inline_example, block).splitlines(keepends=True)
+    parser = MarkdownIt()
+    environment: EnvType = {}
+    tokens = parser.parse(source, environment)
+    parser.inline.ruler.at("backticks", partial(_capture_inline_literal, backtick))
+    parser.inline.ruler.at("html_inline", partial(_capture_inline_literal, html_inline))
+    for token in tokens:
+        _mask_instruction_block(parser, environment, token, lines)
     return "".join(lines)
+
+
+def _mask_instruction_block(parser: MarkdownIt, environment: EnvType, token: Token, lines: list[str]) -> None:
+    if token.map is None:
+        return
+    start, end = token.map
+    if _literal_block(token):
+        lines[start:end] = ["\n"] * (end - start)
+    elif token.type == "inline":
+        block = "".join(lines[start:end])
+        lines[start:end] = _mask_inline_examples(parser, block, environment).splitlines(keepends=True)
 
 
 def _literal_block(token: Token) -> bool:
@@ -152,9 +160,30 @@ def _literal_block(token: Token) -> bool:
     )
 
 
-def _mask_inline_example(match: re.Match[str]) -> str:
-    # Hide link delimiters while preserving line numbers and reference labels.
-    return match.group().translate(str.maketrans("[]", "xx"))
+def _mask_inline_examples(parser: MarkdownIt, block: str, environment: EnvType) -> str:
+    spans: list[tuple[int, int]] = []
+    environment["instruction_literals"] = (block, spans)
+    parser.inline.parse(block, parser, environment, [])
+    masked = list(block)
+    for start, end in spans:
+        # Hide delimiters without shifting any line or column positions.
+        masked[start:end] = block[start:end].translate(str.maketrans("[]", "xx"))
+    return "".join(masked)
+
+
+def _capture_inline_literal(rule: Callable[[StateInline, bool], bool], state: StateInline, silent: bool) -> bool:
+    start, count = state.pos, len(state.tokens)
+    matched = rule(state, silent)
+    if silent or len(state.tokens) == count:
+        return matched
+    source, spans = state.env["instruction_literals"]
+    if state.src is source and _inline_literal(state.tokens[-1]):
+        spans.append((start, state.pos))
+    return matched
+
+
+def _inline_literal(token: Token) -> bool:
+    return token.type == "code_inline" or (token.type == "html_inline" and token.content.startswith("<!--"))
 
 
 def _reference_definitions(lines: Sequence[tuple[int, str]]) -> dict[str, tuple[str, int]]:
@@ -298,7 +327,12 @@ def _markdown_heading_slugs(tokens: Sequence[Token]) -> set[str]:
 
 def _heading_slug(children: Sequence[Token]) -> str:
     text = "".join(child.content for child in children if child.type in {"text", "code_inline"})
-    return re.sub(r"[^\w -]", "", text.lower()).replace(" ", "-")
+    return "".join(character for character in text.strip().lower() if _heading_character(character)).replace(" ", "-")
+
+
+def _heading_character(character: str) -> bool:
+    kind = category(character)
+    return kind[0] in "LMN" or kind == "Pc" or character in " -"
 
 
 def _available_heading_slug(slug: str, headings: set[str]) -> str:

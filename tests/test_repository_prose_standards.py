@@ -278,3 +278,28 @@ def test_instruction_link_keeps_inline_code_in_reference_labels(tmp_path: Path) 
 
     assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 3)]
     assert "#missing-target" in findings[0].message
+
+
+def test_instruction_link_titles_do_not_hide_the_links_between_them(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        '[First](guide.md "`") [Broken](missing.md) [Last](guide.md "`")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "guide.md").write_text("# Guide\n", encoding="utf-8")
+
+    findings = _local_link_findings(tmp_path)
+
+    assert [(finding.code, finding.line) for finding in findings] == [("broken-link", 1)]
+    assert "missing.md" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("heading", "fragment"),
+    [("![SDK](logo.svg) Setup", "setup"), ("cafe\u0301", "cafe%CC%81"), ("नमस्ते", "नमस्ते")],
+)
+def test_instruction_links_accept_rendered_heading_fragments(tmp_path: Path, heading: str, fragment: str) -> None:
+    source = tmp_path / "AGENTS.md"
+    source.write_text(f"[Heading](guide.md#{fragment})\n", encoding="utf-8")
+    source.with_name("guide.md").write_text(f"# {heading}\n", encoding="utf-8")
+
+    assert _local_link_findings(tmp_path) == []
