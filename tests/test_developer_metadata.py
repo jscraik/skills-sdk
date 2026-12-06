@@ -143,10 +143,23 @@ def test_metadata_never_follows_symlinked_overlay(tmp_path: Path, capsys: pytest
     assert f"{OVERLAY}: unreadable" in capsys.readouterr().out
 
 
-def test_incomplete_skill_frontmatter_fails_closed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (tmp_path / "SKILL.md").write_text("---\nname: example\n", encoding="utf-8")
+@pytest.mark.parametrize(
+    "source",
+    [
+        "---\nname: example\n",
+        "---\nname: example\nmetadata: [\n---\n",
+        "---\nname: example\nmetadata:\n  author: first\n  author: second\n---\n",
+    ],
+    ids=["unclosed", "syntax-error", "duplicate-key"],
+)
+def test_invalid_skill_frontmatter_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], source: str
+) -> None:
+    (tmp_path / "SKILL.md").write_text(source, encoding="utf-8")
     assert main(_arguments(tmp_path, "skill")) == 2
-    assert "SKILL.md: invalid" in capsys.readouterr().out
+    output = capsys.readouterr()
+    assert output.out == "check-developer-metadata: blocked\n  SKILL.md: invalid\n"
+    assert output.err == ""
 
 
 def test_ordinary_validation_does_not_apply_developer_profile(tmp_path: Path) -> None:

@@ -13,6 +13,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final, Literal
 
+import yaml
+
 from skills_sdk.validation.plugin_manifest import (
     _object,
     inline_openai_settings,
@@ -109,7 +111,7 @@ def _skill_fields(root: Path, read: ReadMetadata) -> object:
     payload = _read_bytes(root, _SKILL, read)
     try:
         frontmatter, _, closed = read_frontmatter(payload.decode("utf-8"))
-    except (ValueError, RecursionError):
+    except (ValueError, yaml.YAMLError, RecursionError):
         raise _UnreadableMetadata(_SKILL, "invalid") from None
     if not closed:
         raise _UnreadableMetadata(_SKILL, "invalid")
