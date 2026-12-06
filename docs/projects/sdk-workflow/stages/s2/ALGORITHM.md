@@ -102,3 +102,11 @@ The [standalone service](../../../../../src/skills_sdk/evaluation/quality_workfl
 and [whole-plugin service](../../../../../src/skills_sdk/evaluation/plugin_quality.py)
 own the local results. The [S2 checklist](../../tasks.md#ordered-checklist)
 tracks completion of the wider stage.
+
+## State map and build direction
+
+Use the [stage state map](s2-package-quality-state-map.md) for the attempt outcomes and recovery paths.
+
+SDK validation maintainers own the next build step. Join whole-plugin local quality with preparation and independent rights, presentation and semantic review.
+
+**Completion evidence.** Run a representative complete plugin with missing, matching and refreshed evidence. Retain its candidate identity, mode digest and child bindings.

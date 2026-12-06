@@ -287,3 +287,11 @@ behavior and termination of a blocked worker are outside this proof.
 ## Related workflow state maps
 
 Later stages cover [matched evaluation](../s4/matched-evaluation-state-map.md), [publication](../s5/s5-publication-state-map.md) and [installation](../s5/s5-installation-state-map.md).
+
+## State map and build direction
+
+Use the [stage state map](s1-candidate-intake-state-map.md) for the attempt outcomes and recovery paths.
+
+SDK intake maintainers own the next build step. Extend the supported intake route to existing-plugin updates with a bound baseline and current ownership evidence.
+
+**Completion evidence.** Show the same update halts without a baseline, reaches `ready` with a confirmed baseline and withholds a late result after cancellation.

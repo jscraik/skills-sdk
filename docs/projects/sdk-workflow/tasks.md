@@ -146,11 +146,11 @@ S2–S5 and parent programme acceptance remain partial.
 
 | Slice | Work | Completion proof | State |
 | --- | --- | --- | --- |
-| S1 | Record the target workflow, map all 52 source capabilities, repair stale command discovery. See the [candidate intake state map](stages/s1/s1-candidate-intake-state-map.md). | Links and repository checks pass; source statuses remain distinct from SDK statuses. | Accepted in PR #44; maintain affected rows at every feature closeout. |
+| S1 | Record the target workflow, map all 52 source capabilities, repair stale command discovery. See the [candidate intake state map](stages/s1/s1-candidate-intake-state-map.md). | Links and repository checks pass; source statuses remain distinct from SDK statuses. | Inventory and discovery accepted in PR #44. PRs #174 and #177 add the supported verified quality handoff and bounded caller wait. Wider intake remains open. |
 | S2 | Add applicable plugin/skill policy, approved icons and reference/description quality checks through existing validation seams. See the [package quality state map](stages/s2/s2-package-quality-state-map.md). | Accepted, rejected, and corrected package inputs through public services and installed CLI; original source remains unchanged and release proof binds the complete plugin. | Partial: PRs #45–48, #52 and #60 add skill policy, claim coverage, supplied content assessment, bounded offline review, local stage composition, canonical plugin inspection and candidate-bound presentation assessment. PR #62 adds an explicit standalone-to-plugin normalization route that creates a separate complete-plugin candidate without rewriting source. Joined release preparation, independent rights/visual approval, comprehensive semantic/reference accuracy and full legacy parity remain open; this child route does not complete S2. |
 | S3 | Bind applicable security evidence, update-permission differences and executed scenario/scorer evidence before evaluation. See the [pre-execution admission state map](stages/s3/s3-pre-execution-admission-state-map.md). | Relevant checks are required; absent, stale, wrong-candidate, and contradictory evidence block; neighbouring valid inputs pass; expanded permissions need renewed authority. | Partial: PRs #49–50 merged. Static screening, guarded selected-case execution and observed numeric calibration exist. Permission-delta interpretation, independent scanner/reviewer provenance, live quality and remaining risk semantics remain open. |
 | S4 | Implement budgeted matched plugin evaluation, local then cloud adapter handoff, and failure ownership. See the [S4 state map](stages/s4/matched-evaluation-state-map.md). | Frozen complete-plugin identities, both variants, per-skill/relevant cross-skill cases, same-model lift, calibrated judging, rejected drift and recovery; declared stopping, improvement and regression limits; no promotion for inconclusive results. | Partial: PRs #53, #55 and #56 merged. Strict plugin binding, child calibration, budgets, source/safety guards, fresh per-trial capabilities, one-to-nine-child offline routes, feedback/rerun and explicit named-profile binding exist. Real-driver settings application and live local/cloud quality remain open. |
-| S5 | Compose plugin archive/presentation verification, explicit exports and registry-independent publication/readback/install boundaries, initially Tessl. See the [publication state map](stages/s5/s5-publication-state-map.md) and [installation state map](stages/s5/s5-installation-state-map.md). | Complete resources/modes, private-material exclusion, versioned destination profiles, separate portable/export digests, exact checked version, uncertain-outcome readback, idempotency and observed recovery; host display/activation separately proved. | Local Tessl-format plugin and transport prototypes, unmerged and not canonical portable intake. Reconcile metadata ownership and the transport input-boundary finding before integration. Initial Tessl execution and any future backend transition remain separate. |
+| S5 | Compose plugin archive/presentation verification, explicit exports and registry-independent publication/readback/install boundaries, initially Tessl. See the [publication state map](stages/s5/s5-publication-state-map.md) and [installation state map](stages/s5/s5-installation-state-map.md). | Complete resources/modes, private-material exclusion, versioned destination profiles, separate portable/export digests, exact checked version, uncertain-outcome readback, idempotency and observed recovery; host display/activation separately proved. | Partial: PRs #127 and #131 add whole-plugin build, hardening and deterministic ZIP emission. Local registry preparation and install planning exist. Joined archive/export and release proof, live Tessl readback and host verification remain open. |
 | S6 | Join feedback-to-regression and reconcile consumer cutover or retirement coverage. See the [regression state map](stages/s6/s6-regression-state-map.md) and [consumer cutover state map](stages/s6/s6-consumer-cutover-state-map.md). | Every scoped failure has an owner and retained regression; clean-room entrypoints run without sibling projects; all legacy rows have disposition. | Partial: PR #53 adds bounded matched feedback/rerun services; automatic capture, consumer cutover and retirement remain open. |
 
 ## Accepted delivery ledger
@@ -195,6 +195,22 @@ The ledger records hosted acceptance; it does not replace exact candidate
 validation, current PR checks/reviews, or live provider and runtime evidence.
 
 ## Proof lanes and resume point
+
+Source review for `2dab1bdeea582ba809e04386845470f6df9a54be` (6 December
+2026). The [root lifecycle algorithm](../../../ALGORITHM.md) summarises the
+handoffs. The SDK maintainers own the local follow-ups. Jamie owns decisions
+on live provider use, private publication, host changes and retirement.
+
+The [nine pipeline algorithms and state maps](../../../ALGORITHM.md#nine-pipeline-responsibilities)
+give the current build direction and completion evidence for stages 01–09.
+Use the [S6 regression and consumer transition algorithm](stages/s6/ALGORITHM.md)
+for cross-stage feedback and migration work. The ordered checklist above
+tracks delivery status.
+
+Issue #158 is the next bounded handoff proof. Its Tessl delivery and the
+wider S3 admission decision are separate. The earlier evidence below
+retains the revisions and scope of the original runs.
+
 
 Historical bounded slice, 2026-10-12: reconcile root-owned presentation work
 against accepted `e9ad586` on `codex/sdk-presentation-reconciliation`. The scope
@@ -264,7 +280,7 @@ uncommitted work based on `1125d0e`, focused proof only and no aggregate or
 delivery. Preserve both and unrelated primary edits. The earlier S4 review-export
 approval does not cover presentation or other exports.
 
-Current bounded child slice, 2026-10-13: explicitly normalize an admitted
+Historical bounded child slice, 2026-10-13: explicitly normalize an admitted
 standalone skill into a new canonical one-skill plugin candidate without
 rewriting source or inheriting bare-skill release clearance. Closeout requires
 receipt integrity, destination/content binding, accepted/rejected/corrected
@@ -274,7 +290,7 @@ finding-specific threads, applicable receipts, and normal merge. This child
 route does not close parent S2, establish an existing-plugin update workflow,
 or imply publication, installation or runtime proof.
 
-One next dependency-ready action after normalization acceptance: compose the
+The follow-up recorded at normalization acceptance was to compose the
 candidate through whole-plugin quality and preparation using existing services.
 Keep description/reference accuracy, scenario/scorer gaps, approved artwork,
 permission-change interpretation and applicable independent security review

@@ -72,3 +72,6 @@ those requirements. The [composition API](../../../../api.md#whole-plugin-qualit
 checks available now. See the [composition service](../../../../../src/skills_sdk/evaluation/plugin_quality.py)
 and [recovery tests](../../../../../tests/test_plugin_quality.py), or return to the
 [S2 checklist](../../tasks.md#ordered-checklist).
+
+See the [stage algorithm and build direction](ALGORITHM.md#state-map-and-build-direction)
+for the next implementation step and its completion evidence.

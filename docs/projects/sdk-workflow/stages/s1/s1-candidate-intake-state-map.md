@@ -83,3 +83,6 @@ See the [decision record](decision-record.md),
 [intake algorithm](ALGORITHM.md),
 [service implementation](../../../../../src/skills_sdk/intake/stage_one.py),
 or [stage checklist](../../tasks.md#ordered-checklist).
+
+See the [stage algorithm and build direction](ALGORITHM.md#state-map-and-build-direction)
+for the next implementation step and its completion evidence.
