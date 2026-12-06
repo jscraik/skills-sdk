@@ -55,6 +55,9 @@ the Gist ID, revision and SHA-256 joined with colons.
 
 ## Check an interrupted publication
 
+After an ambiguous webhook response, check the CircleCI workflow and the
+deterministic GitHub branch before retrying.
+
 Each equivalent request maps to the same `codex/cloud-` branch. If a job stops
 after reporting that branch, read the branch and any draft on GitHub before
 resubmitting. The publisher stops on an existing branch. A failed receipt can
