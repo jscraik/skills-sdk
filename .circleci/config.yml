@@ -43,10 +43,22 @@ jobs:
             done
 
   cloud-publisher:
+    parameters:
+      request_ref:
+        type: string
+        default: ""
+      webhook_body:
+        type: string
+        default: ""
+      webhook_trigger_id:
+        type: string
+        default: ""
     docker:
       - image: cimg/python:3.12.12
     environment:
-      SDK_PUBLISHER_REQUEST_REF: << pipeline.parameters.publisher_request_ref >>
+      SDK_PUBLISHER_REQUEST_REF: << parameters.request_ref >>
+      SDK_PUBLISHER_WEBHOOK_BODY: << parameters.webhook_body >>
+      SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID: << parameters.webhook_trigger_id >>
     steps:
       - checkout:
           method: full
@@ -227,14 +239,36 @@ workflows:
         - equal: [api, << pipeline.trigger.type >>]
         - not:
             equal: ["", << pipeline.parameters.publisher_request_ref >>]
-        - equal: [jscraik/skills-sdk, << pipeline.config.repository.name >>]
-        - equal: [refs/heads/main, << pipeline.config.ref >>]
-        - equal: [.circleci/config.yml, << pipeline.config.file_path >>]
-        - equal: [main, << pipeline.git.branch >>]
-        - equal: [<< pipeline.config.sha >>, << pipeline.git.revision >>]
+        - &publisher-repository
+          equal: [jscraik/skills-sdk, << pipeline.config.repository.name >>]
+        - &publisher-config-ref
+          equal: [refs/heads/main, << pipeline.config.ref >>]
+        - &publisher-config-path
+          equal: [.circleci/config.yml, << pipeline.config.file_path >>]
+        - &publisher-checkout-ref
+          equal: [main, << pipeline.git.branch >>]
+        - &publisher-revision
+          equal: [<< pipeline.config.sha >>, << pipeline.git.revision >>]
     jobs:
       - cloud-publisher:
           context: skills-sdk-cloud-publisher
+          request_ref: << pipeline.parameters.publisher_request_ref >>
+
+  cloud-publisher-webhook:
+    when:
+      and:
+        - equal: [webhook, << pipeline.trigger.type >>]
+        - equal: [custom_webhook, << pipeline.event.name >>]
+        - *publisher-repository
+        - *publisher-config-ref
+        - *publisher-config-path
+        - *publisher-checkout-ref
+        - *publisher-revision
+    jobs:
+      - cloud-publisher:
+          context: skills-sdk-cloud-publisher
+          webhook_body: << pipeline.trigger_parameters.webhook.body >>
+          webhook_trigger_id: << pipeline.trigger.id >>
 
   validation:
     jobs:
