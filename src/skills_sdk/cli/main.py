@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from skills_sdk.models.maintenance import EntrypointMaintenanceResult
     from skills_sdk.models.pr_sweep import PrSweepValidationResult
     from skills_sdk.validation import SkillValidationPolicy
+    from skills_sdk.validation.developer_metadata import DeveloperMetadataCheck
 
 _MAX_INTAKE_CONTEXT_BYTES = 1_048_576
 
@@ -221,12 +222,45 @@ def _content_review(arguments: argparse.Namespace) -> int:
     return _run_content_review(arguments, _read_json_context, _print_result)
 
 
+def _check_developer_metadata(arguments: argparse.Namespace) -> int:
+    try:
+        result = _developer_metadata_result(arguments)
+    except ValueError as error:
+        print_human(f"check-developer-metadata: blocked ({error})")
+        return 2
+    _print_developer_metadata(result)
+    return 0 if result.passed else 2
+
+
+def _developer_metadata_result(arguments: argparse.Namespace) -> DeveloperMetadataCheck:
+    from skills_sdk.validation.developer_metadata import (
+        DeveloperMetadataFormat,
+        DeveloperProfile,
+        check_developer_metadata,
+    )
+
+    profile = DeveloperProfile(arguments.author, arguments.email, arguments.url, arguments.category)
+    mode = DeveloperMetadataFormat(arguments.format)
+    return check_developer_metadata(arguments.package_root, mode, profile, read=_read_intake_context)
+
+
+def _print_developer_metadata(result: DeveloperMetadataCheck) -> None:
+    status = "pass" if result.passed else "blocked"
+    print_human(f"check-developer-metadata: {status}")
+    if not result.category_supported:
+        print_human("  category: not supported by the portable plugin manifest")
+    for finding in result.findings:
+        location = f"{finding.file} {finding.field}".rstrip()
+        print_human(f"  {location}: {finding.code}")
+
+
 _SERVICE_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check-quality": _quality_check,
     "review-content": _content_review,
     "verify": _verify,
     "maintain-entrypoint": _maintain_entrypoint,
     "compare-copy": _compare_copy,
+    "check-developer-metadata": _check_developer_metadata,
     "eval": _evaluation_command,
 }
 

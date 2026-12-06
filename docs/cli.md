@@ -11,6 +11,7 @@ choose a command and find its inputs and expected results.
 | Check a standalone skill or build its receipt | [`validate` and `build` commands](#existing-local-routes) |
 | Understand a validation error or choose a source revision | [Exit codes](#distinguishing-usage-errors-from-typed-blockers) and [revision metadata](#revision-metadata-and-captured-content) |
 | Inspect a plugin or compare it with saved validation evidence | [`validate-plugin`](#portable-plugin-inspection) |
+| Check a managed skill or plugin against a developer profile | [`check-developer-metadata`](#check-developer-metadata) |
 | Prepare a standalone skill as a new plugin | [`normalize-plugin`](#explicit-standalone-skill-plugin-preparation) |
 | Check quality with supplied evidence | [Local quality](#explicit-local-quality-workflow) or [whole-plugin quality](#whole-plugin-quality-composition) |
 | Compare an existing installed copy | [`compare-copy` and maintenance](#existing-copy-maintenance-and-comparison) |
@@ -34,6 +35,7 @@ update, external-intake, registry delivery, or host installation workflow:
 inventory   intake   check-local   check-quality   validate   build   review-content   eval   package   project   verify
 tessl prepare   tessl verify
 compare-copy   maintain-entrypoint   validate-plugin   normalize-plugin   check-plugin-presentation   check-plugin-quality
+check-developer-metadata
 ```
 
 A missing command, including `skills-sdk tessl` without a subcommand, is a
@@ -173,6 +175,38 @@ independent rights/visual review, installation or display clearance. Existing
 `validate-plugin` and standalone commands retain their meanings.
 
 See the [stale approval and renewal example](#worked-example-matching-request-stale-approval-and-renewal).
+
+### Check developer metadata
+
+Run `check-developer-metadata` on a package directory when your release policy
+requires specific author or publisher details. Supply the expected values from
+the approved profile and the category chosen for the package:
+
+```bash
+mise exec -- uv run --frozen skills-sdk check-developer-metadata ./example-plugin \
+  --format openai-plugin --author "Example Publisher" --email "team@example.com" \
+  --url "https://example.com" --category "Developer Tools"
+```
+
+| Format | Fields checked |
+| --- | --- |
+| `skill` | `metadata.author`, `metadata.email`, `metadata.url` and `metadata.category` in `SKILL.md`. These are keys chosen for the local profile. |
+| `agent-plugin` | `author.name`, `author.email` and `author.url` in root `plugin.json`. The portable format has no category field. |
+| `openai-plugin` | The author fields, plus `developerName`, `websiteURL` and `category` in the effective OpenAI interface. |
+
+For `openai-plugin`, a portable manifest supplies the author. Its
+`extensions.com.openai.interface` supplies listing fields when the inline
+extension exists. Otherwise the check uses the compatibility manifest at
+`.codex-plugin/plugin.json`. A Codex-only package supplies both sets of fields
+in that file. Select the expected category independently of the fields you are
+checking. Check each managed bundled skill separately with `--format skill`
+and its own approved category. Keep upstream attribution in adapted packages.
+
+Exit `0` confirms the applicable fields match. Exit `2` reports missing or
+mismatched fields, an invalid profile, or unreadable metadata. The check reads
+up to one MiB per metadata file and makes no package changes. Run the normal
+structural validation separately and verify saved listing fields on the host
+when an authorised listing exists.
 
 ### Portable plugin inspection
 
