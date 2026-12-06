@@ -202,6 +202,19 @@ in that file. Select the expected category independently of the fields you are
 checking. Check each managed bundled skill separately with `--format skill`
 and its own approved category. Keep upstream attribution in adapted packages.
 
+With `--format openai-plugin`, the check compares `--author` and `--url` with
+both the manifest author and the listing developer. The `--email` option checks
+the manifest author email. When stored names or websites differ between the
+two roles, the shared profile cannot match both. The command exits `2`.
+Record that result as blocked.
+
+If the approved values differ between roles, compare each role's stored
+fields against its own approved values and record the results separately.
+Do this even if the command exits `0`. Both roles can store the same values
+and match the shared profile even when one role has different approved
+values. Include the approved category with the listing result and preserve
+the original author fields in the manifest.
+
 Exit `0` confirms the applicable fields match. Exit `2` reports missing or
 mismatched fields, an invalid profile, or unreadable metadata. The check reads
 up to one MiB per metadata file and makes no package changes. Run the normal

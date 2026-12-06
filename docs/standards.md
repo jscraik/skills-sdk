@@ -114,6 +114,32 @@ The shard verifier permits platform skips only for the test IDs and reasons
 listed in [the shard runner](../scripts/ci_test_shards.py). Unexpected skips
 and expected failures fail validation.
 
+### Diagnose an installed-package check
+
+If the installed phase reports `expected exactly one wheel`, check
+`dist/skills_sdk-<version>-*.whl` for the current SDK version. If multiple
+wheels match, move the stale matches out of `dist/` before rebuilding. The
+build phase leaves existing wheels in place. Run
+`bash scripts/validate-repository.sh build` if the wheel is missing or you
+need a fresh build.
+
+For failures after that wheel check, start with the first failing
+`installed-smoke` step. Check that the wheel came from the checkout under test.
+
+On macOS, `native-calibration-check` can report `package_validation_blocked`
+when the temporary path goes through a symlink such as `/var`. Resolve the
+temporary directory to its physical path and rerun the installed phase from
+the SDK checkout root.
+
+```bash
+SDK_SMOKE_TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" &&
+  TMPDIR="$SDK_SMOKE_TMPDIR" bash scripts/validate-repository.sh installed
+```
+
+Keep both results in the validation record. If the same step still fails, use
+its diagnostic to investigate the selected package and fixture setup. A pass
+here covers the installed phase for that wheel.
+
 ### Ordinary prose validation
 
 The documentation-only route is
