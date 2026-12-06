@@ -15,10 +15,10 @@ Keep the signed local PR workflow available during rollout.
    Skills SDK webhook. Keep the webhook URL and its secret out of chat, logs,
    and Git. For maintainer API submission, use the
    [Gist procedure](#submit-through-the-pipeline-api).
-4. Read `publisher-result.json` from the `cloud-publisher` job. Compare its
-   `head_sha` with the GitHub draft head before reporting the result. The draft
-   follows the usual PR checks and review process. This public project's
-   published job result can be read without a CircleCI credential.
+4. Read `publisher-result.json` from the `cloud-publisher` job using the
+   credential-free path verified during [webhook setup](#bind-the-cloud-webhook).
+   Compare its `head_sha` with the GitHub draft head before reporting the
+   result. The draft follows the usual PR checks and review process.
 
 The submission file is a JSON object with these fields.
 
@@ -103,8 +103,11 @@ the actual trigger ID for `APPROVED_WEBHOOK_ID`.
 
 Keep the project restriction and the remaining expression conditions. Verify
 that an unapproved trigger fails and that the dedicated trigger accepts a
-docs-only request and returns an exact-head draft. Then give Cloud the
-dedicated webhook URL as a secret and enable access to the public job result.
+docs-only request and returns an exact-head draft. From a fresh Cloud task
+without CircleCI or GitHub credentials, use the rehearsal run to find the
+`cloud-publisher` job, download `publisher-result.json`, and confirm its PR URL
+and head SHA match the public GitHub draft. Give Cloud the dedicated webhook
+URL as a secret only after that readback passes.
 If the webhook is replaced, update the trigger ID in the repository config,
 context expression, and context variable before enabling the new trigger.
 The webhook route needs no CircleCI personal API token or Gist credential in
