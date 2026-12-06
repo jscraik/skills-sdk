@@ -36,7 +36,7 @@ PASS_DETAIL_RE = re.compile(r"->\s*pass\s*\((?P<detail>[^)]*)\)\.?\s*$", re.IGNO
 @dataclass(frozen=True)
 class TemplateContract:
     sections: tuple[str, ...]
-    checklist_items: tuple[str, ...]
+    checklist_by_section: dict[str, tuple[str, ...]]
     fields_by_section: dict[str, tuple[str, ...]]
 
 
@@ -115,8 +115,9 @@ def _normalize_checklist_label(label: str) -> str:
 def _template_contract(template: str) -> TemplateContract:
     visible = _visible(template)
     blocks = _section_blocks(visible)
-    fields = {section: _declared_fields(block) for section, block in blocks.items() if section != "Checklist"}
-    return TemplateContract(_section_names(visible), _checklist_labels(blocks.get("Checklist", "")), fields)
+    fields = {section: _declared_fields(block) for section, block in blocks.items()}
+    checklists = {section: _checklist_labels(block) for section, block in blocks.items()}
+    return TemplateContract(_section_names(visible), checklists, fields)
 
 
 def _declared_fields(block: str) -> tuple[str, ...]:
@@ -133,6 +134,7 @@ def _checklist_labels(block: str) -> tuple[str, ...]:
 
 
 def _field_values(block: str) -> tuple[dict[str, str], Counter[str]]:
+    block = CHECKBOX_RE.sub("", block)
     matches = list(FIELD_LINE_RE.finditer(block))
     values: dict[str, str] = {}
     counts: Counter[str] = Counter()
@@ -157,8 +159,9 @@ def _structure_errors(contract: TemplateContract, body: str) -> list[str]:
         )
     blocks = _section_blocks(visible)
     for section, fields in contract.fields_by_section.items():
-        errors.extend(_section_field_errors(section, fields, blocks.get(section, "")))
-    errors.extend(_checklist_errors(blocks.get("Checklist", ""), contract.checklist_items))
+        block = blocks.get(section, "")
+        errors.extend(_section_field_errors(section, fields, block))
+        errors.extend(_checklist_errors(block, contract.checklist_by_section[section]))
     return errors
 
 
@@ -217,8 +220,8 @@ def _checklist_conflicts(block: str, *, checked: bool) -> list[str]:
     ]
 
 
-def _command_errors(body: str) -> list[str]:
-    commands = _command_lines(body)
+def _command_errors(contract: TemplateContract, body: str) -> list[str]:
+    commands = _command_lines(contract, body)
     if not commands:
         return ["Validation must include at least one Command evidence line."]
     errors = _command_line_errors(commands)
@@ -227,8 +230,9 @@ def _command_errors(body: str) -> list[str]:
     return errors
 
 
-def _command_lines(body: str) -> list[str]:
-    validation = _section_blocks(_visible(body)).get("Validation", "")
+def _command_lines(contract: TemplateContract, body: str) -> list[str]:
+    section = "Evidence" if "Evidence" in contract.sections else "Validation"
+    validation = _section_blocks(_visible(body)).get(section, "")
     return [line.strip() for line in validation.splitlines() if line.strip().lower().startswith("- command:")]
 
 
@@ -267,8 +271,9 @@ def _contradictory_word(words: list[str], index: int, word: str) -> bool:
 def validate_pr_body(template: str, body: str) -> list[str]:
     if not body.strip():
         return ["PR body is empty. Fill out the repository template."]
-    errors = _structure_errors(_template_contract(template), body)
-    errors.extend(_command_errors(body))
+    contract = _template_contract(template)
+    errors = _structure_errors(contract, body)
+    errors.extend(_command_errors(contract, body))
     errors.extend(f"Replace unresolved placeholder token: {token}" for token in PLACEHOLDER_RE.findall(_visible(body)))
     if LOCAL_ABSOLUTE_PATH_RE.search(_visible(body)):
         errors.append("PR body must not contain local absolute paths.")
