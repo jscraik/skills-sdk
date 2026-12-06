@@ -92,6 +92,9 @@ two write permissions. A failed exchange stops before signing the commit or
 pushing. The worker requires the App settings even if the old
 `SDK_PUBLISHER_GITHUB_TOKEN` context value is still present.
 
+If the exchange fails, check that the App key belongs to the configured App
+and that its installation still includes Skills SDK before retrying.
+
 Supply the dedicated OpenSSH signing key as
 `SDK_PUBLISHER_SIGNING_KEY`, with `SDK_PUBLISHER_SIGNING_NAME` and
 `SDK_PUBLISHER_SIGNING_EMAIL` matching its registered GitHub signing identity.
