@@ -31,7 +31,7 @@ class RouteCapability(StrEnum):
     """What invoking a parsed route does."""
 
     IMPLEMENTED = "implemented"
-    """Runs a real local service and returns a versioned result."""
+    """Runs a real local service and reports its result."""
 
     WRITE_GATED = "write_gated"
     """May mutate the host only with an explicit apply flag."""
@@ -58,6 +58,7 @@ ROUTE_CAPABILITIES: Final[dict[str, RouteCapability]] = {
     "review-content": RouteCapability.IMPLEMENTED,
     "compare-copy": RouteCapability.IMPLEMENTED,
     "validate-plugin": RouteCapability.IMPLEMENTED,
+    "check-developer-metadata": RouteCapability.IMPLEMENTED,
     "normalize-plugin": RouteCapability.IMPLEMENTED,
     "check-plugin-presentation": RouteCapability.IMPLEMENTED,
     "check-plugin-quality": RouteCapability.IMPLEMENTED,
@@ -210,6 +211,19 @@ def _add_package_commands(commands: argparse._SubParsersAction[argparse.Argument
         _add_output_options(command)
     _add_intake(commands)
     _add_local_check(commands)
+    _add_developer_metadata(commands)
+
+
+def _add_developer_metadata(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    from skills_sdk.validation.developer_metadata import DeveloperMetadataFormat
+
+    check = commands.add_parser("check-developer-metadata", help="check package metadata against an explicit profile")
+    check.add_argument("package_root", type=Path)
+    check.add_argument("--format", required=True, choices=tuple(DeveloperMetadataFormat))
+    check.add_argument("--author", required=True)
+    check.add_argument("--email", required=True)
+    check.add_argument("--url", required=True)
+    check.add_argument("--category", help="expected category, required for skills and OpenAI plugins")
 
 
 def _add_intake(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

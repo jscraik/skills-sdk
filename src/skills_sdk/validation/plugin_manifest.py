@@ -116,12 +116,18 @@ def _is_string(value: object) -> bool:
 def parse_plugin_manifest(payloads: dict[str, bytes]) -> tuple[PortablePluginManifest, tuple[SkillPackageFinding, ...]]:
     """Retain root identity and the digest of the selected OpenAI settings."""
     payload = payloads["plugin.json"]
-    value = _object(payload)
-    _known_fields(value)
+    value = parse_portable_manifest_object(payload)
     warnings = _manifest_warnings(value)
     source, selected = _selected_settings(value.get("extensions", {}), payloads)
     manifest = _project_manifest(value, payload, source, selected)
     return manifest, warnings
+
+
+def parse_portable_manifest_object(payload: bytes) -> dict[str, object]:
+    """Read the portable identity and its declared metadata."""
+    value = _object(payload)
+    _known_fields(value)
+    return value
 
 
 def _manifest_warnings(value: dict[str, object]) -> tuple[SkillPackageFinding, ...]:
@@ -149,12 +155,18 @@ _SettingsSource = Literal["none", "inline", "compatibility"]
 def _selected_settings(
     extensions: object, payloads: dict[str, bytes]
 ) -> tuple[_SettingsSource, dict[str, object] | None]:
-    inline = extensions.get("com.openai") if type(extensions) is dict else None
-    if type(inline) is dict:
+    inline = inline_openai_settings(extensions)
+    if inline is not None:
         return "inline", inline
     if ".codex-plugin/plugin.json" in payloads:
         return "compatibility", _object(payloads[".codex-plugin/plugin.json"])
     return "none", None
+
+
+def inline_openai_settings(extensions: object) -> dict[str, object] | None:
+    """Select the OpenAI extension when it is an object."""
+    inline = extensions.get("com.openai") if type(extensions) is dict else None
+    return inline if type(inline) is dict else None
 
 
 def _project_manifest(
