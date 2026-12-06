@@ -430,11 +430,23 @@ def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path)
     return _open_draft(candidate, request, head, token)
 
 
+def _load_trigger_request() -> Request:
+    reference = os.environ.get("SDK_PUBLISHER_REQUEST_REF", "")
+    trigger_id = os.environ.get("SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID", "")
+    body = os.environ.get("SDK_PUBLISHER_WEBHOOK_BODY", "")
+    if not trigger_id and not body:
+        return load_submission(reference)
+    expected = os.environ.get("SDK_PUBLISHER_WEBHOOK_TRIGGER_ID", "")
+    if not trigger_id or (reference, trigger_id) != ("", expected):
+        raise PublisherError("Publisher webhook does not match the configured trigger")
+    return parse_request(body)
+
+
 def _request_for_main() -> Request:
     revision = os.environ.get("CIRCLE_SHA1", "")
     if os.environ.get("CIRCLE_BRANCH") != "main" or SHA.fullmatch(revision) is None:
         raise PublisherError("Publisher requires the trusted CircleCI main checkout")
-    request = load_submission(os.environ.get("SDK_PUBLISHER_REQUEST_REF", ""))
+    request = _load_trigger_request()
     if request.base_sha != revision:
         raise PublisherError("Publisher request base differs from the CircleCI revision")
     return request

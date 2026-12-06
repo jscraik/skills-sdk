@@ -276,19 +276,21 @@ def test_exchange_hides_provider_diagnostics(monkeypatch: pytest.MonkeyPatch) ->
         publisher._exchange_token(publisher._token_request("456", "fixture-secret"))
 
 
-def test_publisher_context_is_limited_to_trusted_main() -> None:
-    """Only the Webhook workflow uses the context and checks the actual config ref."""
+@pytest.mark.parametrize(
+    ("workflow_name", "trigger"), [("cloud-publisher", "api"), ("cloud-publisher-webhook", "webhook")]
+)
+def test_publisher_context_is_limited_to_trusted_main(workflow_name: str, trigger: str) -> None:
+    """Both publishing workflows check the actual config and checkout refs."""
     config = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
-    workflow = config["workflows"]["cloud-publisher"]
-    assert workflow["jobs"] == [{"cloud-publisher": {"context": "skills-sdk-cloud-publisher"}}]
+    workflow = config["workflows"][workflow_name]
+    assert workflow["jobs"][0]["cloud-publisher"]["context"] == "skills-sdk-cloud-publisher"
     rules = workflow["when"]["and"]
     guards = [item["equal"] for item in rules if "equal" in item]
-    assert ["api", "<< pipeline.trigger.type >>"] in guards
-    assert {"not": {"equal": ["", "<< pipeline.parameters.publisher_request_ref >>"]}} in rules
+    assert [trigger, "<< pipeline.trigger.type >>"] in guards
     assert ["jscraik/skills-sdk", "<< pipeline.config.repository.name >>"] in guards
     assert ["refs/heads/main", "<< pipeline.config.ref >>"] in guards
+    assert [".circleci/config.yml", "<< pipeline.config.file_path >>"] in guards
     assert ["main", "<< pipeline.git.branch >>"] in guards
-    assert config["jobs"]["cloud-publisher"]["steps"][0] == {"checkout": {"method": "full"}}
     assert ["<< pipeline.config.sha >>", "<< pipeline.git.revision >>"] in guards
 
 
@@ -328,14 +330,101 @@ def test_rejects_unverified_hosted_commit(monkeypatch: pytest.MonkeyPatch, ref: 
         publisher._verify_pushed(publisher.Runner(ROOT), "codex/cloud-fixture", HEAD, "fixture")
 
 
-def test_publisher_binds_api_reference_as_data() -> None:
-    """Keep the request reference out of the shell and use a complete trusted clone."""
+def test_publisher_binds_trigger_inputs_as_data() -> None:
+    """Keep webhook and API inputs out of shell commands and use a complete clone."""
     config = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
     job = config["jobs"]["cloud-publisher"]
-    assert config["parameters"]["publisher_request_ref"]["default"] == ""
-    assert job["environment"] == {"SDK_PUBLISHER_REQUEST_REF": "<< pipeline.parameters.publisher_request_ref >>"}
+    assert job["environment"] == {
+        "SDK_PUBLISHER_REQUEST_REF": "<< parameters.request_ref >>",
+        "SDK_PUBLISHER_WEBHOOK_BODY": "<< parameters.webhook_body >>",
+        "SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID": "<< parameters.webhook_trigger_id >>",
+    }
     assert job["steps"][0] == {"checkout": {"method": "full"}}
     assert job["steps"][1]["run"]["command"] == "/usr/bin/python3 -I -B scripts/circleci_publisher.py"
+
+
+def test_publisher_routes_api_and_custom_webhook_separately() -> None:
+    """A custom webhook receives only its own payload and CircleCI trigger ID."""
+    workflows = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))["workflows"]
+    api = workflows["cloud-publisher"]
+    webhook = workflows["cloud-publisher-webhook"]
+    assert {"not": {"equal": ["", "<< pipeline.parameters.publisher_request_ref >>"]}} in api["when"]["and"]
+    assert {"equal": ["custom_webhook", "<< pipeline.event.name >>"]} in webhook["when"]["and"]
+    assert api["jobs"][0]["cloud-publisher"]["request_ref"] == "<< pipeline.parameters.publisher_request_ref >>"
+    assert webhook["jobs"][0]["cloud-publisher"] == {
+        "context": "skills-sdk-cloud-publisher",
+        "webhook_body": "<< pipeline.trigger_parameters.webhook.body >>",
+        "webhook_trigger_id": "<< pipeline.trigger.id >>",
+    }
+
+
+def test_only_the_dedicated_publisher_webhook_skips_validation() -> None:
+    """Normal API, main and PR events retain the existing validation jobs."""
+    workflows = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))["workflows"]
+    publisher_event = workflows["cloud-publisher-webhook"]["when"]
+    assert {"equal": ["c7678a58-95d7-4d5f-893e-f25d5187357b", "<< pipeline.trigger.id >>"]} in publisher_event["and"]
+    assert {"equal": ["webhook", "<< pipeline.trigger.type >>"]} in publisher_event["and"]
+    assert workflows["validation"]["when"] == {"not": publisher_event}
+    assert workflows["validation"]["jobs"] == [
+        "prepare",
+        {"tests": {"requires": ["prepare"]}},
+        {"installed": {"requires": ["prepare"]}},
+        {"validate": {"requires": ["tests", "installed"]}},
+    ]
+
+
+@pytest.fixture
+def webhook_payload(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Supply a webhook request for the trusted main checkout."""
+    payload = _payload()
+    monkeypatch.setenv("CIRCLE_BRANCH", "main")
+    monkeypatch.setenv("CIRCLE_SHA1", payload["base_sha"])
+    monkeypatch.delenv("SDK_PUBLISHER_REQUEST_REF", raising=False)
+    monkeypatch.setenv("SDK_PUBLISHER_WEBHOOK_BODY", json.dumps(payload))
+    monkeypatch.setenv("SDK_PUBLISHER_WEBHOOK_TRIGGER_ID", "trusted-trigger")
+    monkeypatch.setenv("SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID", "trusted-trigger")
+    return payload
+
+
+def test_admits_webhook_body_without_reading_a_gist(webhook_payload: dict[str, Any]) -> None:
+    """The same normalized request drives both transports."""
+    assert publisher._request_for_main() == publisher.parse_request(json.dumps(webhook_payload))
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID", "other-trigger"),
+        ("SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID", ""),
+        ("SDK_PUBLISHER_WEBHOOK_TRIGGER_ID", ""),
+        ("SDK_PUBLISHER_REQUEST_REF", "conflicting-reference"),
+    ],
+)
+def test_rejects_unbound_or_ambiguous_webhook(
+    monkeypatch: pytest.MonkeyPatch, webhook_payload: dict[str, Any], name: str, value: str
+) -> None:
+    """Reject an unintended trigger or mixed input before publication."""
+    monkeypatch.setenv(name, value)
+    monkeypatch.setattr(publisher, "publish", lambda *_: pytest.fail("unbound webhook reached publication"))
+    with pytest.raises(publisher.PublisherError, match="does not match the configured trigger"):
+        publisher._run_on_main()
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"base_sha": "c" * 40}, "base differs from the CircleCI revision"),
+        ({"scope": [".github/workflows/ci.yml"]}, "unsupported GitHub Actions workflow paths"),
+    ],
+)
+def test_webhook_cannot_skip_request_admission(
+    monkeypatch: pytest.MonkeyPatch, webhook_payload: dict[str, Any], updates: dict[str, object], message: str
+) -> None:
+    """A valid trigger cannot bypass base and file restrictions."""
+    monkeypatch.setenv("SDK_PUBLISHER_WEBHOOK_BODY", json.dumps({**webhook_payload, **updates}))
+    monkeypatch.setattr(publisher, "publish", lambda *_: pytest.fail("invalid webhook reached publication"))
+    with pytest.raises(publisher.PublisherError, match=message):
+        publisher._run_on_main()
 
 
 GIST_ID, GIST_REVISION = "d" * 32, "e" * 40

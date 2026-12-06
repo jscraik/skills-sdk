@@ -1,9 +1,9 @@
 # CircleCI Cloud publisher
 
-Cloud submits a staged patch through the CircleCI pipeline API. CircleCI returns
-the draft PR URL and exact head SHA in `publisher-result.json`. Use the signed
-local PR workflow until a restricted context and one hosted draft rehearsal have
-been verified. The publisher configuration alone grants no credentials.
+Cloud can submit a staged patch through a dedicated CircleCI webhook after it
+has been provisioned and verified. Maintainers can also use the pipeline API.
+CircleCI returns the draft PR URL and exact head SHA in `publisher-result.json`.
+Keep the signed local PR workflow available during rollout.
 
 ## Submit a change
 
@@ -11,16 +11,14 @@ been verified. The publisher configuration alone grants no credentials.
    [contributor checks](../CONTRIBUTING.md#before-commit-and-pr).
 2. Build the request below with the exact base SHA and the filled
    [PR template](../.github/PULL_REQUEST_TEMPLATE.md).
-3. Create a single-file GitHub Gist under `jscraik` with the JSON in
-   `request.json`. Record its Gist ID, full revision, and the SHA-256 of the
-   exact file bytes. An unlisted Gist is readable by anyone with the link.
-4. Trigger the Skills SDK GitHub App pipeline through the
-   [CircleCI pipeline API](https://circleci.com/docs/guides/orchestrate/triggers-overview/#trigger-a-pipeline-using-the-api).
-   Use `main` for both config and checkout refs. Set `publisher_request_ref` to
-   the Gist ID, revision and SHA-256 joined with colons.
-5. Read `publisher-result.json` from the `cloud-publisher` job. Compare its
-   `head_sha` with the GitHub draft head before reporting the result. The draft
-   follows the usual PR checks and review process.
+3. For Cloud submission, POST `request.json` as the JSON body to the configured
+   Skills SDK webhook. Keep the webhook URL and its secret out of chat, logs,
+   and Git. For maintainer API submission, use the
+   [Gist procedure](#submit-through-the-pipeline-api).
+4. Read `publisher-result.json` from the `cloud-publisher` job using the
+   credential-free path verified during [webhook setup](#bind-the-cloud-webhook).
+   Compare its `head_sha` with the GitHub draft head before reporting the
+   result. The draft follows the usual PR checks and review process.
 
 The submission file is a JSON object with these fields.
 
@@ -44,6 +42,17 @@ The publisher reserves `.tmp` for Dots evidence and rejects new or modified
 symlink and submodule entries. Submit only content that can appear in a public
 PR. Keep credentials and private source out of the request.
 
+## Submit through the pipeline API
+
+Create a single-file GitHub Gist under `jscraik` with the JSON in
+`request.json`. Record the Gist ID, full revision, and SHA-256 of the exact file
+bytes. An unlisted Gist is readable by anyone with the link.
+
+Trigger the Skills SDK GitHub App pipeline through the
+[CircleCI pipeline API](https://circleci.com/docs/guides/orchestrate/triggers-overview/#trigger-a-pipeline-using-the-api).
+Use `main` for both config and checkout refs. Set `publisher_request_ref` to
+the Gist ID, revision and SHA-256 joined with colons.
+
 ## Check an interrupted publication
 
 Each equivalent request maps to the same `codex/cloud-` branch. If a job stops
@@ -55,10 +64,8 @@ advanced, prepare a fresh patch against the new base.
 ## Provision the publisher
 
 The job takes configuration and tooling from the same commit on
-`jscraik/skills-sdk` `main`. Give Cloud access to trigger the GitHub App
-pipeline through the CircleCI API and read the artifact. Gist creation can
-use a GitHub token limited to the account's Gists write permission.
-The publisher reads the pinned revision from the GitHub API without a token.
+`jscraik/skills-sdk` `main`. The API submission route reads the pinned Gist
+revision from GitHub without a token.
 
 Before adding any publishing secrets, restrict the
 `skills-sdk-cloud-publisher` context to the Skills SDK CircleCI project.
@@ -74,6 +81,38 @@ and pipeline.git.branch == "main"
 and pipeline.config.sha == pipeline.git.revision
 and not job.ssh.enabled
 ```
+
+### Bind the Cloud webhook
+
+Use the dedicated [CircleCI custom webhook](https://circleci.com/docs/guides/orchestrate/custom-webhooks/)
+for the Skills SDK pipeline. Its trigger ID is
+`c7678a58-95d7-4d5f-893e-f25d5187357b`. Both config and checkout refs use
+`main`. Set `SDK_PUBLISHER_WEBHOOK_TRIGGER_ID` in the restricted context to
+that ID. The job rejects an absent or different ID before request admission.
+The webhook runs only the publisher workflow. Other triggers retain normal
+validation, including the checks started when the draft opens.
+
+To admit the webhook in the restricted context, replace only the first
+condition in the expression above with the following expression. Substitute
+the actual trigger ID for `APPROVED_WEBHOOK_ID`.
+
+```text
+(pipeline.trigger.type == "api"
+ or (pipeline.trigger.type == "webhook" and pipeline.trigger.id == "APPROVED_WEBHOOK_ID"))
+```
+
+Keep the project restriction and the remaining expression conditions. Verify
+that an unapproved trigger fails and that the dedicated trigger accepts a
+docs-only request and returns an exact-head draft. From a fresh Cloud task
+without CircleCI or GitHub credentials, use the rehearsal run to find the
+`cloud-publisher` job, download `publisher-result.json`, and confirm its PR URL
+and head SHA match the public GitHub draft. Give Cloud the dedicated webhook
+URL as a secret only after that readback passes.
+If the webhook is replaced, update the trigger ID in the repository config,
+context expression, and context variable before enabling the new trigger.
+The webhook route needs no CircleCI personal API token or Gist credential in
+Cloud. To disable this route, remove the webhook clause from the context
+expression and remove the webhook URL from Cloud.
 
 Restrict writes to the publisher branch namespace to the publisher identity.
 Install the dedicated GitHub App on Skills SDK only, with Contents and Pull

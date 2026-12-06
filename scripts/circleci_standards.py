@@ -1,7 +1,8 @@
-"""Inspect executable CircleCI job commands and unconditional scheduling."""
+"""Inspect executable CircleCI job commands and required scheduling."""
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Iterable
 from typing import Any
@@ -19,6 +20,18 @@ _ENVIRONMENT = ("env", "-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GITHUB_PER
 _MISE = ("mise", "exec", "--")
 _PREFIXES = ((), _MISE, _ENVIRONMENT, (*_ENVIRONMENT, *_MISE))
 _AUTHORITATIVE_ORDER = ("bash scripts/circleci_pr_contract.sh", _TOOLING_INSTALL, _COMMAND_PREFIX + "quality")
+_WEBHOOK_EVENT = [
+    {"equal": ["webhook", "<< pipeline.trigger.type >>"]},
+    {"equal": ["custom_webhook", "<< pipeline.event.name >>"]},
+]
+_PUBLISHER_MAIN = [
+    {"equal": ["jscraik/skills-sdk", "<< pipeline.config.repository.name >>"]},
+    {"equal": ["refs/heads/main", "<< pipeline.config.ref >>"]},
+    {"equal": [".circleci/config.yml", "<< pipeline.config.file_path >>"]},
+    {"equal": ["main", "<< pipeline.git.branch >>"]},
+    {"equal": ["<< pipeline.config.sha >>", "<< pipeline.git.revision >>"]},
+]
+_TRIGGER_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 
 def _jobs(config: Any) -> dict[str, Any]:
@@ -179,23 +192,63 @@ def _verification_scheduled(job: dict[str, Any]) -> bool:
 
 
 def validation_scheduled(config: Any) -> bool:
-    """Require unconditional validation or the complete success dependency graph."""
+    """Require the complete validation graph on every non-publisher event."""
     workflows = config.get("workflows", {}) if isinstance(config, dict) else {}
     if not isinstance(workflows, dict):
         return False
     if "prepare" in _jobs(config):
-        return any(map(_native_graph_scheduled, workflows.values()))
+        publisher = _publisher_webhook_condition(workflows)
+        return any(_native_graph_scheduled(definition, publisher) for definition in workflows.values())
     return any(map(_legacy_validation_scheduled, workflows.values()))
 
 
-def _native_graph_scheduled(definition: object) -> bool:
+def _publisher_webhook_condition(workflows: dict[str, Any]) -> dict[str, Any] | None:
+    webhook = workflows.get("cloud-publisher-webhook")
+    if not isinstance(webhook, dict):
+        return None
+    condition = webhook.get("when")
+    if not isinstance(condition, dict) or not _is_dedicated_webhook_condition(condition):
+        return None
+    return condition
+
+
+def _is_dedicated_webhook_condition(condition: dict[str, Any]) -> bool:
+    rules = condition.get("and")
+    if set(condition) != {"and"} or not isinstance(rules, list):
+        return False
+    return all((rules[:2] == _WEBHOOK_EVENT, _matches_trigger_id(rules[2:3]), rules[3:] == _PUBLISHER_MAIN))
+
+
+def _matches_trigger_id(rules: list[Any]) -> bool:
+    if len(rules) != 1 or not isinstance(rules[0], dict):
+        return False
+    values = rules[0].get("equal")
+    if not isinstance(values, list) or len(values) != 2:
+        return False
+    trigger_id, variable = values
+    return all(
+        (set(rules[0]) == {"equal"}, variable == "<< pipeline.trigger.id >>", _TRIGGER_ID.fullmatch(str(trigger_id)))
+    )
+
+
+def _native_graph_scheduled(definition: object, publisher: dict[str, Any] | None) -> bool:
     required = [
         "prepare",
         {"tests": {"requires": ["prepare"]}},
         {"installed": {"requires": ["prepare"]}},
         {"validate": {"requires": ["tests", "installed"]}},
     ]
-    return isinstance(definition, dict) and set(definition) == {"jobs"} and definition["jobs"] == required
+    return (
+        isinstance(definition, dict)
+        and definition.get("jobs") == required
+        and _validation_condition(definition, publisher)
+    )
+
+
+def _validation_condition(definition: dict[str, Any], publisher: dict[str, Any] | None) -> bool:
+    if set(definition) == {"jobs"}:
+        return True
+    return publisher is not None and set(definition) == {"jobs", "when"} and definition["when"] == {"not": publisher}
 
 
 def _legacy_validation_scheduled(definition: object) -> bool:
