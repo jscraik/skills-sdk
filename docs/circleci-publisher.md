@@ -107,7 +107,8 @@ docs-only request and returns an exact-head draft. From a fresh Cloud task
 without CircleCI or GitHub credentials, use the rehearsal run to find the
 `cloud-publisher` job, download `publisher-result.json`, and confirm its PR URL
 and head SHA match the public GitHub draft. Give Cloud the dedicated webhook
-URL as a secret only after that readback passes.
+URL as a secret only after that readback passes. Record the CircleCI workflow
+URL alongside the PR URL and head SHA to locate the exact publisher job.
 If the webhook is replaced, update the trigger ID in the repository config,
 context expression, and context variable before enabling the new trigger.
 The webhook route needs no CircleCI personal API token or Gist credential in
