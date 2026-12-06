@@ -1634,7 +1634,8 @@ feedback, quality clearance, publication or installation.
 
 <!-- coderabbit-ai-generated-section:v1:172556d167e5f2ce493c4198b3afbf408f334b8dd1da8beaddeca2a28dc5fd10 -->
 
-The local delivery candidate adds `NativeLocalCheckRequest` and
+[PR #147](https://github.com/jscraik/skills-sdk/pull/147) merged the local
+native-quality bridge, which adds `NativeLocalCheckRequest` and
 `NativeLocalCheckResult` (`native-local-check-request/v1` and
 `native-local-check/v1`). Set the request's required `schema_version` to
 `native-local-check-request/v1`. Store an already supplied
