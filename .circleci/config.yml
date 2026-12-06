@@ -255,10 +255,11 @@ workflows:
           request_ref: << pipeline.parameters.publisher_request_ref >>
 
   cloud-publisher-webhook:
-    when:
+    when: &publisher-webhook-event
       and:
         - equal: [webhook, << pipeline.trigger.type >>]
         - equal: [custom_webhook, << pipeline.event.name >>]
+        - equal: [c7678a58-95d7-4d5f-893e-f25d5187357b, << pipeline.trigger.id >>]
         - *publisher-repository
         - *publisher-config-ref
         - *publisher-config-path
@@ -271,6 +272,8 @@ workflows:
           webhook_trigger_id: << pipeline.trigger.id >>
 
   validation:
+    when:
+      not: *publisher-webhook-event
     jobs:
       - prepare
       - tests:

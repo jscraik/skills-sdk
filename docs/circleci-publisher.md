@@ -84,11 +84,13 @@ and not job.ssh.enabled
 
 ### Bind the Cloud webhook
 
-Create a dedicated [CircleCI custom webhook](https://circleci.com/docs/guides/orchestrate/custom-webhooks/)
-for the Skills SDK pipeline. Set the config and checkout refs to `main`.
-Record the trigger ID from CircleCI independently of the incoming body.
-Set `SDK_PUBLISHER_WEBHOOK_TRIGGER_ID` in the same restricted context to that
-ID. The job rejects an absent or different trigger ID before request admission.
+Use the dedicated [CircleCI custom webhook](https://circleci.com/docs/guides/orchestrate/custom-webhooks/)
+for the Skills SDK pipeline. Its trigger ID is
+`c7678a58-95d7-4d5f-893e-f25d5187357b`. Both config and checkout refs use
+`main`. Set `SDK_PUBLISHER_WEBHOOK_TRIGGER_ID` in the restricted context to
+that ID. The job rejects an absent or different ID before request admission.
+The webhook runs only the publisher workflow. Other triggers retain normal
+validation, including the checks started when the draft opens.
 
 To admit the webhook in the restricted context, replace only the first
 condition in the expression above with the following expression. Substitute
@@ -103,6 +105,8 @@ Keep the project restriction and the remaining expression conditions. Verify
 that an unapproved trigger fails and that the dedicated trigger accepts a
 docs-only request and returns an exact-head draft. Then give Cloud the
 dedicated webhook URL as a secret and enable access to the public job result.
+If the webhook is replaced, update the trigger ID in the repository config,
+context expression, and context variable before enabling the new trigger.
 The webhook route needs no CircleCI personal API token or Gist credential in
 Cloud. To disable this route, remove the webhook clause from the context
 expression and remove the webhook URL from Cloud.

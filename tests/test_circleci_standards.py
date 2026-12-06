@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.circleci_standards import _invokes, command_contract_findings
+from scripts.circleci_standards import _invokes, command_contract_findings, validation_scheduled
 from scripts.repository_config_standards import _circleci_findings
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +79,37 @@ def test_circleci_requires_trusted_base_without_candidate_fallback() -> None:
     workflow = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text(encoding="utf-8")
     assert 'git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py"' in workflow
     assert "validator=.github/scripts/validate_pr_template_body.py" not in workflow
+
+
+def test_validation_accepts_unconditional_or_dedicated_publisher_routing() -> None:
+    """Both configurations keep the required graph for normal events."""
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    assert validation_scheduled(config)
+    config["workflows"]["validation"].pop("when")
+    assert validation_scheduled(config)
+
+
+@pytest.mark.parametrize(
+    ("rule", "replacement"),
+    [
+        (0, {"equal": ["api", "<< pipeline.trigger.type >>"]}),
+        (2, None),
+        (2, {"equal": ["", "<< pipeline.trigger.id >>"]}),
+    ],
+)
+def test_validation_rejects_widening_the_shared_publisher_exception(rule: int, replacement: object) -> None:
+    """Editing both sides through the YAML anchor cannot skip normal CI."""
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    scoped = config["workflows"]["cloud-publisher-webhook"]["when"]["and"]
+    scoped[rule : rule + 1] = [] if replacement is None else [replacement]
+    assert not validation_scheduled(config)
+
+
+def test_validation_rejects_an_unrelated_workflow_skip() -> None:
+    """An intact publisher guard cannot justify a different validation filter."""
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["workflows"]["validation"]["when"] = {"not": {"equal": ["main", "<< pipeline.git.branch >>"]}}
+    assert not validation_scheduled(config)
 
 
 _PR_CHECK = "bash scripts/circleci_pr_contract.sh"
