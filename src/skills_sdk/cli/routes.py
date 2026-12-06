@@ -215,11 +215,9 @@ def _add_package_commands(commands: argparse._SubParsersAction[argparse.Argument
 
 
 def _add_developer_metadata(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    from skills_sdk.validation.developer_metadata import DeveloperMetadataFormat
-
     check = commands.add_parser("check-developer-metadata", help="check package metadata against an explicit profile")
     check.add_argument("package_root", type=Path)
-    check.add_argument("--format", required=True, choices=tuple(DeveloperMetadataFormat))
+    check.add_argument("--format", required=True, choices=("skill", "agent-plugin", "openai-plugin"))
     check.add_argument("--author", required=True)
     check.add_argument("--email", required=True)
     check.add_argument("--url", required=True)
