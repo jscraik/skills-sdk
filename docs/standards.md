@@ -116,9 +116,15 @@ and expected failures fail validation.
 
 ### Diagnose an installed-package check
 
-Start with the first failing `installed-smoke` step. Check that the wheel was
-built from the checkout under test. Run `bash scripts/validate-repository.sh build`
-if you need to rebuild it.
+If the installed phase reports `expected exactly one wheel`, check
+`dist/skills_sdk-<version>-*.whl` for the current SDK version. If multiple
+wheels match, move the stale matches out of `dist/` before rebuilding. The
+build phase leaves existing wheels in place. Run
+`bash scripts/validate-repository.sh build` if the wheel is missing or you
+need a fresh build.
+
+For failures after that wheel check, start with the first failing
+`installed-smoke` step. Check that the wheel came from the checkout under test.
 
 On macOS, `native-calibration-check` can report `package_validation_blocked`
 when the temporary path goes through a symlink such as `/var`. Resolve the

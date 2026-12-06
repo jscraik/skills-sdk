@@ -204,10 +204,12 @@ and its own approved category. Keep upstream attribution in adapted packages.
 
 With `--format openai-plugin`, the check compares `--author` and `--url` with
 both the manifest author and the listing developer. The `--email` option checks
-the manifest author email. If the roles have different approved identities,
-compare the manifest author fields and the effective listing fields separately.
-Record the approved category with the listing result and preserve the original
-author fields in the manifest.
+the manifest author email. If the approved name or website differs between
+the two roles, the shared profile cannot match both and the command exits
+`2`. Record that result as blocked. Compare the manifest author fields and
+the effective listing fields against their own approved values and record
+the results separately. Include the approved category with the listing
+result and preserve the original author fields in the manifest.
 
 Exit `0` confirms the applicable fields match. Exit `2` reports missing or
 mismatched fields, an invalid profile, or unreadable metadata. The check reads
