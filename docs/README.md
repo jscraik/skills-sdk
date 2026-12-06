@@ -16,19 +16,21 @@ recover from a blocker.
 | Set up a worker for Tessl | [Tessl worker setup](tessl-worker-setup.md) |
 | Run an optional local Apple Foundation Models advisory | [Apple FM advisory](fm-advisory.md) |
 
-## Follow a workflow stage
+## Follow a workflow delivery slice
 
 The [stage checklist](projects/sdk-workflow/tasks.md#ordered-checklist)
-records delivery status and links to the available maps.
+records delivery status. The [root algorithm](../ALGORITHM.md) shows the
+handoffs between slices and indexes the
+[nine pipeline algorithms and state maps](../ALGORITHM.md#nine-pipeline-responsibilities).
 
-| Stage | State maps |
-| --- | --- |
-| S1 | [Candidate intake and identity](projects/sdk-workflow/stages/s1/s1-candidate-intake-state-map.md) |
-| S2 | [Package validation and quality](projects/sdk-workflow/stages/s2/s2-package-quality-state-map.md) |
-| S3 | [Pre-execution admission](projects/sdk-workflow/stages/s3/s3-pre-execution-admission-state-map.md) |
-| S4 | [Matched evaluation](projects/sdk-workflow/stages/s4/matched-evaluation-state-map.md) |
-| S5 | [Publication](projects/sdk-workflow/stages/s5/s5-publication-state-map.md) and [installation](projects/sdk-workflow/stages/s5/s5-installation-state-map.md) |
-| S6 | [Regression reruns](projects/sdk-workflow/stages/s6/s6-regression-state-map.md) and [consumer cutover and retirement](projects/sdk-workflow/stages/s6/s6-consumer-cutover-state-map.md) |
+| Delivery slice | Algorithm | State maps |
+| --- | --- | --- |
+| S1 | [Algorithm](projects/sdk-workflow/stages/s1/ALGORITHM.md) | [Candidate intake and identity](projects/sdk-workflow/stages/s1/s1-candidate-intake-state-map.md) |
+| S2 | [Algorithm](projects/sdk-workflow/stages/s2/ALGORITHM.md) | [Package validation and quality](projects/sdk-workflow/stages/s2/s2-package-quality-state-map.md) |
+| S3 | [Algorithm](projects/sdk-workflow/stages/s3/ALGORITHM.md) | [Pre-execution admission](projects/sdk-workflow/stages/s3/s3-pre-execution-admission-state-map.md) |
+| S4 | [Algorithm](projects/sdk-workflow/stages/s4/ALGORITHM.md) | [Matched evaluation](projects/sdk-workflow/stages/s4/matched-evaluation-state-map.md) |
+| S5 | [Algorithm](projects/sdk-workflow/stages/s5/ALGORITHM.md) | [Publication](projects/sdk-workflow/stages/s5/s5-publication-state-map.md) and [installation](projects/sdk-workflow/stages/s5/s5-installation-state-map.md) |
+| S6 | [Algorithm](projects/sdk-workflow/stages/s6/ALGORITHM.md) | [Regression reruns](projects/sdk-workflow/stages/s6/s6-regression-state-map.md) and [consumer cutover and retirement](projects/sdk-workflow/stages/s6/s6-consumer-cutover-state-map.md) |
 
 ## Contribute and maintain
 

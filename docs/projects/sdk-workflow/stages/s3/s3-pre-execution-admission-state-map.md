@@ -52,3 +52,6 @@ and [local gate implementation](../../../../../src/skills_sdk/validation/securit
 The [S4 state map](../s4/matched-evaluation-state-map.md) covers the separate
 matched run and cloud handoff. Return to the
 [S3 checklist](../../tasks.md#ordered-checklist).
+
+See the [stage algorithm and build direction](ALGORITHM.md#state-map-and-build-direction)
+for the next implementation step and its completion evidence.
