@@ -54,7 +54,7 @@ def test_accepts_filled_sdk_template() -> None:
 
 def test_rejects_stale_body_missing_current_section() -> None:
     validator = _load_validator()
-    body = _filled_body().replace("## Review and readiness", "## Review", 1)
+    body = _filled_body().replace("## Readiness", "## Review", 1)
 
     errors = validator.validate_pr_body(_template(), body)
 
@@ -67,7 +67,26 @@ def test_rejects_missing_required_field() -> None:
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Missing required field in ## Review and readiness: Update readiness:" in errors
+    assert "Missing required field in ## Readiness: Update readiness:" in errors
+
+
+def test_checklist_does_not_fill_empty_readiness_field() -> None:
+    validator = _load_validator()
+    body = _filled_body().replace("- Unresolved findings: repo-relative evidence", "- Unresolved findings:", 1)
+
+    assert "Required field in ## Readiness is empty: Unresolved findings:" in validator.validate_pr_body(
+        _template(), body
+    )
+
+
+def test_commands_in_other_sections_do_not_satisfy_evidence() -> None:
+    validator = _load_validator()
+    command = "- Command: `bash scripts/validate-repository.sh` -> pass\n"
+    body = _filled_body().replace(command, "", 1).replace("## Readiness\n", f"## Readiness\n{command}", 1)
+
+    errors = validator.validate_pr_body(_template(), body)
+
+    assert "Validation must include Command evidence for bash scripts/validate-repository.sh." in errors
 
 
 def test_rejects_empty_required_field() -> None:
@@ -248,7 +267,7 @@ def test_command_line_does_not_fill_empty_required_field() -> None:
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Required field in ## Validation is empty: Regression coverage:" in errors
+    assert "Required field in ## Evidence is empty: Regression coverage:" in errors
 
 
 def test_indented_code_does_not_satisfy_command_evidence() -> None:
@@ -271,10 +290,7 @@ def test_rejects_bare_not_applicable_field(marker: str) -> None:
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert (
-        "Not-applicable field in ## Contract and evidence boundaries requires a concrete reason: Public API impact:"
-        in errors
-    )
+    assert "Not-applicable field in ## Impact and risk requires a concrete reason: Public API impact:" in errors
 
 
 def test_allows_not_applicable_field_with_reason() -> None:

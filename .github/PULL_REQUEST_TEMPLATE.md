@@ -1,8 +1,9 @@
-# Pull request
-
+<!--
 Write for maintainers. Use `n.a.` with a concrete reason when a field does not
 apply. Do not include secrets, raw transcripts, bulky telemetry, or local
 absolute paths.
+This layout follows the shared jscraik/.github pull request template.
+-->
 
 ## Summary
 
@@ -10,10 +11,8 @@ absolute paths.
 - Change:
 - Intended outcome:
 - Out of scope:
-- Reviewer focus:
-- Risk and rollback:
 
-## Contract and evidence boundaries
+## Impact and risk
 
 - Public API impact:
 - Schema impact:
@@ -21,17 +20,20 @@ absolute paths.
 - Runtime impact:
 - Distribution impact:
 - Compatibility impact:
+<!-- Name the affected consumers, recovery steps, and any untested recovery. -->
+- Risk and rollback:
 
-## Behavior proof
+## Evidence
 
+<!-- Give before and after proof from the actual entry point. Identify the
+environment, link the evidence, and label any inference. -->
 - Before:
 - After:
 - Operator path:
 - Evidence:
 - Untested paths and limitations:
 
-## Validation
-
+<!-- Identify the tested revision and report hosted results for the current PR commit. -->
 - Regression coverage:
 <!-- Run commands from the repository checkout root. Add one evidence line for each command:
 - Command: `bash scripts/validate-repository.sh` -> pass
@@ -39,16 +41,21 @@ absolute paths.
 -->
 - Untested or blocked paths:
 
-## Review and readiness
+## Reviewer focus
+
+<!-- Name the decision, boundary, or file that needs attention. -->
+- Reviewer focus:
+
+## Readiness
 
 - Create readiness:
 - Update readiness:
 - Guarded body refresh:
+<!-- Report verdicts for the current PR commit. A requested review stays
+pending until it completes. -->
 - CodeRabbit:
 - Codex:
 - Unresolved findings:
-
-## Checklist
 
 - [ ] The branch is dedicated to this change and is not `main`.
 - [ ] Core, provider, runtime, and distribution claims are separated.
