@@ -213,7 +213,9 @@ def _observable_adapter(root: Path) -> tuple[CodexJudgeAdapter, Path]:
     executable = _executable(
         root,
         "from pathlib import Path; import os; "
-        "Path(sys.argv[0]).with_suffix('.pid').write_text(str(os.getpid())); time.sleep(30)",
+        "marker = Path(sys.argv[0]).with_suffix('.pid'); "
+        "pending = marker.with_suffix('.pid.tmp'); "
+        "pending.write_text(str(os.getpid())); pending.replace(marker); time.sleep(30)",
     )
     adapter = CodexJudgeAdapter(executable, root, CodexJudgeSettings("model", "0.153.4", ()), "Rubric")
     return adapter, executable.with_suffix(".pid")

@@ -131,7 +131,8 @@ def test_timeout_cleans_launcher_descendants_that_keep_output_pipes_open(tmp_pat
     script = (
         "import subprocess,sys,pathlib; "
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
-        f"pathlib.Path({str(marker)!r}).write_text(str(p.pid))"
+        f"marker=pathlib.Path({str(marker)!r}); pending=marker.with_suffix('.pid.tmp'); "
+        "pending.write_text(str(p.pid)); pending.replace(marker)"
     )
 
     asyncio.run(_assert_launcher_timeout_terminates_child(tmp_path, marker, script))
