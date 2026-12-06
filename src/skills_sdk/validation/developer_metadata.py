@@ -111,7 +111,7 @@ def _skill_fields(root: Path, read: ReadMetadata) -> object:
     payload = _read_bytes(root, _SKILL, read)
     try:
         frontmatter, _, closed = read_frontmatter(payload.decode("utf-8"))
-    except (ValueError, yaml.YAMLError, RecursionError):
+    except (ValueError, yaml.YAMLError, RecursionError, OverflowError):
         raise _UnreadableMetadata(_SKILL, "invalid") from None
     if not closed:
         raise _UnreadableMetadata(_SKILL, "invalid")

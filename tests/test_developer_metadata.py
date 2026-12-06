@@ -162,6 +162,20 @@ def test_invalid_skill_frontmatter_fails_closed(
     assert output.err == ""
 
 
+def test_frontmatter_conversion_overflow_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def overflow(_source: str) -> None:
+        raise OverflowError("synthetic parser diagnostic")
+
+    _skill(tmp_path, **_skill_metadata())
+    monkeypatch.setattr("skills_sdk.validation.developer_metadata.read_frontmatter", overflow)
+    assert main(_arguments(tmp_path, "skill")) == 2
+    output = capsys.readouterr()
+    assert output.out == "check-developer-metadata: blocked\n  SKILL.md: invalid\n"
+    assert output.err == ""
+
+
 def test_ordinary_validation_does_not_apply_developer_profile(tmp_path: Path) -> None:
     chosen = tmp_path / "example"
     chosen.mkdir()
