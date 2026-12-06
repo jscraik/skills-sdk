@@ -619,9 +619,12 @@ mode and supplied-approval binding, not normalisation, archive preparation,
 independent rights/visual review or observed display. Retained approval blocks
 after candidate drift; corrected inputs rebind and rerun affected gates.
 
-### Local native-quality bridge candidate
+<a id="local-native-quality-bridge-candidate"></a>
 
-The unmerged native-quality bridge consumes supplied calibration through
+### Local native-quality bridge
+
+[PR #147](https://github.com/jscraik/skills-sdk/pull/147) merged the local
+native-quality bridge. It consumes supplied calibration through
 `check_local_quality`, preserving the existing gate order and source recapture.
 It adds exact plan and scorer-declaration joins without invoking a native judge.
 It does not restore the historical whole-plugin coordinator, runner or cloud
