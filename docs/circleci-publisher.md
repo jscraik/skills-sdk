@@ -109,14 +109,24 @@ that an unapproved trigger fails and that the dedicated trigger accepts a
 docs-only request and returns an exact-head draft. From a fresh Cloud task
 without CircleCI or GitHub credentials, use the rehearsal run to find the
 `cloud-publisher` job, download `publisher-result.json`, and confirm its PR URL
-and head SHA match the public GitHub draft. Give Cloud the dedicated webhook
-URL as a secret only after that readback passes. Record the CircleCI workflow
+and head SHA match the public GitHub draft. Record the CircleCI workflow
 URL alongside the PR URL and head SHA to locate the exact publisher job.
+
+In `skills-sdk-cloud`, set `SDK_PUBLISHER_WEBHOOK_URL` to the dedicated
+trigger's credential-free HTTPS URL. Omit userinfo, the query string and
+the fragment. Bind `SDK_PUBLISHER_WEBHOOK_SECRET` as an HTTP secret scoped
+to the approved CircleCI host.
+
+After republishing, start a fresh task from the published revision. Check
+that both exact bindings are available and that the URL matches the approved
+host and trigger. Report those checks as booleans. Submit only after all
+checks pass. Construct the secret query in process through the Cloud proxy
+and disable redirects.
 If the webhook is replaced, update the trigger ID in the repository config,
 context expression, and context variable before enabling the new trigger.
 The webhook route needs no CircleCI personal API token or Gist credential in
 Cloud. To disable this route, remove the webhook clause from the context
-expression and remove the webhook URL from Cloud.
+expression and remove both webhook bindings from Cloud.
 
 Restrict writes to the publisher branch namespace to the publisher identity.
 Install the dedicated GitHub App on Skills SDK only, with Contents and Pull
