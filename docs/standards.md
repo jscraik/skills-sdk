@@ -234,6 +234,19 @@ Agent-Skills rule packages, or active code dependencies on those repositories.
 Intentional migration and historical provenance terms remain reader-facing SDK
 documentation.
 
+## Dots policy baseline
+
+Skills SDK adopts the [Dots instruction front door at `9d1fc0002133cc7bab3d5287526e15aec71b6b45`](https://github.com/jscraik/dots/blob/9d1fc0002133cc7bab3d5287526e15aec71b6b45/codex/instructions/README.md)
+as the shared developer policy reference for all SDK assessment contexts,
+including Cloud Setup Companion. SDK repository policy and validation remain
+authoritative for the SDK workflow.
+
+This adoption records a policy reference only. It does not install or project
+Dots, change SDK dependencies or provider permissions, repin either worker's
+installer, or establish that update readiness has been deployed. Before
+adopting a new revision, review the guidance changes and refresh the Cloud
+assessment for the new baseline.
+
 ## Pull-request contract provenance
 
 The initial comparison used Agent-Skills `origin/main` at
