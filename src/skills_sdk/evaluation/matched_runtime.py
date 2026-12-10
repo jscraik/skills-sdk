@@ -14,7 +14,6 @@ from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext,
 from skills_sdk.evaluation.selected_case import SelectedCaseDefinition
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedLaneSpec
 from skills_sdk.models.matched_ingress import _canonical_matched_input
-from skills_sdk.models.observed_calibration import CalibrationJudgeVerdict
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
@@ -173,7 +172,7 @@ class _MatchedJudge:
         verdict = await self.dimensions.judge(inputs)
         if self.identity != before:
             raise ValueError("matched judge changed during its callback")
-        return cast(CalibrationJudgeVerdict, verdict).evidence
+        return verdict.evidence
 
     async def cleanup(self) -> None:
         await self.dimensions.cleanup()

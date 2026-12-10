@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from scripts import circleci_publisher as publisher
+from tests.installed_observed_calibration_smoke import _fixture_present
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = "b" * 40
@@ -224,11 +225,12 @@ def _verify_exchange(runner: publisher.Runner, key: Path, request: HttpRequest) 
     assert request.method == "POST"
     assert request.full_url == "https://api.github.com/app/installations/456/access_tokens"
     assert request.data is not None
+    assert isinstance(request.data, bytes)
     assert json.loads(request.data) == {
         "repository_ids": [1345531189],
         "permissions": {"contents": "write", "pull_requests": "write"},
     }
-    _verify_assertion(runner, key, request.get_header("Authorization").removeprefix("Bearer "))
+    _verify_assertion(runner, key, _fixture_present(request.get_header("Authorization")).removeprefix("Bearer "))
 
 
 def test_mints_fresh_repo_scoped_installation_tokens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -269,7 +271,7 @@ def test_exchange_hides_provider_diagnostics(monkeypatch: pytest.MonkeyPatch) ->
     class FailedExchange:
         def open(self, request: HttpRequest, timeout: int) -> None:
             assert timeout == 15
-            raise URLError(request.get_header("Authorization"))
+            raise URLError(_fixture_present(request.get_header("Authorization")))
 
     monkeypatch.setattr(publisher, "build_opener", lambda *_: FailedExchange())
     with pytest.raises(publisher.PublisherError, match=r"^GitHub App token exchange failed$"):

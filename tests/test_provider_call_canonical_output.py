@@ -136,11 +136,11 @@ def test_stream_total_output_accepts_boundary_and_rejects_one_beyond() -> None:
 class _StatefulCompleteText(str):
     calls = 0
 
-    def encode(self, *args: object, **kwargs: object) -> bytes:
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
         self.calls += 1
         if self.calls == 1:
             return b"x"
-        return str.encode(self, *args, **kwargs)
+        return str.encode(self, encoding, errors)
 
 
 def test_complete_output_limit_uses_canonical_text_not_stateful_encode() -> None:
@@ -157,7 +157,7 @@ def test_complete_output_limit_uses_canonical_text_not_stateful_encode() -> None
 class _StatefulChunkText(str):
     calls = 0
 
-    def encode(self, *args: object, **kwargs: object) -> bytes:
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
         self.calls += 1
         return b"x"
 

@@ -20,6 +20,7 @@ from skills_sdk.models.plugin import PluginPackageValidation, PluginValidationPo
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.validation.plugin_package import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 
 def _check_with_inputs(
@@ -39,6 +40,13 @@ def _bind_root_capture(request: dict[str, Any], capture: PluginPackageValidation
     assert capture.candidate is not None
     request["candidate"] = capture.candidate.model_dump(mode="json")
     request["mode_manifest_sha256"] = capture.mode_manifest_sha256
+
+
+def _bind_child_capture(child: dict[str, object], capture: PluginPackageValidation) -> None:
+    candidate = capture.skills[0].validation.candidate
+    assert candidate is not None
+    child["candidate"] = candidate.model_dump(mode="json")
+    _fixture_mapping(child["coverage_plan"])["candidate"] = child["candidate"]
 
 
 def _replace_scenario_identifier(root: Path, child_path: str, marker: str) -> None:
@@ -203,36 +211,37 @@ def test_unknown_manifest_key_is_not_retained(tmp_path: Path) -> None:
         service.check_plugin_quality(root, request, assessments=assessments, presentation_request=presentation)
     )
     assert marker not in result.model_dump_json()
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_input_invalid"
 
 
 def test_source_scenario_identifier_is_not_retained(tmp_path: Path) -> None:
     root, request, _assessments, _presentation = _plugin(tmp_path)
     marker = "api_key=synthetic-source-case"
-    _replace_scenario_identifier(root, request["children"][0]["path"], marker)
+    child = _fixture_mapping(_fixture_list(request["children"])[0])
+    _replace_scenario_identifier(root, _fixture_text(child["path"]), marker)
     capture = _capture_plugin(root)
     _bind_root_capture(request, capture)
-    child = request["children"][0]["request"]
-    child["candidate"] = capture.skills[0].validation.candidate.model_dump(mode="json")
-    child["coverage_plan"]["candidate"] = child["candidate"]
+    _bind_child_capture(_fixture_mapping(child["request"]), capture)
 
     result = asyncio.run(service.check_plugin_quality(root, request))
     assert marker not in result.model_dump_json()
-    assert result.blocker.code == "plugin_quality_input_invalid"
+    assert result.blocker is not None and result.blocker.code == "plugin_quality_input_invalid"
     assert not result.children and result.request is None
 
 
 @pytest.mark.parametrize("field", ["source_path", "rights", "policy"])
 def test_request_public_text_inventory(tmp_path: Path, field: str) -> None:
     _root, request, _assessments, _presentation = _plugin(tmp_path)
-    child = request["children"][0]["request"]
+    child = _fixture_mapping(_fixture_mapping(_fixture_list(request["children"])[0])["request"])
     marker = "api_key=synthetic-request-field"
     if field == "source_path":
-        child["intake"]["source_path"] = marker
+        _fixture_mapping(child["intake"])["source_path"] = marker
     elif field == "rights":
-        child["intake"]["owner"]["rights"]["evidence_ref"] = marker
+        owner = _fixture_mapping(_fixture_mapping(child["intake"])["owner"])
+        _fixture_mapping(owner["rights"])["evidence_ref"] = marker
     else:
-        child["policy"]["required_files"] = [marker]
+        _fixture_mapping(child["policy"])["required_files"] = [marker]
     with pytest.raises(ValidationError):
         PluginQualityRequest.model_validate(request)
 
@@ -275,6 +284,7 @@ def test_actual_child_receipts_are_screened(
     _supply_child_with_unsafe_receipt(monkeypatch, passed.children[0], stage_name, field, marker)
 
     result = asyncio.run(service.check_plugin_quality(root, request))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_input_invalid"
     assert marker not in result.model_dump_json()
     assert not result.children and result.request is None
@@ -292,8 +302,8 @@ def test_manifest_description_is_not_emitted(
 
     result = _check_with_inputs(root, request, assessments, presentation)
 
-    assert marker not in result.model_dump_json()
-    assert result.blocker.code == "plugin_quality_input_invalid" and result.initial_capture is None
+    assert marker not in result.model_dump_json() and result.initial_capture is None
+    assert result.blocker is not None and result.blocker.code == "plugin_quality_input_invalid"
     output = _check_cli(root, capsys, _write_json(tmp_path / "request.json", request))
     assert marker not in output
     assert json.loads(output)["blocker"]["code"] == "plugin_quality_input_invalid"
@@ -312,6 +322,7 @@ def test_supplied_and_late_manifest_descriptions_fail_closed(
     calls = _replace_manifest_during_final_capture(monkeypatch, manifest)
 
     result = _check_with_inputs(root, request, assessments, presentation)
+    assert result.blocker is not None
     assert len(calls) == 2 and result.blocker.code == "plugin_quality_input_invalid"
     assert marker not in result.model_dump_json() and result.initial_capture is None
 
@@ -320,13 +331,13 @@ def test_supplied_and_late_manifest_descriptions_fail_closed(
 def test_unsafe_coverage_text_never_enters_a_plugin_receipt(
     tmp_path: Path, field: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Reject synthetic sensitive text before retaining request or later blocker evidence."""
     root, request, assessments, presentation = _plugin(tmp_path)
     valid = PluginQualityRequest.model_validate(request)
-    marker = _replace_coverage_field(request["children"][0]["request"]["coverage_plan"], field)
-
+    child = _fixture_mapping(_fixture_list(request["children"])[0])
+    coverage = _fixture_mapping(_fixture_mapping(child["request"])["coverage_plan"])
+    marker = _replace_coverage_field(coverage, field)
     result = _check_with_inputs(root, request, assessments, presentation)
-    assert result.blocker.code == "plugin_quality_request_invalid"
+    assert result.blocker is not None and result.blocker.code == "plugin_quality_request_invalid"
     assert result.request is None and marker not in result.model_dump_json()
     _assert_unsafe_coverage_request_rejected(valid, request)
     output = _check_cli(root, capsys, _write_json(tmp_path / "request.json", request))
@@ -347,9 +358,11 @@ def test_documented_optional_inputs_retain_actual_first_stop_codes(tmp_path: Pat
     """Omitted assessments stop at the child; omitted presentation stops after passing children."""
     root, request, assessments, _presentation = _plugin(tmp_path)
     no_assessments = asyncio.run(service.check_plugin_quality(root, request))
+    assert no_assessments.blocker is not None
     assert no_assessments.blocker.code == "plugin_quality_child_blocked"
     assert len(no_assessments.children) == 1 and no_assessments.children[0].status == "blocked"
     no_presentation = asyncio.run(service.check_plugin_quality(root, request, assessments=assessments))
+    assert no_presentation.blocker is not None
     assert no_presentation.blocker.code == "plugin_quality_presentation_missing"
 
 
@@ -359,13 +372,13 @@ def test_presentation_references_are_public_safe(tmp_path: Path, kind: str, caps
     root, request, assessments, presentation = _plugin(tmp_path)
     passed = _check_with_inputs(root, request, assessments, presentation)
     marker = "sk-synthetic-review-reference"
-    approval = presentation["image_approvals"][0] if kind == "image" else presentation["copy_approval"]
-    approval["evidence_ref"] = marker
+    approval = _fixture_list(presentation["image_approvals"])[0] if kind == "image" else presentation["copy_approval"]
+    _fixture_mapping(approval)["evidence_ref"] = marker
 
     result = _check_with_inputs(root, request, assessments, presentation)
 
     assert marker not in result.model_dump_json()
-    assert result.blocker.code == "plugin_quality_input_invalid"
+    assert result.blocker is not None and result.blocker.code == "plugin_quality_input_invalid"
     _assert_unsafe_presentation_rejected(passed, kind, marker)
     options = _presentation_cli_options(tmp_path, assessments, presentation)
     assert marker not in _check_cli(root, capsys, _write_json(tmp_path / "request.json", request), *options)
@@ -374,12 +387,13 @@ def test_presentation_references_are_public_safe(tmp_path: Path, kind: str, caps
 def test_child_version_is_not_retained(tmp_path: Path) -> None:
     """A source child version cannot escape through a retained root mismatch capture."""
     root, request, _assessments, _presentation = _plugin(tmp_path)
-    child = root / request["children"][0]["path"] / "SKILL.md"
+    child = root / _fixture_text(_fixture_mapping(_fixture_list(request["children"])[0])["path"]) / "SKILL.md"
     source = child.read_text()
     marker = "api_key=synthetic-child-version"
     child.write_text(source.replace("---\n", "---\nversion: " + marker + "\n", 1))
     result = asyncio.run(service.check_plugin_quality(root, request))
     assert marker not in result.model_dump_json()
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_input_invalid"
 
 

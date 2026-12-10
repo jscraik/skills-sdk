@@ -2,13 +2,13 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
 from test_codex_profile_binding import _profile_plan
-from test_codex_profile_invocation import _CONFIGURED, _request_for
+from test_codex_profile_invocation import _CONFIGURED, _catalogue_bytes, _request_for
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
@@ -20,6 +20,7 @@ from skills_sdk.providers import (
     execute_provider_call,
 )
 from skills_sdk.providers._codex_profile_adapter import _CodexProfiledStreamingAdapter
+from skills_sdk.providers._codex_profile_compilation import _CodexProfileInvocation
 from skills_sdk.providers.codex_profiles import CodexProfileSource
 
 
@@ -32,11 +33,11 @@ def _stream_plan(source: CodexProfileSource = _CONFIGURED) -> MatchedComparisonP
 class _StreamDriver:
     def __init__(self) -> None:
         self.opens = self.pulls = self.closes = self.cleanups = 0
-        self.mutate = None
-        self.invocation = None
+        self.mutate: Callable[[], None] | None = None
+        self.invocation: _CodexProfileInvocation | None = None
 
     async def stream(
-        self, invocation: object, request: object, payload: object
+        self, invocation: _CodexProfileInvocation, request: object, payload: object
     ) -> AsyncIterator[ProviderAdapterStreamItem]:
         self.opens += 1
         self.invocation = invocation
@@ -64,6 +65,7 @@ def test_profile_stream_completes_with_single_cleanup_through_public_api() -> No
     assert outcome.public_result.status == "completed"
     assert outcome.complete_text == "controlled answer"
     assert (driver.opens, driver.pulls, driver.closes, driver.cleanups) == (1, 2, 1, 1)
+    assert driver.invocation is not None
     assert driver.invocation.binding.profile_name == "oss-local.config.toml"
 
 
@@ -92,7 +94,7 @@ def test_equal_mutable_source_bytes_do_not_bypass_cached_validation() -> None:
     driver = _StreamDriver()
     adapter = _CodexProfiledStreamingAdapter(_stream_plan(source), source, driver)
     request = _request_for(adapter)
-    object.__setattr__(source, "catalogue_bytes", bytearray(source.catalogue_bytes))
+    object.__setattr__(source, "catalogue_bytes", bytearray(_catalogue_bytes(source)))
     with pytest.raises(ContractError, match="model_profile_binding_changed"):
         adapter._check()
     # The public call translates unreadable adapter properties at admission.
@@ -115,7 +117,7 @@ def test_large_catalogue_stream_compiles_once_and_preserves_public_cleanup(monke
 
 
 def _large_catalogue_source() -> CodexProfileSource:
-    catalogue = json.loads(_CONFIGURED.catalogue_bytes)
+    catalogue = json.loads(_catalogue_bytes(_CONFIGURED))
     catalogue["models"] += [{"slug": f"other-{index}", "base_instructions": "x" * 3500} for index in range(255)]
     return replace(_CONFIGURED, catalogue_bytes=json.dumps(catalogue).encode())
 

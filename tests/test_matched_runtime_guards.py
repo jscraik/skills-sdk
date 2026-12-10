@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
+from matched_execution_fixtures import MatchedProvider
+from test_matched_calibration import DimensionJudge
 from test_matched_execution import _matched
 
 import skills_sdk.evaluation.matched_execution as matched_execution
 import skills_sdk.evaluation.plugin_safety as plugin_safety
 from skills_sdk.core.errors import ContractError
+from skills_sdk.evaluation.matched_admission import MatchedCaseExecution, MatchedVariantExecution
+from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
 from skills_sdk.models.safety import PackageSafetyBlocker
 from skills_sdk.validation.safe_yaml import _ClosedLoader
@@ -30,6 +34,8 @@ def test_child_callback_guard_reuses_parsing_but_recaptures_source(
     guard = matched_execution._PluginGuard(item)
     parsed: list[str] = []
     _record_loader_calls(monkeypatch, parsed)
+    assert item.plugin_context is not None
+    assert item.plugin_context is not None
     source = item.plugin_context.root / "shared.md"
     asyncio.run(_run_child_callback(guard, source, parsed))
 
@@ -37,7 +43,7 @@ def test_child_callback_guard_reuses_parsing_but_recaptures_source(
 def _record_loader_calls(monkeypatch: pytest.MonkeyPatch, parsed: list[str]) -> None:
     original_load = yaml.load
 
-    def counted(text: str, Loader: object) -> object:
+    def counted(text: str, Loader: type[yaml.SafeLoader]) -> object:
         if Loader is _ClosedLoader:
             parsed.append(text)
         return original_load(text, Loader=Loader)
@@ -45,7 +51,7 @@ def _record_loader_calls(monkeypatch: pytest.MonkeyPatch, parsed: list[str]) -> 
     monkeypatch.setattr(yaml, "load", counted)
 
 
-async def _run_child_callback(guard: object, source: Path, parsed: list[str]) -> None:
+async def _run_child_callback(guard: matched_execution._PluginGuard, source: Path, parsed: list[str]) -> None:
     async def callback() -> None:
         guard.check()
         first = list(parsed)
@@ -71,18 +77,22 @@ class _CapabilityTrap:
     def __getattribute__(self, name: str) -> object:
         if name == "_accesses":
             return object.__getattribute__(self, name)
-        self._accesses.append(name)
+        accesses: list[str] = object.__getattribute__(self, "_accesses")
+        accesses.append(name)
         raise AssertionError(f"adapter capability was accessed: {name}")
 
 
-def _replace_safety(batch: tuple[object, ...], safety: object) -> tuple[object, ...]:
+def _replace_safety(batch: tuple[MatchedCaseExecution, ...], safety: object) -> tuple[MatchedCaseExecution, ...]:
     """Replace one late variant's whole-plugin safety input without touching source."""
     last = batch[-1]
+    assert last.candidate.plugin_context is not None
     context = replace(last.candidate.plugin_context, safety_evidence=safety)
     return (*batch[:-1], replace(last, candidate=replace(last.candidate, plugin_context=context)))
 
 
-def _assert_completed(plan: object, calibrations: tuple[object, object], batch: tuple[object, ...]) -> None:
+def _assert_completed(
+    plan: object, calibrations: tuple[object, object], batch: tuple[MatchedCaseExecution, ...]
+) -> None:
     """Prove the original corrected batch remains executable after a rejection."""
     receipt = asyncio.run(matched_execution.execute_matched_lane(plan, "local", calibrations, batch))
     assert receipt.status == "completed" and len(receipt.pairs) == 20
@@ -93,25 +103,33 @@ def test_source_stale_immediately_after_preflight_never_reads_adapters_and_recov
 ) -> None:
     """Recapture source after admission and before reading any adapter property."""
     plan, calibrations, batch, events = _matched(tmp_path)
-    source = batch[0].baseline.plugin_context.root / "shared.md"
+    context = batch[0].baseline.plugin_context
+    assert context is not None
+    source = context.root / "shared.md"
     accesses: list[str] = []
-    trapped = _trap_baseline(batch[0], accesses)
+    invalid = (_trap_baseline(batch[0], accesses), *batch[1:])
     with _stale_source_after_preflight(source, monkeypatch):
-        receipt = asyncio.run(
-            matched_execution.execute_matched_lane(plan, "local", calibrations, (trapped, *batch[1:]))
-        )
+        receipt = asyncio.run(matched_execution.execute_matched_lane(plan, "local", calibrations, invalid))
         _assert_blocked_before_callbacks(receipt, "matched_plugin_source_changed", events)
         assert not accesses
     _assert_completed(plan, calibrations, batch)
 
 
-def _trap_baseline(pair: object, accesses: list[str]) -> object:
-    baseline = replace(pair.baseline, provider=_CapabilityTrap(accesses), judge=_CapabilityTrap(accesses))
+class _TrappedProvider(_CapabilityTrap, MatchedProvider):
+    pass
+
+
+class _TrappedJudge(_CapabilityTrap, DimensionJudge):
+    pass
+
+
+def _trap_baseline(pair: MatchedCaseExecution, accesses: list[str]) -> MatchedCaseExecution:
+    baseline = replace(pair.baseline, provider=_TrappedProvider(accesses), judge=_TrappedJudge(accesses))
     return replace(pair, baseline=baseline)
 
 
 @contextmanager
-def _stale_source_after_preflight(source: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _stale_source_after_preflight(source: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
     content = source.read_bytes()
 
     def drift() -> None:
@@ -128,8 +146,10 @@ def _stale_source_after_preflight(source: Path, monkeypatch: pytest.MonkeyPatch)
 def _patch_admitted_preflight(patch: pytest.MonkeyPatch, action: Callable[[], None]) -> None:
     original = matched_execution.preflight_matched_lane
 
-    def after_preflight(*args: object, **kwargs: object) -> object:
-        result = original(*args, **kwargs)
+    def after_preflight(
+        plan: object, lane: str, calibrations: tuple[object, object], executions: tuple[MatchedCaseExecution, ...]
+    ) -> PackageSafetyBlocker | None:
+        result = original(plan, lane, calibrations, executions)
         if result is None:
             action()
         return result
@@ -137,7 +157,8 @@ def _patch_admitted_preflight(patch: pytest.MonkeyPatch, action: Callable[[], No
     patch.setattr(matched_execution, "preflight_matched_lane", after_preflight)
 
 
-def _assert_blocked_before_callbacks(receipt: object, code: str, events: list[str]) -> None:
+def _assert_blocked_before_callbacks(receipt: MatchedExecutionReceipt, code: str, events: list[str]) -> None:
+    assert receipt.blocker is not None
     assert receipt.status == "blocked" and receipt.blocker.code == code
     assert receipt.provider_invocation_count == receipt.judge_invocation_count == 0
     assert not events
@@ -147,7 +168,10 @@ def _assert_blocked_before_callbacks(receipt: object, code: str, events: list[st
 def test_malformed_plugin_safety_is_typed_rejection_with_zero_callbacks(shape: str, tmp_path: Path) -> None:
     """Reject malformed supplied safety consistently across all supported ingress shapes."""
     plan, calibrations, batch, events = _matched(tmp_path)
-    valid = batch[-1].candidate.plugin_context.safety_evidence
+    context = batch[-1].candidate.plugin_context
+    assert context is not None
+    valid = context.safety_evidence
+    assert isinstance(valid, PluginPreExecutionSafetyEvidence)
     malformed = _malformed_safety(valid, shape)
     invalid_batch = _replace_safety(batch, malformed)
     receipt = asyncio.run(matched_execution.execute_matched_lane(plan, "local", calibrations, invalid_batch))
@@ -180,7 +204,8 @@ def test_callback_plugin_drift_has_typed_runtime_blocker_counts_cleanup_and_reco
 
 
 @contextmanager
-def _drift_after_callback(item: object, callback: str, mutation: str) -> Iterator[None]:
+def _drift_after_callback(item: MatchedVariantExecution, callback: str, mutation: str) -> Generator[None]:
+    assert item.plugin_context is not None
     source = item.plugin_context.root / "shared.md"
     content, mode = source.read_bytes(), source.stat().st_mode & 0o777
     adapter, method = (item.provider, "complete") if callback == "provider" else (item.judge, "judge")
@@ -205,8 +230,10 @@ def _source_mutation(source: Path, content: bytes, mode: int, mutation: str) -> 
     return mutate
 
 
-def _mutating_callback(original: Callable, action: Callable[[], None]) -> Callable:
-    async def call(*args: object, **kwargs: object) -> object:
+def _mutating_callback[**P, T](
+    original: Callable[P, Awaitable[T]], action: Callable[[], None]
+) -> Callable[P, Awaitable[T]]:
+    async def call(*args: P.args, **kwargs: P.kwargs) -> T:
         result = await original(*args, **kwargs)
         action()
         return result
@@ -214,7 +241,8 @@ def _mutating_callback(original: Callable, action: Callable[[], None]) -> Callab
     return call
 
 
-def _assert_callback_drift(receipt: object, events: list[str], callback: str) -> None:
+def _assert_callback_drift(receipt: MatchedExecutionReceipt, events: list[str], callback: str) -> None:
+    assert receipt.blocker is not None
     assert receipt.status == "blocked" and receipt.blocker.code == "matched_plugin_source_changed"
     expected_judges = 1 if callback == "provider" else 2
     assert receipt.provider_invocation_count == 2 and receipt.judge_invocation_count == expected_judges

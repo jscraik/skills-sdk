@@ -16,6 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from skills_sdk.evaluation.pre_execution_safety import assess_pre_execution_safety
+from skills_sdk.models.packaging import PackageReceiptV2
 from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.risk import SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyBlocker
@@ -258,7 +259,7 @@ def test_real_capture_binds_all_files_rejects_drift_and_recovers(tmp_path: Path)
     assert command.read_text(encoding="utf-8") == "corrected input"
 
 
-def _assert_full_capture_review(root: Path, upstream: object) -> None:
+def _assert_full_capture_review(root: Path, upstream: PackageReceiptV2) -> None:
     result = screen_package_security(root, upstream)
     assert isinstance(result, SecurityScreeningResult)
     assert result.status == "needs_review"

@@ -2,45 +2,58 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal, Self, cast
+from typing import Annotated, ClassVar, Self, cast
 
 from pydantic import Field, model_validator
 
 from skills_sdk.core.digests import canonical_json_sha256
-from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt, _dimension_digest
+from skills_sdk.models.inventory import _literal_field, _model_field
+from skills_sdk.models.matched_calibration import (
+    MatchedCalibrationReceipt,
+    _CalibrationEvidence,
+    _dimension_digest,
+    _MatchedCalibrationReceiptVersions,
+)
 from skills_sdk.models.matched_comparison import (
     MatchedComparisonPlan,
     MatchedComparisonRubric,
     MatchedLaneSpec,
     MatchedPairAssessment,
     MatchedVariantJudgment,
+    _ComparisonVersions,
+    _PairVersions,
 )
 from skills_sdk.models.matched_plugin_calibration import (
     MatchedCalibrationTarget,
     MatchedVariantCalibrationBundle,
     _bind_plugin_calibration_bundle,
+    _MatchedVariantCalibrationBundleVersions,
     _variant_targets,
 )
 from skills_sdk.models.native_judge import CodexNativeJudgeParameters
 from skills_sdk.models.observed_calibration import NativeCalibrationReceipt
 from skills_sdk.models.provider_execution import _identity_is_public
+from skills_sdk.models.scorer_quality import _JudgeParameters
 
 
 class NativeMatchedCalibrationReceipt(MatchedCalibrationReceipt):
     """Retain actual dimensional judgments behind a native scalar observation."""
 
-    schema_version: Literal["native-matched-calibration/v1"] = "native-matched-calibration/v1"
-    calibration: NativeCalibrationReceipt | None = None
+    schema_version: Annotated[_MatchedCalibrationReceiptVersions, _literal_field("native-matched-calibration/v1")] = (
+        "native-matched-calibration/v1"
+    )
+    calibration: Annotated[_CalibrationEvidence, _model_field(NativeCalibrationReceipt | None)] = None
     _native_ingress: ClassVar[bool] = True
 
     @model_validator(mode="after")
     def native_rubric_is_bound(self) -> Self:
+        calibration = cast(NativeCalibrationReceipt | None, self.calibration)
         if (
-            self.calibration is not None
-            and self.calibration.plan is not None
+            calibration is not None
+            and calibration.plan is not None
             and (
                 self.rubric is None
-                or self.calibration.plan.rubric_sha256 != canonical_json_sha256(self.rubric.model_dump(mode="json"))
+                or calibration.plan.rubric_sha256 != canonical_json_sha256(self.rubric.model_dump(mode="json"))
             )
         ):
             raise ValueError("native dimensional calibration must bind the complete frozen rubric")
@@ -57,8 +70,10 @@ class NativeMatchedCalibrationTarget(MatchedCalibrationTarget):
 class NativeMatchedVariantCalibrationBundle(MatchedVariantCalibrationBundle):
     """Exact native child targets with one shared judge, rubric and settings."""
 
-    schema_version: Literal["native-matched-variant-calibration/v1"] = "native-matched-variant-calibration/v1"
-    judge_parameters: CodexNativeJudgeParameters
+    schema_version: Annotated[
+        _MatchedVariantCalibrationBundleVersions, _literal_field("native-matched-variant-calibration/v1")
+    ] = "native-matched-variant-calibration/v1"
+    judge_parameters: Annotated[_JudgeParameters, _model_field(CodexNativeJudgeParameters)]
     targets: tuple[NativeMatchedCalibrationTarget, ...] = Field(min_length=1, max_length=10)
     _native_ingress: ClassVar[bool] = True
 
@@ -66,12 +81,15 @@ class NativeMatchedVariantCalibrationBundle(MatchedVariantCalibrationBundle):
 class NativeMatchedLaneSpec(MatchedLaneSpec):
     """Numeric generation settings and native settings for each fresh judge call."""
 
-    judge_parameters: CodexNativeJudgeParameters
+    judge_parameters: Annotated[_JudgeParameters, _model_field(CodexNativeJudgeParameters)]
     _native_ingress: ClassVar[bool] = True
 
     @model_validator(mode="after")
     def settings_bind_models(self) -> Self:
-        if any(not _identity_is_public(name) for name in self.judge_parameters.disabled_mcp_servers):
+        if any(
+            not _identity_is_public(name)
+            for name in cast(CodexNativeJudgeParameters, self.judge_parameters).disabled_mcp_servers
+        ):
             raise ValueError("native matched MCP names must be public identities")
         if (
             self.generator_parameters.model != self.generator.model_id
@@ -86,7 +104,9 @@ class NativeMatchedLaneSpec(MatchedLaneSpec):
 class NativeMatchedComparisonPlan(MatchedComparisonPlan):
     """Freeze the same ten-case policy with a separate native judge lane."""
 
-    schema_version: Literal["native-matched-comparison-plan/v1"] = "native-matched-comparison-plan/v1"
+    schema_version: Annotated[_ComparisonVersions, _literal_field("native-matched-comparison-plan/v1")] = (
+        "native-matched-comparison-plan/v1"
+    )
     lanes: tuple[NativeMatchedLaneSpec, ...] = Field(min_length=2, max_length=2)
     _native_ingress: ClassVar[bool] = True
 
@@ -99,7 +119,7 @@ class NativeMatchedComparisonPlan(MatchedComparisonPlan):
 
 
 def _require_native_judge_identity(lane: NativeMatchedLaneSpec, rubric_digest: str) -> None:
-    judge, parameters = lane.judge, lane.judge_parameters
+    judge, parameters = lane.judge, cast(CodexNativeJudgeParameters, lane.judge_parameters)
     expected = canonical_json_sha256(
         {
             "settings": parameters.model_dump(mode="json", exclude={"schema_version"}),
@@ -129,7 +149,9 @@ def _require_native_variant_calibration(
 class NativeMatchedPairAssessment(MatchedPairAssessment):
     """Supplied pair assessment retaining both exact native calibration joins."""
 
-    schema_version: Literal["native-matched-pair-assessment/v1"] = "native-matched-pair-assessment/v1"
+    schema_version: Annotated[_PairVersions, _literal_field("native-matched-pair-assessment/v1")] = (
+        "native-matched-pair-assessment/v1"
+    )
     plan: NativeMatchedComparisonPlan | None = None
     calibrations: tuple[NativeMatchedVariantCalibrationBundle, ...] = Field(default=(), max_length=2)
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Literal, Self
+from typing import Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -69,7 +69,7 @@ def _normalise_mapping(value: dict[str, object], budget: list[int], depth: int) 
 
 def _normalise_scalar(value: object) -> object:
     if type(value) in (PackageFileRole, ValidationSeverity):
-        return value.value
+        return cast(PackageFileRole | ValidationSeverity, value).value
     if value is None or type(value) in (str, int, bool):
         return value
     raise ValueError("plugin evidence requires canonical JSON values")
@@ -87,8 +87,8 @@ def _normalise(value: object, budget: list[int], depth: int = 0) -> object:
 
 def _normalise_value(value: object, budget: list[int], depth: int) -> object:
     if type(value) is dict:
-        return _normalise_mapping(value, budget, depth)
-    if type(value) in (list, tuple):
+        return _normalise_mapping(cast(dict[str, object], value), budget, depth)
+    if type(value) is list or type(value) is tuple:
         return [_normalise(item, budget, depth + 1) for item in value]
     return _normalise_scalar(value)
 

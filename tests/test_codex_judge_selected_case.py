@@ -21,6 +21,7 @@ from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 from skills_sdk.providers import codex_judge
 from skills_sdk.providers.codex_judge import CodexJudgeAdapter, CodexJudgeSettings
+from tests.installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 
 _ASSERTION_MUTATIONS = {
     "mapping": (2, {"unbound": "instruction"}),
@@ -170,7 +171,7 @@ async def _run_selected_case(
     events: list[str],
     adapter: CodexJudgeAdapter,
 ) -> EvaluationReceiptV2:
-    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(payload), _safety_for(definition, request))
     return await live_selected_case.execute_selected_case_with_judge(
         definition, request, inputs, _Provider(request, events), adapter
     )
@@ -262,7 +263,7 @@ def test_retention_is_async_and_obeys_enclosing_deadline(tmp_path: Path) -> None
     definition, inputs = _selected_case_input(tmp_path, "Actual response")
     executable = _selected_case_executable(tmp_path, definition)
     with pytest.raises(ValueError, match="async host callback"):
-        _selected_adapter(executable, tmp_path, lambda ref, data: None)
+        _invoke_untyped_fixture(_selected_adapter, executable, tmp_path, lambda ref, data: None)
 
     asyncio.run(_assert_retention_deadline(executable, tmp_path, inputs))
 
@@ -276,7 +277,7 @@ def test_selected_case_outer_deadline_remains_authoritative(tmp_path: Path, monk
 
     receipt = asyncio.run(_run_selected_case(definition, payload, request, events, adapter))
     assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker.code == "judge_timeout"
+    assert _fixture_present(receipt.case_results[0].blocker).code == "judge_timeout"
     assert not list(tmp_path.glob("sdk-judge-*"))
 
 

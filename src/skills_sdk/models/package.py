@@ -19,7 +19,13 @@ from skills_sdk.models.inventory import (
     RightsStatus,
     SourceProvenance,
     _ContractModel,
+    _literal_field,
+    _model_field,
 )
+
+_NormalizedPackageVersions = Literal["normalized-package/v1", "normalized-package/v2", "normalized-package/v3"]
+_SavedReleaseProvenanceVersions = Literal["archive-source-provenance/v1", "saved-release-provenance/v1"]
+_SavedReleasePackageSourceVersions = Literal["archive-package-source/v1", "saved-release-package-source/v1"]
 
 PackageName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
 PluginName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
@@ -159,26 +165,6 @@ class IntakeDecision(_ContractModel):
         return self
 
 
-class NormalizedPackage(_ContractModel):
-    """Portable normalized package before provider or runtime projection."""
-
-    schema_version: Literal["normalized-package/v1"] = "normalized-package/v1"
-    package_type: PackageType
-    identity: Annotated[SkillIdentity | PluginIdentity, Field(discriminator="package_type")]
-    source: PackageSource
-    owner: PackageOwner
-    lifecycle: PackageLifecycleState = PackageLifecycleState.NORMALIZED
-    dependencies: tuple[NonEmptyText, ...] = ()
-
-    @model_validator(mode="after")
-    def identity_and_source_match(self) -> NormalizedPackage:
-        if self.identity.package_type != self.package_type.value:
-            raise ValueError("identity package_type must match normalized package_type")
-        if self.identity.package_id != self.source.package_id:
-            raise ValueError("identity and source package_id values must match")
-        return self
-
-
 class SavedReleaseSnapshot(_ContractModel):
     """Supplied immutable release binding; neither origin authentication nor admission."""
 
@@ -262,12 +248,17 @@ class ArchiveSourceSnapshot(_ContractModel):
         return self
 
 
+_SourceSnapshot = SavedReleaseSnapshot | ArchiveSourceSnapshot
+
+
 class SavedReleaseProvenance(_ContractModel):
     """One selected child bound to its containing saved-release snapshot."""
 
     model_config = ConfigDict(revalidate_instances="always")
-    schema_version: Literal["saved-release-provenance/v1"] = "saved-release-provenance/v1"
-    snapshot: SavedReleaseSnapshot
+    schema_version: Annotated[_SavedReleaseProvenanceVersions, _literal_field("saved-release-provenance/v1")] = (
+        "saved-release-provenance/v1"
+    )
+    snapshot: Annotated[_SourceSnapshot, _model_field(SavedReleaseSnapshot)]
     path: PortablePath
     candidate: PackageCandidateIdentity
 
@@ -282,13 +273,20 @@ class SavedReleaseProvenance(_ContractModel):
         return self
 
 
+_SavedReleasePackageSourceKinds = Literal[PackageSourceKind.ARCHIVE, PackageSourceKind.EXTERNAL]
+
+
 class SavedReleasePackageSource(_ContractModel):
     """Saved-source representation without a fabricated repository field."""
 
-    schema_version: Literal["saved-release-package-source/v1"] = "saved-release-package-source/v1"
+    schema_version: Annotated[_SavedReleasePackageSourceVersions, _literal_field("saved-release-package-source/v1")] = (
+        "saved-release-package-source/v1"
+    )
     package_id: PackageId
     provenance: SavedReleaseProvenance
-    source_kind: Literal[PackageSourceKind.EXTERNAL] = PackageSourceKind.EXTERNAL
+    source_kind: Annotated[_SavedReleasePackageSourceKinds, _literal_field(PackageSourceKind.EXTERNAL)] = (
+        PackageSourceKind.EXTERNAL
+    )
 
     @model_validator(mode="after")
     def source_matches_child(self) -> SavedReleasePackageSource:
@@ -298,33 +296,68 @@ class SavedReleasePackageSource(_ContractModel):
         return self
 
 
+_NormalizedSource = PackageSource | SavedReleasePackageSource
+
+
+class NormalizedPackage(_ContractModel):
+    """Portable normalized package before provider or runtime projection."""
+
+    schema_version: Annotated[_NormalizedPackageVersions, _literal_field("normalized-package/v1")] = (
+        "normalized-package/v1"
+    )
+    package_type: PackageType
+    identity: Annotated[SkillIdentity | PluginIdentity, Field(discriminator="package_type")]
+    source: Annotated[_NormalizedSource, _model_field(PackageSource)]
+    owner: PackageOwner
+    lifecycle: PackageLifecycleState = PackageLifecycleState.NORMALIZED
+    dependencies: tuple[NonEmptyText, ...] = ()
+
+    @model_validator(mode="after")
+    def identity_and_source_match(self) -> NormalizedPackage:
+        if self.identity.package_type != self.package_type.value:
+            raise ValueError("identity package_type must match normalized package_type")
+        if self.identity.package_id != self.source.package_id:
+            raise ValueError("identity and source package_id values must match")
+        return self
+
+
 class NormalizedPackageV2(NormalizedPackage):
     """Additive normalized saved-release package; old v1 source stays unchanged."""
 
-    schema_version: Literal["normalized-package/v2"] = "normalized-package/v2"
-    source: SavedReleasePackageSource
+    schema_version: Annotated[_NormalizedPackageVersions, _literal_field("normalized-package/v2")] = (
+        "normalized-package/v2"
+    )
+    source: Annotated[_NormalizedSource, _model_field(SavedReleasePackageSource)]
 
 
 class ArchiveSourceProvenance(SavedReleaseProvenance):
     """One child bound to a local archive snapshot, not a saved release."""
 
-    schema_version: Literal["archive-source-provenance/v1"] = "archive-source-provenance/v1"
-    snapshot: ArchiveSourceSnapshot
+    schema_version: Annotated[_SavedReleaseProvenanceVersions, _literal_field("archive-source-provenance/v1")] = (
+        "archive-source-provenance/v1"
+    )
+    snapshot: Annotated[_SourceSnapshot, _model_field(ArchiveSourceSnapshot)]
 
 
 class ArchivePackageSource(SavedReleasePackageSource):
     """Represent archive acquisition without repository or remote identifiers."""
 
-    schema_version: Literal["archive-package-source/v1"] = "archive-package-source/v1"
+    schema_version: Annotated[_SavedReleasePackageSourceVersions, _literal_field("archive-package-source/v1")] = (
+        "archive-package-source/v1"
+    )
     provenance: ArchiveSourceProvenance
-    source_kind: Literal[PackageSourceKind.ARCHIVE] = PackageSourceKind.ARCHIVE
+    source_kind: Annotated[_SavedReleasePackageSourceKinds, _literal_field(PackageSourceKind.ARCHIVE)] = (
+        PackageSourceKind.ARCHIVE
+    )
 
 
 class NormalizedPackageV3(NormalizedPackageV2):
     """Archive-backed normalization with unchanged admission semantics."""
 
-    schema_version: Literal["normalized-package/v3"] = "normalized-package/v3"
-    source: ArchivePackageSource
+    schema_version: Annotated[_NormalizedPackageVersions, _literal_field("normalized-package/v3")] = (
+        "normalized-package/v3"
+    )
+    source: Annotated[_NormalizedSource, _model_field(ArchivePackageSource)]
 
 
 __all__ = [

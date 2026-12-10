@@ -17,9 +17,11 @@ from skills_sdk.core.receipts import parse_receipt
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.intake import intake_skill_package
 from skills_sdk.models.intake import SkillPackageIntakeContext, SkillPackageIntakeReceipt
+from skills_sdk.models.inventory import SourceProvenance
 from skills_sdk.models.package import IntakeChecks, IntakeDecisionStatus, PackageOwner, PackageSourceKind
 from skills_sdk.packaging import build_skill_package
 from skills_sdk.validation import SkillValidationPolicy
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "synthetic-skill"
 
@@ -58,7 +60,10 @@ def test_intake_normalizes_validated_skill_without_mutation() -> None:
     assert receipt.decision.decision is IntakeDecisionStatus.ADMIT
     assert receipt.normalized_package is not None
     assert receipt.candidate is not None
-    assert receipt.normalized_package.source.provenance.content_sha256 == receipt.candidate.content_sha256
+    assert (
+        _fixture_instance(receipt.normalized_package.source.provenance, SourceProvenance).content_sha256
+        == receipt.candidate.content_sha256
+    )
     assert receipt.mutation_performed is receipt.network_used is receipt.execution_performed is False
     assert _fixture_bytes() == before
     SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
@@ -98,7 +103,8 @@ def test_generic_parser_still_accepts_package_build_receipt() -> None:
     assert receipt.status == "built"
     parsed = parse_receipt(receipt.model_dump(mode="json"))
     assert parsed.artifact_status == "built"
-    assert parsed.candidate.package_id == receipt.candidate.package_id
+    assert parsed.candidate is not None
+    assert parsed.candidate.package_id == _fixture_present(receipt.candidate).package_id
 
 
 def test_hard_check_failure_is_not_masked_by_owner_decision() -> None:
@@ -279,6 +285,7 @@ def test_allowed_source_kinds_are_metadata_not_transports(kind: str) -> None:
     SchemaRegistry().validate("skill-package-intake-context.v1", payload)
     receipt = intake_skill_package(FIXTURE_ROOT, context)
     assert receipt.status == "normalized"
+    assert receipt.source is not None
     assert receipt.source.source_kind.value == kind
     assert receipt.network_used is False
     SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
@@ -320,6 +327,7 @@ def test_policy_passthrough_and_read_only_retry() -> None:
     before = {p.relative_to(FIXTURE_ROOT): p.read_bytes() for p in FIXTURE_ROOT.rglob("*") if p.is_file()}
     blocked = intake_skill_package(FIXTURE_ROOT, _context(), policy=SkillValidationPolicy(max_entrypoint_lines=1))
     assert blocked.status == "blocked"
+    assert blocked.blocker is not None
     assert blocked.blocker.code == "entrypoint_line_budget_exceeded"
     assert blocked.normalized_package is None
     success = intake_skill_package(FIXTURE_ROOT, _context())

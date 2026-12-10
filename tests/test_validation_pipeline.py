@@ -14,6 +14,8 @@ import pytest
 import yaml
 from test_validation_performance import ROOT, _accept_main, _commit_fixture, _fixture_environment, _git, _repository
 
+from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_text
+
 
 def test_phase_reports_failure_without_running_later_phases(tmp_path: Path) -> None:
     tools = _failing_mise(tmp_path)
@@ -95,15 +97,16 @@ def test_hosted_docs_classification_uses_trusted_base_and_pushes_run_full() -> N
     jobs = yaml.safe_load(workflow)["jobs"]
     assert jobs["tests"]["resource_class"] == "large"
     docs_step = _docs_contract_step(jobs["prepare"]["steps"])
-    assert 'if [[ "$SDK_CI_SCOPE" == docs ]]' in docs_step["command"]
+    assert 'if [[ "$SDK_CI_SCOPE" == docs ]]' in docs_step
     contract = (ROOT / "scripts/circleci_pr_contract.sh").read_text()
     assert 'git show "$BASE_SHA:scripts/validation_scope.py"' in contract
     assert "scope=full" in contract
     _assert_full_validation_phases(workflow)
 
 
-def _docs_contract_step(steps: list[object]) -> dict[str, str]:
-    return next(step["run"] for step in steps if _is_docs_contract_step(step))
+def _docs_contract_step(steps: list[object]) -> str:
+    selected = next(_fixture_mapping(step)["run"] for step in steps if _is_docs_contract_step(step))
+    return _fixture_text(_fixture_mapping(selected)["command"])
 
 
 def _is_docs_contract_step(step: object) -> bool:

@@ -26,6 +26,7 @@ from skills_sdk.models.safety import PackageSafetyReviewer
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation.content_review import assess_content_review
 from skills_sdk.validation.skill_package import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 REVISION = "1" * 40
 
@@ -142,8 +143,8 @@ def _fixture(tmp_path: Path) -> tuple[Path, dict[str, object]]:
 def test_byte_string_review_input_rejects_and_recovers(tmp_path: Path, field: str) -> None:
     root, data = _fixture(tmp_path)
     malformed = deepcopy(data)
-    value = malformed["items"][0].get(field) or "fixture-owner"
-    malformed["items"][0][field] = value.encode()
+    item = _fixture_mapping(_fixture_list(malformed["items"])[0])
+    item[field] = _fixture_text(item.get(field) or "fixture-owner").encode()
     with pytest.raises(ValidationError):
         ContentReviewAssessment.model_validate(malformed)
     with pytest.raises(ContractError):
@@ -159,8 +160,9 @@ def test_byte_string_review_input_rejects_and_recovers(tmp_path: Path, field: st
 def test_nested_byte_text_rejects_before_coercion(tmp_path: Path, section: str, field: str) -> None:
     root, data = _fixture(tmp_path)
     malformed = deepcopy(data)
-    target = malformed[section][0] if section == "evidence" else malformed[section]
-    target[field] = target[field].encode()
+    target = _fixture_list(malformed[section])[0] if section == "evidence" else malformed[section]
+    mapping = _fixture_mapping(target)
+    mapping[field] = _fixture_text(mapping[field]).encode()
     with pytest.raises(ValidationError):
         ContentReviewAssessment.model_validate(malformed)
     assert assess_content_review(root, source_revision=REVISION, assessment=malformed).status == "blocked"
@@ -197,9 +199,11 @@ def test_generator_evidence_rejects_forged_instances_and_recovers(tmp_path: Path
 def test_completed_disposition_requires_its_own_source_evidence(tmp_path: Path, item_index: int) -> None:
     root, data = _fixture(tmp_path)
     malformed = deepcopy(data)
-    malformed["items"][item_index]["evidence_ids"] = ["guide" if item_index < 2 else "entry"]
+    _fixture_mapping(_fixture_list(malformed["items"])[item_index])["evidence_ids"] = [
+        "guide" if item_index < 2 else "entry"
+    ]
     if item_index == 2:
-        malformed["evidence"] = malformed["evidence"][:1]
+        malformed["evidence"] = _fixture_list(malformed["evidence"])[:1]
     _reject_unbound_assessment(malformed)
     rejected = _assess(root, malformed)
     assert rejected.status == "blocked"
@@ -326,7 +330,7 @@ def test_evidence_sequences_preserve_conversion_and_revalidation(
 ) -> None:
     _root, data = _fixture(tmp_path)
     original = ContentReviewAssessment.model_validate(data)
-    for evidence in (data["evidence"], original.evidence):
+    for evidence in (_fixture_list(data["evidence"]), original.evidence):
         assert ContentReviewAssessment.model_validate({**data, "evidence": container(evidence)}) == original
     for digest in ("invalid", 123):
         forged = original.evidence[0].model_copy(update={"sha256": digest})
@@ -336,11 +340,11 @@ def test_evidence_sequences_preserve_conversion_and_revalidation(
 
 def test_streaming_items_are_rejected_without_consumption(tmp_path: Path) -> None:
     root, data = _fixture(tmp_path)
-    items = iter(data["items"])
+    items = iter(_fixture_list(data["items"]))
     with pytest.raises(ValidationError):
         ContentReviewAssessment.model_validate({**data, "items": items})
     assert list(items) == data["items"]
-    items = iter(data["items"])
+    items = iter(_fixture_list(data["items"]))
     rejected = assess_content_review(root, source_revision=REVISION, assessment={**data, "items": items})
     assert rejected.status == "blocked" and rejected.findings[0].code == "invalid_content_review"
     assert list(items) == data["items"]

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import assess_scorer_calibration, assess_scorer_quality
@@ -27,6 +27,7 @@ from skills_sdk.models.scorer_quality import (
     ScorerQualityReceipt,
 )
 from skills_sdk.validation import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_instance
 
 _PROBES = (
     "obvious_correct",
@@ -78,7 +79,7 @@ def _package(root: Path) -> Path:
         encoding="utf-8",
     )
     metadata = {**_SCORER_METADATA, "calibration_cases": [_probe(probe) for probe in _PROBES]}
-    _evals(package, metadata)
+    _evals(package, dict(metadata))
     _bundle(package)
     return package
 
@@ -222,7 +223,7 @@ def test_present_optional_deterministic_judge_fields_still_validate(tmp_path: Pa
         ),
     ],
 )
-def test_public_scorer_numeric_fields_reject_boolean(model: type, payload: dict[str, object]) -> None:
+def test_public_scorer_numeric_fields_reject_boolean(model: type[BaseModel], payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         model.model_validate(payload)
 
@@ -258,7 +259,9 @@ def test_forged_nested_calibration_model_cannot_pass(tmp_path: Path, field: str,
 
 
 @pytest.mark.parametrize("assess", [assess_scorer_quality, assess_scorer_calibration])
-def test_forged_candidate_identity_cannot_pass_scorer_receipt(tmp_path: Path, assess: object) -> None:
+def test_forged_candidate_identity_cannot_pass_scorer_receipt(
+    tmp_path: Path, assess: Callable[..., ScorerQualityReceipt | ScorerCalibrationReceipt]
+) -> None:
     accepted = assess(_package(tmp_path), source_revision=_REVISION_1)
     assert accepted.status == "pass"
     payload = accepted.model_dump(mode="json")
@@ -413,7 +416,7 @@ def _calibration_example(name: str, score: float) -> dict[str, Any]:
         "id": name,
         "probe_type": f"obvious_{name}",
         "expected_label": "pass" if name == "correct" else "fail",
-        "predicted_label": "pass" if score >= _BUNDLE_MANIFEST["threshold"] else "fail",
+        "predicted_label": "pass" if score >= _fixture_instance(_BUNDLE_MANIFEST["threshold"], float) else "fail",
         "score": score,
         "raw_artifact": f"raw/{name}.json",
     }
@@ -457,7 +460,9 @@ def _invalid_scorer_receipts(accepted: dict[str, Any], schema_name: str) -> Iter
         yield {key: value for key, value in accepted.items() if key != field}
 
 
-def _assert_valid_blocked_receipt(validator: Draft202012Validator, model: type) -> None:
+def _assert_valid_blocked_receipt(
+    validator: Draft202012Validator, model: type[ScorerQualityReceipt] | type[ScorerCalibrationReceipt]
+) -> None:
     blocked = {"status": "blocked", "findings": [{"code": "invalid_input", "message": "invalid input"}]}
     assert validator.is_valid(blocked)
     assert model.model_validate(blocked).status == "blocked"

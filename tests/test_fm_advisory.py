@@ -20,6 +20,7 @@ from skills_sdk.providers import _fm_advisory_protocol as protocol
 from skills_sdk.providers import fm_advisory
 from skills_sdk.providers.fm_advisory import advise_with_fm
 from skills_sdk.validation import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_present
 
 
 def request_data() -> dict[str, object]:
@@ -257,7 +258,7 @@ def test_unavailable_host_is_explicit(monkeypatch: pytest.MonkeyPatch, reason: s
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("documents", [request_data()["documents"][0]] * 2),
+        ("documents", [_fixture_list(_fixture_mapping(request_data())["documents"])[0]] * 2),
         ("required_context", ["description", "description"]),
         ("assertion", " "),
         ("assertion", "x" * 2001),
@@ -312,7 +313,7 @@ def test_advisory_does_not_change_validation_or_build(
     root = skill.parent
     before = skill.read_bytes()
     validation = validate_skill_package(root, source_revision="1" * 40)
-    data = request_data() | {"candidate": validation.candidate.model_dump(mode="json")}
+    data = request_data() | {"candidate": _fixture_present(validation.candidate).model_dump(mode="json")}
     request = FMAdvisoryRequest.model_validate(data)
     assert asyncio.run(advise_with_fm(request)).judgement == "finding"
     assert validate_skill_package(root, source_revision="1" * 40) == validation
@@ -359,7 +360,7 @@ def test_cli_rejects_bad_request_before_model(
 
 def test_request_source_line_budget_is_enforced() -> None:
     data = request_data()
-    data["documents"][0]["text"] = "x\n" * 129
+    _fixture_mapping(_fixture_list(data["documents"])[0])["text"] = "x\n" * 129
     with pytest.raises(ValidationError, match="128 source lines"):
         FMAdvisoryRequest.model_validate(data)
 

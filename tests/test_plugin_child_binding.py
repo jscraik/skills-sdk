@@ -104,7 +104,7 @@ def _forge_child_binding(blocked: PluginPackageValidation, form: str) -> Any:
     binding = _forged_child_binding(blocked)
     if form == "copy":
         return blocked.model_copy(update={"skills": (binding,)})
-    return PluginPackageValidation.model_construct(**{**blocked.__dict__, "skills": (binding,)})
+    return PluginPackageValidation.model_construct(None, **{**blocked.__dict__, "skills": (binding,)})
 
 
 def test_corrected_child_recovers_with_typed_manifest(tmp_path: Path) -> None:

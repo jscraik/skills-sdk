@@ -65,18 +65,18 @@ if hasattr(os, "register_at_fork"):
 
 def _assessments_within_budget(supplied: object, selected: PluginQualityRequest) -> bool:
     """Charge raw and normalized JSON for the same set of requested children."""
-    if type(supplied) is not dict or not _assessment_keys_match(supplied, selected):
+    if type(supplied) is not dict or not _assessment_keys_match(cast(dict[object, object], supplied), selected):
         return False
     try:
         bounded_json_size(supplied, PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES)
-        normalized = _normalize_assessments(supplied)
+        normalized = _normalize_assessments(cast(dict[str, object], supplied))
         bounded_json_size(normalized, PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES)
     except (ValueError, TypeError, RecursionError):
         return False
     return True
 
 
-def _assessment_keys_match(supplied: dict[str, object], selected: PluginQualityRequest) -> bool:
+def _assessment_keys_match(supplied: dict[object, object], selected: PluginQualityRequest) -> bool:
     if len(supplied) > len(selected.children):
         return False
     selected_paths = {child.path for child in selected.children}

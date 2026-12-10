@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal, cast
 
 from pydantic import Field, field_validator, model_validator
 
 from skills_sdk.core.digests import canonical_json_sha256
+from skills_sdk.models.inventory import _literal_field, _model_field
 from skills_sdk.models.matched_comparison import (
     _RANKS,
     MatchedComparisonRubric,
@@ -17,11 +18,14 @@ from skills_sdk.models.matched_comparison import (
 from skills_sdk.models.matched_ingress import _MatchedContractModel
 from skills_sdk.models.observed_calibration import (
     CalibrationJudgeVerdict,
+    NativeCalibrationReceipt,
     ObservedCalibrationPlan,
     ObservedCalibrationProbeResult,
     ObservedCalibrationReceipt,
 )
 from skills_sdk.models.safety import PackageSafetyBlocker
+
+_MatchedCalibrationReceiptVersions = Literal["matched-calibration/v1", "native-matched-calibration/v1"]
 
 
 def _dimension_score(rubric: MatchedComparisonRubric, judgment: MatchedVariantJudgment) -> float:
@@ -69,12 +73,17 @@ def _bind_dimension_result(rubric: MatchedComparisonRubric, judgment: MatchedVar
     return MatchedVariantJudgment.model_validate(judgment.model_copy(update={"evidence": bound}))
 
 
+_CalibrationEvidence = ObservedCalibrationReceipt | NativeCalibrationReceipt | None
+
+
 class MatchedCalibrationReceipt(_MatchedContractModel):
     """Retain observed numeric calibration and the dimensional proof behind it."""
 
-    schema_version: Literal["matched-calibration/v1"] = "matched-calibration/v1"
+    schema_version: Annotated[_MatchedCalibrationReceiptVersions, _literal_field("matched-calibration/v1")] = (
+        "matched-calibration/v1"
+    )
     rubric: MatchedComparisonRubric | None = None
-    calibration: ObservedCalibrationReceipt | None = None
+    calibration: Annotated[_CalibrationEvidence, _model_field(ObservedCalibrationReceipt | None)] = None
     judgments: tuple[MatchedVariantJudgment, ...] = Field(default=(), max_length=128)
     status: Literal["pass", "blocked"]
     blocker: PackageSafetyBlocker | None = None
@@ -95,8 +104,9 @@ class MatchedCalibrationReceipt(_MatchedContractModel):
         if self.calibration is None or self.rubric is None:
             self._require_unbound_state()
         else:
-            self._require_observed_dimensions(self.calibration, self.rubric)
-            self._require_observed_status(self.calibration)
+            calibration = cast(ObservedCalibrationReceipt, self.calibration)
+            self._require_observed_dimensions(calibration, self.rubric)
+            self._require_observed_status(calibration)
         return self
 
     def _require_unbound_state(self) -> None:

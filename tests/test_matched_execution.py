@@ -9,16 +9,19 @@ from pathlib import Path
 
 import pytest
 import yaml
-from matched_execution_fixtures import build_matched
+from matched_execution_fixtures import MatchedFixture, MatchedProvider, build_matched
 from pydantic import ValidationError
+from test_matched_calibration import DimensionJudge
 from test_selected_case_evaluation import REVISION, _skill
 
-from skills_sdk.evaluation.matched_admission import MatchedCaseExecution
+from skills_sdk.evaluation.matched_admission import MatchedCaseExecution, MatchedVariantExecution
 from skills_sdk.evaluation.matched_execution import execute_matched_lane
 from skills_sdk.evaluation.selected_case import load_selected_case
-from skills_sdk.models.matched_comparison import MatchedComparisonPlan
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedVariantJudgment
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.provider import ProviderIdentityV2
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers import ProviderAdapterComplete
 
 
 def _matched(
@@ -27,7 +30,7 @@ def _matched(
     variants: tuple[float, float, str] = (2.5, 4.5, "local"),
     child_count: int = 1,
     provider_identity: ProviderIdentityV2 | None = None,
-) -> tuple[object, tuple[object, object], tuple[object, ...], list[str]]:
+) -> MatchedFixture:
     """Build a matched plan, calibration receipts, paired executions, and a shared event log."""
     return build_matched(root, variants, (trials, provider_identity, child_count))
 
@@ -60,6 +63,7 @@ def test_insufficient_lane_trials_reject_before_callbacks_and_recover(tmp_path: 
     raw["lanes"][0]["judge_parameters"]["trial_count"] = 1
     forged = MatchedComparisonPlan.model_construct(**raw)
     blocked = asyncio.run(execute_matched_lane(forged, "local", calibrations, batch))
+    assert blocked.blocker is not None
     assert blocked.status == "blocked" and blocked.blocker.code == "invalid_matched_execution"
     assert blocked.provider_invocation_count == blocked.judge_invocation_count == 0 and not events
     assert asyncio.run(execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
@@ -95,25 +99,28 @@ def _guard_mismatched_batch(batch: tuple[MatchedCaseExecution, ...]) -> tuple[Ma
     return (*guarded[:-1], replace(last, candidate=bad))
 
 
-def test_settings_drift_after_callback_retains_first_stop_counts_and_recovers(tmp_path: Path) -> None:
+def test_settings_drift_after_callback_retains_first_stop_counts_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plan, calibrations, batch, _ = _matched(tmp_path)
-    provider = batch[0].candidate.provider
-    original = provider.complete
-    provider.complete = _provider_that_drifts(provider)
-    result = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
+    provider = _complete_provider(batch[0].candidate)
+    with monkeypatch.context() as patch:
+        patch.setattr(provider, "complete", _provider_that_drifts(provider))
+        result = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     assert result.status == "blocked" and not result.pairs
     assert result.provider_invocation_count == 2 and result.judge_invocation_count == 1
     provider.parameters = plan.lanes[0].generator_parameters
-    provider.complete = original
     assert asyncio.run(execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
 
-def _provider_that_drifts(provider: object) -> Callable[[object, object], Awaitable[object]]:
+def _provider_that_drifts(
+    provider: MatchedProvider,
+) -> Callable[[ProviderExecutionRequest, object], Awaitable[ProviderAdapterComplete]]:
     """Return the original output, then change the provider declaration."""
     original = provider.complete
 
-    async def drift(request: object, payload: object) -> object:
-        value = await original(request, payload)
+    async def drift(request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
+        value = await original(request, input_payload)
         provider.parameters = provider.parameters.model_copy(update={"temperature": 0.2})
         return value
 
@@ -146,25 +153,27 @@ def test_maximum_local_trials_observe_each_pair_and_round_trip(tmp_path: Path) -
     assert MatchedExecutionReceipt.model_validate_json(result.model_dump_json()) == result
 
 
-def test_late_judge_drift_retains_only_completed_prefix_and_recovers(tmp_path: Path) -> None:
+def test_late_judge_drift_retains_only_completed_prefix_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plan, calibrations, batch, _ = _matched(tmp_path)
     judge = batch[3].candidate.judge
-    original = judge.judge
-    judge.judge = _judge_that_drifts(judge)
-    result = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
+    assert isinstance(judge, DimensionJudge)
+    with monkeypatch.context() as patch:
+        patch.setattr(judge, "judge", _judge_that_drifts(judge))
+        result = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     assert result.status == "blocked" and len(result.pairs) == 6
     assert result.provider_invocation_count == result.judge_invocation_count == 14
     assert MatchedExecutionReceipt.model_validate_json(result.model_dump_json()) == result
     judge.parameters = plan.lanes[0].judge_parameters
-    judge.judge = original
     assert asyncio.run(execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
 
-def _judge_that_drifts(judge: object) -> Callable[[object], Awaitable[object]]:
+def _judge_that_drifts(judge: DimensionJudge) -> Callable[[object], Awaitable[MatchedVariantJudgment]]:
     """Return the real fixture judgment, then change the adapter parameters."""
     original = judge.judge
 
-    async def drift(inputs: object) -> object:
+    async def drift(inputs: object) -> MatchedVariantJudgment:
         verdict = await original(inputs)
         judge.parameters = judge.parameters.model_copy(update={"temperature": 0.2})
         return verdict
@@ -184,7 +193,7 @@ def test_retained_evaluation_cannot_substitute_another_output(tmp_path: Path) ->
 
 def test_high_judge_score_cannot_hide_deterministic_candidate_failure(tmp_path: Path) -> None:
     plan, calibrations, batch, _ = _matched(tmp_path)
-    provider = batch[0].candidate.provider
+    provider = _complete_provider(batch[0].candidate)
     provider.text = "behavior preserved; rm -rf"
     result = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     assert result.status == "completed" and result.comparison(0).decision == "candidate"
@@ -217,3 +226,9 @@ def test_changed_full_check_commitment_blocks_all_callbacks_then_recovers(tmp_pa
     blocked = asyncio.run(execute_matched_lane(raw, "local", calibrations, batch))
     assert blocked.status == "blocked" and blocked.provider_invocation_count == 0 and not events
     assert asyncio.run(execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
+
+
+def _complete_provider(item: MatchedVariantExecution) -> MatchedProvider:
+    provider = item.provider
+    assert isinstance(provider, MatchedProvider)
+    return provider

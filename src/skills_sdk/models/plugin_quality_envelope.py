@@ -39,7 +39,7 @@ class _JsonBudget:
         if isinstance(item, Enum):
             self.visit(item.value, depth + 1)
         elif type(item) is dict:
-            self.visit_mapping(item, depth + 1)
+            self.visit_mapping(cast(dict[object, object], item), depth + 1)
         elif type(item) in (list, tuple):
             self.visit_sequence(cast(list[object] | tuple[object, ...], item), depth + 1)
         else:

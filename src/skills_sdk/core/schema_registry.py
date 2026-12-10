@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -27,7 +27,7 @@ from skills_sdk.core.schema_models import schema_model
 
 
 @contextmanager
-def _binding_error(message: str) -> Iterator[None]:
+def _binding_error(message: str) -> Generator[None]:
     try:
         yield
     except (ValidationError, ValueError) as error:

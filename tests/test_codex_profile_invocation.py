@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
@@ -10,12 +11,19 @@ from test_matched_comparison import _judgment
 from test_provider_call import _provider_request
 
 from skills_sdk.core.errors import ContractError
+from skills_sdk.evaluation.live_selected_case import SelectedCaseJudgeInput
 from skills_sdk.evaluation.matched_calibration import _DimensionalCalibrationJudge
-from skills_sdk.models.matched_comparison import MatchedComparisonPlan
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedVariantJudgment
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import ProviderAdapterComplete, execute_provider_call
-from skills_sdk.providers._codex_profile_adapter import _CodexProfiledCompleteAdapter, _CodexProfiledJudgeAdapter
+from skills_sdk.providers._codex_profile_adapter import (
+    _CodexProfiledCompleteAdapter,
+    _CodexProfiledJudgeAdapter,
+)
+from skills_sdk.providers._codex_profile_compilation import _CodexProfileInvocation
 from skills_sdk.providers._codex_profile_invocation import _compile_codex_profile
 from skills_sdk.providers.codex_profiles import CodexProfileSource
+from skills_sdk.providers.types import TextProviderAdapterBase
 
 _CONFIGURED = replace(_SOURCE, defaults_bytes=b'model_reasoning_effort = "low"')
 
@@ -86,7 +94,7 @@ def test_missing_defaults_block_and_explicit_correction_recovers() -> None:
 
 
 def test_profile_overrides_catalogue_and_explicit_defaults_with_all_sources_bound() -> None:
-    catalogue = json.loads(_SOURCE.catalogue_bytes)
+    catalogue = json.loads(_catalogue_bytes(_SOURCE))
     catalogue["models"][0]["default_reasoning_level"] = "medium"
     source = replace(_CONFIGURED, catalogue_bytes=json.dumps(catalogue).encode())
     inherited = _compile_codex_profile(_profile_plan(source), source)
@@ -108,7 +116,7 @@ def test_closed_defaults_reject_even_when_profile_would_override_them(key: str) 
 
 
 def test_catalogue_summary_cannot_bypass_resolved_option_validation() -> None:
-    catalogue = json.loads(_CONFIGURED.catalogue_bytes)
+    catalogue = json.loads(_catalogue_bytes(_CONFIGURED))
     catalogue["models"][0]["default_reasoning_summary"] = "unsupported-value"
     profile = _CONFIGURED.profile_bytes.replace(b'model_reasoning_summary = "none"\n', b"")
     source = replace(_CONFIGURED, profile_bytes=profile, catalogue_bytes=json.dumps(catalogue).encode())
@@ -120,7 +128,7 @@ def test_catalogue_summary_cannot_bypass_resolved_option_validation() -> None:
 
 
 def test_resolved_effort_matches_advertised_levels_and_rebinds_after_correction() -> None:
-    catalogue = json.loads(_CONFIGURED.catalogue_bytes)
+    catalogue = json.loads(_catalogue_bytes(_CONFIGURED))
     catalogue["models"][0]["supported_reasoning_levels"] = [
         {"effort": "custom-effort", "description": "Controlled model capability."}
     ]
@@ -144,7 +152,7 @@ def test_resolved_effort_matches_advertised_levels_and_rebinds_after_correction(
     ],
 )
 def test_malformed_advertised_efforts_block_and_recover(levels: object) -> None:
-    catalogue = json.loads(_CONFIGURED.catalogue_bytes)
+    catalogue = json.loads(_catalogue_bytes(_CONFIGURED))
     catalogue["models"][0]["supported_reasoning_levels"] = levels
     source = replace(_CONFIGURED, catalogue_bytes=json.dumps(catalogue).encode())
     with pytest.raises(ContractError, match="model_profile_dependency_invalid"):
@@ -152,13 +160,21 @@ def test_malformed_advertised_efforts_block_and_recover(levels: object) -> None:
     assert _compile_codex_profile(_profile_plan(_CONFIGURED), _CONFIGURED).configuration_sha256
 
 
+def _catalogue_bytes(source: CodexProfileSource) -> bytes:
+    catalogue = source.catalogue_bytes
+    assert catalogue is not None
+    return catalogue
+
+
 class _Driver:
     def __init__(self) -> None:
         self.calls = []
         self.cleanup_calls = 0
-        self.mutate = None
+        self.mutate: Callable[[], None] | None = None
 
-    async def complete(self, invocation: object, request: object, payload: object) -> ProviderAdapterComplete:
+    async def complete(
+        self, invocation: _CodexProfileInvocation, request: object, payload: object
+    ) -> ProviderAdapterComplete:
         self.calls.append(json.loads(invocation.configuration_json))
         if self.mutate is not None:
             self.mutate()
@@ -168,10 +184,10 @@ class _Driver:
         self.cleanup_calls += 1
 
 
-def _request_for(adapter: _CodexProfiledCompleteAdapter) -> object:
+def _request_for(adapter: TextProviderAdapterBase) -> ProviderExecutionRequest:
     data = _provider_request().model_dump(mode="json")
     data["provider"] = adapter.descriptor.provider.model_dump(mode="json")
-    return type(_provider_request()).model_validate(data)
+    return ProviderExecutionRequest.model_validate(data)
 
 
 def test_driver_receives_compiled_settings_and_cleanup_uses_existing_lifecycle() -> None:
@@ -222,11 +238,11 @@ def test_profile_adapter_composes_with_public_provider_call_and_cleanup() -> Non
 class _JudgeDriver:
     def __init__(self, verdict: object) -> None:
         self.verdict = verdict
-        self.calls = []
+        self.calls: list[_CodexProfileInvocation] = []
         self.cleanups = 0
-        self.mutate = None
+        self.mutate: Callable[[], None] | None = None
 
-    async def judge(self, invocation: object, inputs: object) -> object:
+    async def judge(self, invocation: _CodexProfileInvocation, inputs: object) -> object:
         self.calls.append(invocation)
         if self.mutate is not None:
             self.mutate()
@@ -238,18 +254,26 @@ class _JudgeDriver:
 
 def test_profile_judge_uses_judge_parameters_and_existing_dimensional_validation() -> None:
     plan = _with_judge_temperature(0.25)
-    driver = _JudgeDriver(_judgment(plan, "baseline", 4.0))
+    judgment = _judgment(plan, "baseline", 4.0)
+    driver = _JudgeDriver(judgment)
     adapter = _CodexProfiledJudgeAdapter(plan, _CONFIGURED, driver)
     assert adapter.identity == plan.lanes[0].judge
     assert adapter.parameters.temperature == 0.25
     wrapper = _DimensionalCalibrationJudge(adapter, plan.rubric)
-    verdict = asyncio.run(wrapper.judge(object()))
+    verdict = asyncio.run(wrapper.judge(_judge_input(judgment)))
     assert verdict.score == 0.8 and len(wrapper.judgments) == 1
     _assert_judge_settings(driver)
     asyncio.run(wrapper.cleanup())
     assert driver.cleanups == 1
     with pytest.raises(ContractError, match="model_profile_role_mismatch"):
         _ = adapter.descriptor
+
+
+def _judge_input(judgment: MatchedVariantJudgment) -> SelectedCaseJudgeInput:
+    evidence = judgment.evidence
+    return SelectedCaseJudgeInput(
+        _provider_request(), "controlled answer", evidence.output_sha256, evidence.assertion_contract_sha256, ()
+    )
 
 
 def _assert_judge_settings(driver: _JudgeDriver) -> None:

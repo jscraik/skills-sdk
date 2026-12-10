@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar, cast
 
 from skills_sdk.models.provider_call import (
     ProviderCallPublicResult,
@@ -70,7 +70,11 @@ def _validate_count_limit(field: str, value: object, *, minimum: int) -> None:
 
 
 def _validate_time_limit(field: str, value: object) -> None:
-    if type(value) not in {int, float} or not math.isfinite(value) or not 0 < value <= _LIMIT_CEILINGS[field]:
+    if (
+        (type(value) is not int and type(value) is not float)
+        or not math.isfinite(value)
+        or not 0 < value <= _LIMIT_CEILINGS[field]
+    ):
         raise ValueError(f"provider call {field} must be a positive tightening of the default")
 
 
@@ -135,7 +139,7 @@ class AsyncioProviderCallClock:
 
     async def wait_for(self, awaitable: Awaitable[_T], timeout_seconds: float) -> _T:
         task = asyncio.ensure_future(awaitable)
-        self._pending_tasks.add(task)
+        self._pending_tasks.add(cast(asyncio.Future[object], task))
         task.add_done_callback(self._pending_tasks.discard)
         _retain_provider_task(task)
         try:
@@ -152,7 +156,7 @@ class AsyncioProviderCallClock:
 def _retain_provider_task[T](task: asyncio.Future[T]) -> None:
     """Retain scheduled work until its result has been consumed."""
 
-    _RETAINED_PROVIDER_TASKS.add(task)
+    _RETAINED_PROVIDER_TASKS.add(cast(asyncio.Future[object], task))
 
     def completed(done: asyncio.Future[T]) -> None:
         _RETAINED_PROVIDER_TASKS.discard(done)
@@ -176,7 +180,12 @@ DEFAULT_PROVIDER_CALL_CLOCK = AsyncioProviderCallClock()
 
 
 class TextProviderAdapterBase(Protocol):
-    descriptor: TextProviderAdapterDescriptor
+    if TYPE_CHECKING:
+
+        @property
+        def descriptor(self) -> TextProviderAdapterDescriptor: ...
+    else:
+        descriptor: TextProviderAdapterDescriptor
 
     async def cleanup(self) -> None: ...
 

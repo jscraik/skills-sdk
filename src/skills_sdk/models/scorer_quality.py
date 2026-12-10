@@ -9,11 +9,14 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from skills_sdk.core.digests import canonical_json_sha256
-from skills_sdk.models.inventory import NonEmptyText, _ContractModel
+from skills_sdk.models.inventory import NonEmptyText, _ContractModel, _literal_field, _model_field
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_execution import _identity_is_public
 from skills_sdk.models.scenario_quality import ScenarioQualityFinding
+
+_ScorerQualityReceiptVersions = Literal["native-scorer-quality/v1", "scorer-quality/v1"]
+_ScorerCalibrationReceiptVersions = Literal["native-scorer-calibration/v1", "scorer-calibration/v1"]
 
 
 class ScorerJudgeParameters(_ContractModel):
@@ -117,13 +120,16 @@ def _valid_native_mcp_name(name: object) -> bool:
     return type(name) is str and 1 <= len(name) <= _MCP_NAME_LIMIT and re.fullmatch(r"[A-Za-z0-9_-]+", name) is not None
 
 
+_JudgeParameters = ScorerJudgeParameters | CodexNativeJudgeParameters
+
+
 class ScorerQualityReceipt(_ContractModel):
-    schema_version: Literal["scorer-quality/v1"] = "scorer-quality/v1"
+    schema_version: Annotated[_ScorerQualityReceiptVersions, _literal_field("scorer-quality/v1")] = "scorer-quality/v1"
     candidate: PackageCandidateIdentity | None = None
     status: Literal["pass", "blocked"]
     scorer_id: str = ""
     scorer_version_or_digest: str = ""
-    parameters: ScorerJudgeParameters | None = None
+    parameters: Annotated[_JudgeParameters | None, _model_field(ScorerJudgeParameters | None)] = None
     pass_threshold: float | None = Field(default=None, gt=0, le=1, strict=True)
     calibration_probe_count: int = Field(default=0, ge=0, strict=True)
     findings: tuple[ScenarioQualityFinding, ...] = ()
@@ -179,13 +185,15 @@ class ScorerCalibrationRates(_ContractModel):
 
 
 class ScorerCalibrationReceipt(_ContractModel):
-    schema_version: Literal["scorer-calibration/v1"] = "scorer-calibration/v1"
+    schema_version: Annotated[_ScorerCalibrationReceiptVersions, _literal_field("scorer-calibration/v1")] = (
+        "scorer-calibration/v1"
+    )
     candidate: PackageCandidateIdentity | None = None
     status: Literal["pass", "blocked"]
     scorer_id: str = ""
     scorer_version_or_digest: str = ""
     prompt_version: str = ""
-    parameters: ScorerJudgeParameters | None = None
+    parameters: Annotated[_JudgeParameters | None, _model_field(ScorerJudgeParameters | None)] = None
     example_count: int = Field(default=0, ge=0, strict=True)
     effective_policy: ScorerCalibrationAppliedPolicy | None = None
     confusion_matrix: ScorerCalibrationMetrics = Field(

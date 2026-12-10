@@ -117,7 +117,7 @@ def test_invalid_definition_neighbors_are_typed(
 ) -> None:
     payload: dict[str, Any] = {"schema_version": "2.0", "skill_name": "example", "cases": [_case()]}
     mutation(payload)
-    result = assess_scenario_quality(_skill(tmp_path / "example", payload), source_revision=REVISION)
+    result = assess_scenario_quality(_skill(tmp_path / "example", dict(payload)), source_revision=REVISION)
     assert result.status == "blocked"
     assert code in {finding.code for finding in result.findings}
 
@@ -418,7 +418,7 @@ def test_yaml_field_diagnostics_escape_controls_and_redact_private_text(tmp_path
     case["line\nfield"] = True
     case["api_key=private-value"] = True
     payload = {"schema_version": "2.0", "skill_name": "example", "top\u202efield": True, "cases": [case]}
-    result = assess_scenario_quality(_skill(tmp_path / "example", payload), source_revision=REVISION)
+    result = assess_scenario_quality(_skill(tmp_path / "example", dict(payload)), source_revision=REVISION)
     messages = "\n".join(item.message for item in result.findings)
     _assert_safe_messages(messages, ("\x1b", "\u202e", "private-value"))
     assert json.dumps(r"line\x0afield") in messages

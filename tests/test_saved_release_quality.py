@@ -23,7 +23,12 @@ from skills_sdk.models.intake import (
     SkillPackageIntakeContextV2,
     SkillPackageIntakeReceiptV2,
 )
-from skills_sdk.models.package import NormalizedPackageV2, SavedReleaseProvenance
+from skills_sdk.models.package import (
+    NormalizedPackageV2,
+    SavedReleasePackageSource,
+    SavedReleaseProvenance,
+    SavedReleaseSnapshot,
+)
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityRequestV2, PluginQualityResultV2
 
 _SNAPSHOT_DEFECTS = {
@@ -71,8 +76,11 @@ def _bind_saved_child(child: dict[str, Any], snapshot: dict[str, Any]) -> None:
 def _assert_saved_quality_result(result: PluginQualityResultV2) -> None:
     assert result.schema_version == "plugin-quality/v2"
     intake = result.children[0].stages[0].receipt
+    assert isinstance(intake, SkillPackageIntakeReceiptV2)
     assert intake.schema_version == "skill-package-intake/v2"
-    assert intake.source.provenance.snapshot.release_id == "release-one"
+    assert isinstance(intake.source, SavedReleasePackageSource)
+    snapshot = intake.source.provenance.snapshot
+    assert isinstance(snapshot, SavedReleaseSnapshot) and snapshot.release_id == "release-one"
     assert "repository" not in intake.source.provenance.model_dump()
     assert "source_repository" not in intake.context.model_dump()
     assert result.release_ready is result.execution_authorized is result.evaluation_executed is False
@@ -98,12 +106,15 @@ def _change_saved_source(source: dict[str, Any], defect: str) -> None:
 
 
 def _assert_stale_saved_intake(result: SkillPackageIntakeReceiptV2) -> None:
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "saved_source_candidate_mismatch"
     assert result.execution_performed is result.network_used is result.mutation_performed is False
     assert result.schema_version == "skill-package-intake/v2"
     (finding,) = result.validation.findings
+    assert result.blocker is not None
     assert finding.message == result.blocker.message
     assert finding.message == "Saved-release provenance does not bind the freshly captured child."
+    assert result.decision is not None
     assert "saved_source_candidate_mismatch" in result.decision.blocker_codes
     SchemaRegistry().validate("skill-package-intake.v2", result.model_dump(mode="json"))
 
@@ -149,7 +160,7 @@ def saved_request(root: Path) -> tuple[Path, dict[str, object], dict[str, object
     plugin, request, assessments, presentation = _plugin(root)
     snapshot = _saved_snapshot(request)
     request.update(schema_version="plugin-quality-request/v2", source_snapshot=snapshot)
-    for child in request["children"]:
+    for child in _child_records(request):
         _bind_saved_child(child, snapshot)
     return plugin, request, assessments, presentation
 
@@ -163,6 +174,7 @@ def test_saved_release_runs_existing_quality_without_repository_field(tmp_path: 
     )
 
     assert result.status == "local_checks_passed", result.model_dump_json()
+    assert isinstance(result, PluginQualityResultV2)
     _assert_saved_quality_result(result)
     _assert_schema_valid("plugin-quality.v2", result.model_dump(mode="json"))
     with pytest.raises(ValidationError):
@@ -172,38 +184,40 @@ def test_saved_release_runs_existing_quality_without_repository_field(tmp_path: 
 def test_saved_release_does_not_promote_unconfirmed_rights(tmp_path: Path) -> None:
     """A representable source cannot turn supplied unchecked rights into admission."""
     root, request, assessments, presentation = saved_request(tmp_path)
-    request["children"][0]["request"]["intake"]["checks"]["rights"] = False
+    _input_mapping(_child_intake(_child_records(request)[0])["checks"])["rights"] = False
     result = asyncio.run(
         check_plugin_quality(root, request, assessments=assessments, presentation_request=presentation)
     )
     assert result.status == "blocked"
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_child_blocked"
     child = result.children[0]
     assert child.blocked_stage == "intake" and len(child.stages) == 1
-    assert "rights_unconfirmed" in child.stages[0].receipt.decision.blocker_codes
+    assert "rights_unconfirmed" in _decision_blockers(child.stages[0].receipt)
 
 
 @pytest.mark.parametrize("defect", ["release", "archive", "root", "mode", "child", "path", "credentials", "padding"])
 def test_saved_release_rejects_changed_or_mixed_source_before_child_checks(tmp_path: Path, defect: str) -> None:
     """Frozen-source mismatches never become a child quality result."""
     root, request, _, _ = saved_request(tmp_path)
-    source = request["children"][0]["request"]["intake"]["source"]
+    source = _input_mapping(_child_intake(_child_records(request)[0])["source"])
     _change_saved_source(source, defect)
     result = asyncio.run(check_plugin_quality(root, request))
 
     assert result.status == "blocked" and result.initial_capture is None and not result.children
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_request_invalid"
 
 
 def test_saved_release_stale_source_blocks_at_actual_intake(tmp_path: Path) -> None:
     """Standalone intake recaptures the child rather than accepting only the descriptor."""
     root, request, _, _ = saved_request(tmp_path)
-    child = request["children"][0]
-    context = SkillPackageIntakeContextV2.model_validate(child["request"]["intake"])
-    target = root / child["path"] / "SKILL.md"
+    child = _child_records(request)[0]
+    context = SkillPackageIntakeContextV2.model_validate(_child_intake(child))
+    target = root / _child_path(child) / "SKILL.md"
     original = target.read_text()
     target.write_text(original + "\nChanged source.\n")
-    _assert_stale_saved_intake(intake_skill_package(target.parent, context))
+    _assert_stale_saved_intake(_intake_saved_skill(target.parent, context))
 
     target.write_text(original)
     restored = intake_skill_package(target.parent, context)
@@ -214,8 +228,8 @@ def test_saved_release_stale_source_blocks_at_actual_intake(tmp_path: Path) -> N
 def test_saved_provenance_rejects_sibling_path_at_every_semantic_boundary(tmp_path: Path) -> None:
     """A sibling path cannot identify a different freshly captured saved-release child."""
     root, request, _, _ = saved_request(tmp_path)
-    child = request["children"][0]
-    context = SkillPackageIntakeContextV2.model_validate(child["request"]["intake"])
+    child = _child_records(request)[0]
+    context = SkillPackageIntakeContextV2.model_validate(_child_intake(child))
     assert context.source.path == f"skills/{context.source.candidate.package_id}"
     mismatched = {**context.source.model_dump(mode="json"), "path": "skills/other"}
     with pytest.raises(ValidationError, match="path and revision"):
@@ -225,13 +239,13 @@ def test_saved_provenance_rejects_sibling_path_at_every_semantic_boundary(tmp_pa
     forged_source = context.source.model_copy(update={"path": "skills/other"})
     forged_context = context.model_copy(update={"source": forged_source})
     with pytest.raises(ValidationError, match="path and revision"):
-        intake_skill_package(root / child["path"], forged_context)
+        intake_skill_package(root / _child_path(child), forged_context)
 
 
 def test_old_intake_keeps_url_rejection(tmp_path: Path) -> None:
     """No new source interpretation leaks into the frozen v1 boundary."""
     _, request, _, _ = _plugin(tmp_path)
-    context = request["children"][0]["request"]["intake"]
+    context = _child_intake(_child_records(request)[0])
     context["source_repository"] = "https://example.invalid/plugins/example"
     with pytest.raises(ValidationError, match="owner/repository"):
         SkillPackageIntakeContext.model_validate(context)
@@ -247,6 +261,7 @@ def test_saved_release_changed_root_never_reaches_child(tmp_path: Path, drift: s
     else:
         image.chmod(0o700)
     result = asyncio.run(check_plugin_quality(root, request))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_root_mismatch" and not result.children
     SchemaRegistry().validate("plugin-quality.v2", result.model_dump(mode="json"))
 
@@ -258,7 +273,7 @@ def test_saved_release_cli_accepts_representation_but_stops_unconfirmed_rights(
     import json
 
     root, request, _, _ = saved_request(tmp_path)
-    request["children"][0]["request"]["intake"]["checks"]["rights"] = False
+    _input_mapping(_child_intake(_child_records(request)[0])["checks"])["rights"] = False
     path = tmp_path / "request.json"
     path.write_text(json.dumps(request))
     assert main(["check-plugin-quality", str(root), "--request", str(path), "--json", "--robot"]) == 2
@@ -271,7 +286,7 @@ def test_saved_release_cli_accepts_representation_but_stops_unconfirmed_rights(
 def test_saved_source_schema_requires_semantic_fingerprint_check(tmp_path: Path) -> None:
     """Shape validation alone cannot authenticate or bind supplied provenance."""
     _, request, _, _ = saved_request(tmp_path)
-    snapshot = deepcopy(request["source_snapshot"])
+    snapshot = deepcopy(_input_mapping(request["source_snapshot"]))
     snapshot["release_id"] = "other-release"
     registry = SchemaRegistry()
     assert Draft202012Validator(registry.load("saved-release-snapshot.v1")).is_valid(snapshot)
@@ -282,23 +297,24 @@ def test_saved_source_schema_requires_semantic_fingerprint_check(tmp_path: Path)
 def test_recomputed_descriptor_is_not_authenticated_release_proof(tmp_path: Path) -> None:
     """A consistent supplied descriptor cannot turn false provenance checks into true."""
     root, request, _, _ = saved_request(tmp_path)
-    descriptor = request["source_snapshot"]
+    descriptor = _input_mapping(request["source_snapshot"])
     descriptor["release_id"] = "other-consistent-release"
     _refresh_binding(descriptor)
-    context = request["children"][0]["request"]["intake"]
-    context["source"]["snapshot"] = deepcopy(descriptor)
-    context["checks"]["provenance"] = False
+    context = _child_intake(_child_records(request)[0])
+    _input_mapping(context["source"])["snapshot"] = deepcopy(descriptor)
+    _input_mapping(context["checks"])["provenance"] = False
     result = asyncio.run(check_plugin_quality(root, request))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_child_blocked"
-    assert "provenance_unconfirmed" in result.children[0].stages[0].receipt.decision.blocker_codes
+    assert "provenance_unconfirmed" in _decision_blockers(result.children[0].stages[0].receipt)
 
 
 @pytest.mark.parametrize("defect", ["boolean", "cycle"])
 def test_saved_context_revalidates_forged_instances(tmp_path: Path, defect: str) -> None:
     """Typed source contexts cannot bypass raw boolean or cycle restrictions."""
     root, request, _, _ = saved_request(tmp_path)
-    child = request["children"][0]
-    context = SkillPackageIntakeContextV2.model_validate(child["request"]["intake"])
+    child = _child_records(request)[0]
+    context = SkillPackageIntakeContextV2.model_validate(_child_intake(child))
     if defect == "boolean":
         forged = context.model_copy(update={"checks": context.checks.model_copy(update={"rights": "true"})})
     else:
@@ -306,7 +322,7 @@ def test_saved_context_revalidates_forged_instances(tmp_path: Path, defect: str)
         cycle["again"] = cycle
         forged = context.model_copy(update={"source": cycle})
     with pytest.raises(ValidationError):
-        intake_skill_package(root / child["path"], forged)
+        intake_skill_package(root / _child_path(child), forged)
 
 
 def test_saved_request_revalidates_forged_snapshot(tmp_path: Path) -> None:
@@ -317,15 +333,17 @@ def test_saved_request_revalidates_forged_snapshot(tmp_path: Path) -> None:
         update={"source_snapshot": typed.source_snapshot.model_copy(update={"release_id": "other"})}
     )
     result = asyncio.run(check_plugin_quality(root, forged))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_request_invalid" and result.initial_capture is None
 
 
 def test_saved_receipt_revalidates_forged_child_capture(tmp_path: Path) -> None:
     """A typed receipt cannot substitute another captured candidate after construction."""
     root, request, _, _ = saved_request(tmp_path)
-    child = request["children"][0]
-    context = SkillPackageIntakeContextV2.model_validate(child["request"]["intake"])
-    receipt = intake_skill_package(root / child["path"], context)
+    child = _child_records(request)[0]
+    context = SkillPackageIntakeContextV2.model_validate(_child_intake(child))
+    receipt = intake_skill_package(root / _child_path(child), context)
+    assert receipt.candidate is not None
     forged = receipt.model_copy(update={"candidate": receipt.candidate.model_copy(update={"content_sha256": "b" * 64})})
     with pytest.raises(ValidationError):
         SkillPackageIntakeReceiptV2.model_validate(forged)
@@ -334,11 +352,12 @@ def test_saved_receipt_revalidates_forged_child_capture(tmp_path: Path) -> None:
 def test_consistent_wrong_version_stops_at_fresh_root(tmp_path: Path) -> None:
     """Even a recomputed descriptor must agree with the actual manifest version."""
     root, request, _, _ = saved_request(tmp_path)
-    snapshot = request["source_snapshot"]
+    snapshot = _input_mapping(request["source_snapshot"])
     snapshot["version"] = "2.0.0"
     _refresh_binding(snapshot)
-    request["children"][0]["request"]["intake"]["source"]["snapshot"] = deepcopy(snapshot)
+    _input_mapping(_child_intake(_child_records(request)[0])["source"])["snapshot"] = deepcopy(snapshot)
     result = asyncio.run(check_plugin_quality(root, request))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_root_mismatch"
     assert result.initial_capture is not None and not result.children
 
@@ -348,7 +367,7 @@ def test_consistent_wrong_version_stops_at_fresh_root(tmp_path: Path) -> None:
 def test_saved_result_schemas_reject_inconsistent_decisions(tmp_path: Path, schema_name: str, defect: str) -> None:
     """Raw schema consumers retain expressible admission rules in nested results."""
     _, request, _, _ = saved_request(tmp_path)
-    decision = _admitted_decision(request["children"][0]["request"]["candidate"])
+    decision = _admitted_decision(_input_mapping(_child_records(request)[0]["request"])["candidate"])
     validator = _nested_validator(schema_name, "IntakeDecision")
     assert validator.is_valid(decision)
     rejected = deepcopy(decision)
@@ -364,10 +383,12 @@ def test_saved_result_schemas_reject_inconsistent_decisions(tmp_path: Path, sche
 )
 @pytest.mark.parametrize("defect", ["mismatch", "missing_discriminator"])
 def test_saved_result_schemas_reject_normalized_type_mismatch(tmp_path: Path, schema_name: str, defect: str) -> None:
-    """Package type agreement is structural even when other bindings need models."""
     root, request, _, _ = saved_request(tmp_path)
-    child = request["children"][0]
-    receipt = intake_skill_package(root / child["path"], child["request"]["intake"])
+    child = _child_records(request)[0]
+    receipt = intake_skill_package(
+        root / _child_path(child), SkillPackageIntakeContextV2.model_validate(_child_intake(child))
+    )
+    assert receipt.normalized_package is not None
     normalized = receipt.normalized_package.model_dump(mode="json")
     validator = _normalized_validator(schema_name)
     assert validator.is_valid(normalized)
@@ -376,3 +397,36 @@ def test_saved_result_schemas_reject_normalized_type_mismatch(tmp_path: Path, sc
     with pytest.raises(ValidationError):
         NormalizedPackageV2.model_validate(normalized)
     assert not validator.is_valid(normalized)
+
+
+def _input_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _child_records(request: dict[str, object]) -> list[dict[str, object]]:
+    raw = request["children"]
+    assert isinstance(raw, list)
+    return [_input_mapping(child) for child in raw]
+
+
+def _child_intake(child: dict[str, object]) -> dict[str, object]:
+    return _input_mapping(_input_mapping(child["request"])["intake"])
+
+
+def _child_path(child: dict[str, object]) -> str:
+    path = child["path"]
+    assert isinstance(path, str)
+    return path
+
+
+def _intake_saved_skill(root: Path, context: SkillPackageIntakeContextV2) -> SkillPackageIntakeReceiptV2:
+    result = intake_skill_package(root, context)
+    assert isinstance(result, SkillPackageIntakeReceiptV2)
+    return result
+
+
+def _decision_blockers(result: object) -> tuple[str, ...]:
+    assert isinstance(result, SkillPackageIntakeReceiptV2) and result.decision is not None
+    return result.decision.blocker_codes

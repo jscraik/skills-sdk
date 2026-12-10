@@ -9,11 +9,11 @@ import math
 import multiprocessing
 import socket
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from multiprocessing.process import BaseProcess
 from pathlib import Path
-from typing import Protocol, SupportsFloat, cast
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, cast
 
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
@@ -33,7 +33,7 @@ from skills_sdk.validation.skill_package import SkillValidationPolicy, _scan_fil
 
 _REVIEW_TIMEOUT_SECONDS = 30.0
 _REVIEW_STARTUP_TIMEOUT_SECONDS = 30.0
-_REVIEW_WIRE_LIMIT = CONTENT_REVIEW_ASSESSMENT_MAX_BYTES + 65_536
+_REVIEW_WIRE_LIMIT: int = CONTENT_REVIEW_ASSESSMENT_MAX_BYTES + 65_536
 
 
 class _OversizedReviewerMetadata(ValueError):
@@ -60,7 +60,12 @@ class ContentReviewInput:
 class OfflineContentReviewAdapter(Protocol):
     """Trusted caller-owned offline code; the SDK does not load arbitrary plugins."""
 
-    reviewer: PackageSafetyReviewer
+    if TYPE_CHECKING:
+
+        @property
+        def reviewer(self) -> PackageSafetyReviewer: ...
+    else:
+        reviewer: PackageSafetyReviewer
 
     async def review(self, inputs: ContentReviewInput) -> object: ...
 
@@ -92,7 +97,7 @@ async def _adapter_metadata(
     return reviewer, callback
 
 
-def _send_packet(channel: socket.socket, packet: dict[str, object]) -> None:
+def _send_packet(channel: socket.socket, packet: Mapping[str, object]) -> None:
     payload = json.dumps(packet, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
     if len(payload) > _REVIEW_WIRE_LIMIT:
         replacement: dict[str, object] = {"kind": "blocked", "code": "content_review_output_limit"}

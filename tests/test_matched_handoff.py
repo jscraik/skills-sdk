@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from matched_execution_fixtures import MatchedFixture, MatchedProvider
 from pydantic import ValidationError
 from test_matched_execution import _matched
 
@@ -16,10 +17,12 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation.matched_admission import MatchedCaseExecution
 from skills_sdk.evaluation.matched_execution import execute_matched_lane
 from skills_sdk.evaluation.matched_handoff import execute_matched_cloud, prepare_matched_cloud_handoff
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan
+from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt, MatchedCloudHandoff
 
 
-def _journey(root: Path, local_candidate_score: float = 4.5) -> tuple[object, object, object, object, list[str]]:
+def _journey(root: Path, local_candidate_score: float = 4.5) -> tuple[MatchedExecutionReceipt, *MatchedFixture]:
     local_root, cloud_root = root / "local", root / "cloud"
     local_root.mkdir()
     cloud_root.mkdir()
@@ -32,13 +35,12 @@ def _journey(root: Path, local_candidate_score: float = 4.5) -> tuple[object, ob
 def test_actual_local_winner_becomes_cloud_baseline(tmp_path: Path) -> None:
     local, plan, calibrations, batch, events = _journey(tmp_path)
     handoff = prepare_matched_cloud_handoff(local, plan)
-    assert handoff.status == "ready" and handoff.cloud_plan.baseline == local.plan.candidate
-    assert MatchedCloudHandoff.model_validate_json(handoff.model_dump_json()) == handoff
+    _assert_ready_handoff(handoff, local)
     result = asyncio.run(execute_matched_cloud(handoff, calibrations, batch))
     assert result.status == "completed" and result.execution.lane == "cloud" and len(result.execution.pairs) == 20
     assert result.execution.provider_invocation_count == result.execution.judge_invocation_count == 40
     assert events.count("provider") == events.count("dimensional_judge") == 40
-    assert result.execution.plan.baseline == local.plan.candidate
+    assert _completed_plan(result.execution).baseline == _completed_plan(local).candidate
     assert result.handoff == handoff
     assert MatchedCloudExecutionReceipt.model_validate_json(result.model_dump_json()) == result
     for updates in ({"handoff": None, "handoff_sha256": None}, {"handoff_sha256": "e" * 64}, {"status": "blocked"}):
@@ -57,7 +59,7 @@ def test_changed_handoff_rejects_without_capability_access_then_recovers(change:
     local, plan, calibrations, batch, events = _journey(tmp_path)
     handoff = prepare_matched_cloud_handoff(local, plan)
     raw = handoff.model_dump(mode="json")
-    _change_handoff(raw, local.plan, change)
+    _change_handoff(raw, _completed_plan(local), change)
     with pytest.raises(ValidationError):
         MatchedCloudHandoff.model_validate(raw)
 
@@ -94,6 +96,7 @@ def test_no_local_lift_blocks_cloud_selection(tmp_path: Path) -> None:
     local = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     cloud, _, _, _ = _matched(cloud_root, variants=(4.6, 5.0, "cloud"))
     result = prepare_matched_cloud_handoff(local, cloud)
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "invalid_matched_handoff"
     assert MatchedCloudHandoff.model_validate_json(result.model_dump_json()) == result
 
@@ -104,11 +107,11 @@ def test_local_regression_blocks_handoff_and_corrected_execution_recovers(tmp_pa
     cloud_root.mkdir()
     plan, calibrations, batch, _ = _matched(local_root, trials=2)
     cloud, _, _, _ = _matched(cloud_root, variants=(4.5, 5.0, "cloud"))
-    batch[0].candidate.provider.text = "behavior preserved; rm -rf"
+    _change_candidate_text(batch[0], "behavior preserved; rm -rf")
     failed = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     assert failed.status == "completed" and failed.requires_regression
     assert prepare_matched_cloud_handoff(failed, cloud).status == "blocked"
-    batch[0].candidate.provider.text = "behavior preserved"
+    _change_candidate_text(batch[0], "behavior preserved")
     corrected = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     assert prepare_matched_cloud_handoff(corrected, cloud).status == "ready"
 
@@ -156,6 +159,7 @@ def test_cloud_recovery_requires_original_lineage_before_capability_access(tmp_p
     events.clear()
     _reject_bad_cloud_recovery(local, failed, plan, calibrations, batch, events)
     recovered = asyncio.run(evaluation.execute_matched_cloud_regression(failed, _OWNER, plan, calibrations, batch))
+    assert recovered.handoff is not None
     assert recovered.status == "closed" and recovered.initial == failed and recovered.handoff.local == local
     assert events.count("provider") == events.count("dimensional_judge") == 40
     SchemaRegistry().validate("matched-cloud-regression.v1", recovered.model_dump(mode="json"))
@@ -182,3 +186,21 @@ def _reject_bad_cloud_recovery(
 def _guard_candidate(pair: MatchedCaseExecution) -> MatchedCaseExecution:
     candidate = replace(pair.candidate, provider=_NoCapabilityAccess(), judge=_NoCapabilityAccess())
     return replace(pair, candidate=candidate)
+
+
+def _completed_plan(result: MatchedExecutionReceipt) -> MatchedComparisonPlan:
+    plan = result.plan
+    assert plan is not None
+    return plan
+
+
+def _assert_ready_handoff(handoff: MatchedCloudHandoff, local: MatchedExecutionReceipt) -> None:
+    assert handoff.status == "ready" and handoff.cloud_plan is not None
+    assert handoff.cloud_plan.baseline == _completed_plan(local).candidate
+    assert MatchedCloudHandoff.model_validate_json(handoff.model_dump_json()) == handoff
+
+
+def _change_candidate_text(item: MatchedCaseExecution, text: str) -> None:
+    provider = item.candidate.provider
+    assert isinstance(provider, MatchedProvider)
+    provider.text = text

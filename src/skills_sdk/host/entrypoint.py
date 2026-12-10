@@ -7,7 +7,7 @@ import os
 import stat
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -423,7 +423,7 @@ def _finish_displaced_entry(publication: _Publication, displaced: CapturedFile) 
 
 
 @contextmanager
-def _held_entrypoint_lock(target_parent: int, target_name: str) -> Iterator[None]:
+def _held_entrypoint_lock(target_parent: int, target_name: str) -> Generator[None]:
     lock_parent = _validated_lock_root()
     try:
         with _locked_file(lock_parent, _lock_name(target_parent, target_name)):

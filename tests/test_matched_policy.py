@@ -10,6 +10,7 @@ from skills_sdk.models.matched_policy import (
     MatchedSelectionPolicy,
     build_matched_lane_summary,
 )
+from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 
 def _policy(**changes: object) -> MatchedSelectionPolicy:
@@ -56,7 +57,9 @@ def test_insufficient_or_unstable_case_is_inconclusive(kind: str) -> None:
         observations[0] = ("case-0", (0.2, 0.2), (True, False))
     else:
         observations[0] = ("case-0", (-0.1, 0.5), (True, True))
-    result = build_matched_lane_summary(tuple(observations), policy=_policy(), minimum_normalized_delta=0.1)
+    result = _invoke_untyped_fixture(
+        build_matched_lane_summary, tuple(observations), policy=_policy(), minimum_normalized_delta=0.1
+    )
     assert result.decision == "inconclusive"
     assert _summary().decision == "candidate"
 
@@ -65,7 +68,9 @@ def test_range_boundary_and_equal_case_weight() -> None:
     observations = list(_observations())
     observations[0] = ("case-0", (0.1, 0.3), (True, True))
     observations[1] = ("case-1", (0.2,) * 4, (True,) * 4)
-    result = build_matched_lane_summary(tuple(observations), policy=_policy(), minimum_normalized_delta=0.1)
+    result = _invoke_untyped_fixture(
+        build_matched_lane_summary, tuple(observations), policy=_policy(), minimum_normalized_delta=0.1
+    )
     assert result.mean_delta == 0.2 and result.cases[0].delta_range == 0.2
     assert result.decision == "candidate"
 
@@ -110,7 +115,11 @@ def test_forged_lane_summary_rejects_and_recovers(field: str, value: object, for
     forged = (
         raw
         if form == "raw"
-        else (good.model_copy(update={field: value}) if form == "copy" else MatchedLaneSummary.model_construct(**raw))
+        else (
+            good.model_copy(update={field: value})
+            if form == "copy"
+            else MatchedLaneSummary.model_construct(None, **raw)
+        )
     )
     with pytest.raises(ValueError):
         MatchedLaneSummary.model_validate(forged)
@@ -130,10 +139,11 @@ def test_forged_nested_case_rejects(field: str, value: object) -> None:
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 1.1, True, "0.2"])
 def test_builder_rejects_bad_delta_values(value: object) -> None:
-    observations = list(_observations())
-    observations[0] = ("case-0", (value, value), (True, True))
+    observations = (("case-0", (value, value), (True, True)), *_observations()[1:])
     with pytest.raises(ValueError):
-        build_matched_lane_summary(tuple(observations), policy=_policy(), minimum_normalized_delta=0.1)
+        _invoke_untyped_fixture(
+            build_matched_lane_summary, tuple(observations), policy=_policy(), minimum_normalized_delta=0.1
+        )
 
 
 @pytest.mark.parametrize("kind", ["empty", "nine", "eleven", "duplicate", "oversize", "mismatched", "padded"])
@@ -141,7 +151,9 @@ def test_observation_closure_and_work_bounds(kind: str) -> None:
     observations = list(_observations())
     _alter_observations(observations, kind)
     with pytest.raises(ValueError):
-        build_matched_lane_summary(tuple(observations), policy=_policy(), minimum_normalized_delta=0.1)
+        _invoke_untyped_fixture(
+            build_matched_lane_summary, tuple(observations), policy=_policy(), minimum_normalized_delta=0.1
+        )
 
 
 def _alter_observations(observations: list, kind: str) -> None:

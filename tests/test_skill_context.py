@@ -18,21 +18,26 @@ from skills_sdk.evaluation.live_selected_case import execute_selected_case_with_
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, load_selected_case
 from skills_sdk.evaluation.skill_context import prepare_selected_case_context
-from skills_sdk.providers import ProviderAdapterComplete
+from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 
 
 class ContextProvider(_Provider):
-    async def complete(self, request: object, input_payload: object) -> ProviderAdapterComplete:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
         assert request.input_sha256 == canonical_json_sha256(input_payload)
-        documents = input_payload["skill_context"]["documents"]
-        assert [item["path"].casefold() for item in documents] == ["skill.md", "references/guide.md"]
-        assert "Follow the captured reference." in documents[1]["text"]
+        documents = _context_documents(input_payload)
+        paths = [_document_text(item, "path").casefold() for item in documents]
+        assert paths == ["skill.md", "references/guide.md"]
+        assert "Follow the captured reference." in _document_text(documents[1], "text")
         assert "acceptance" not in str(input_payload)
         self.events.append("context_provider")
         return ProviderAdapterComplete(text=self.text, evidence_refs=("evidence/provider-result.json",))
 
 
-def _context(root: Path, reference_path: str = "references/guide.md") -> tuple[object, object, object, list[str]]:
+def _context(
+    root: Path, reference_path: str = "references/guide.md"
+) -> tuple[SelectedCaseDefinition, JsonValue, ProviderExecutionRequest, list[str]]:
     definition, _, _, events = _setup(root)
     (definition._package_root / reference_path).write_text("Follow the captured reference.\n", encoding="utf-8")
     definition = _reload_definition(definition._package_root)
@@ -44,16 +49,17 @@ def _reload_definition(root: Path) -> SelectedCaseDefinition:
     return load_selected_case(root, source_revision=REVISION, case_id="happy-diff", mode="release")
 
 
-def _run(definition: object, payload: object, request: object, events: list[str], safety: object = None) -> object:
-    return asyncio.run(
-        execute_selected_case_with_judge(
-            definition,
-            request,
-            SelectedCaseExecutionInput(payload, _safety_for(definition, request) if safety is None else safety),
-            ContextProvider(request, events),
-            _Judge(request.provider, events),
-        )
-    )
+def _run(
+    definition: SelectedCaseDefinition,
+    payload: JsonValue,
+    request: ProviderExecutionRequest,
+    events: list[str],
+    safety: object = None,
+) -> EvaluationReceiptV2:
+    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request) if safety is None else safety)
+    provider = ContextProvider(request, events)
+    judge = _Judge(request.provider, events)
+    return asyncio.run(execute_selected_case_with_judge(definition, request, inputs, provider, judge))
 
 
 def test_actual_context_is_sent_and_digest_bound(tmp_path: Path) -> None:
@@ -112,7 +118,7 @@ def _append_hidden_document(payload: Any, path: str, hidden: Path) -> Any:
 def test_uppercase_safe_markdown_is_sent_to_provider(tmp_path: Path) -> None:
     """Safe Markdown selection is case-insensitive without normalising its bound path."""
     definition, payload, request, events = _context(tmp_path, "references/guide.MD")
-    assert payload["skill_context"]["documents"][1]["path"] == "references/guide.MD"
+    assert _document_text(_context_documents(payload)[1], "path") == "references/guide.MD"
     assert _run(definition, payload, request, events).status == "pass"
 
 
@@ -127,14 +133,11 @@ def test_uppercase_safe_markdown_is_sent_to_provider(tmp_path: Path) -> None:
     ],
 )
 def test_forged_context_rejects_before_callbacks_and_recovers(
-    tmp_path: Path, path: tuple[str | int, ...], value: object
+    tmp_path: Path, path: tuple[str | int, ...], value: JsonValue
 ) -> None:
     definition, payload, request, events = _context(tmp_path)
     forged = deepcopy(payload)
-    field = forged
-    for key in path[:-1]:
-        field = field[key]
-    field[path[-1]] = value
+    _replace_json_value(forged, path, value)
     altered = request.model_copy(update={"input_sha256": canonical_json_sha256(forged)})
     assert _run(definition, forged, altered, events).status == "blocked" and not events
     assert _run(definition, payload, request, events).status == "pass"
@@ -152,25 +155,37 @@ class _UnavailableCapabilities:
         raise AssertionError(f"adapter capability accessed before context rejection: {name}")
 
 
+class _UnavailableProvider(_UnavailableCapabilities, _Provider):
+    pass
+
+
+class _UnavailableJudge(_UnavailableCapabilities, _Judge):
+    pass
+
+
 def test_forged_context_never_accesses_adapter_properties(tmp_path: Path) -> None:
     definition, payload, request, _ = _context(tmp_path)
     safety = _safety_for(definition, request)
     forged = deepcopy(payload)
-    forged["skill_context"]["documents"][0]["text"] = "Invented variant."
+    document = _context_documents(forged)[0]
+    assert isinstance(document, dict)
+    document["text"] = "Invented variant."
     request = request.model_copy(update={"input_sha256": canonical_json_sha256(forged)})
 
     receipt = _run_without_adapter_access(definition, request, forged, safety)
     assert receipt.status == "blocked"
 
 
-def _run_without_adapter_access(definition: Any, request: Any, forged: Any, safety: Any) -> Any:
+def _run_without_adapter_access(
+    definition: SelectedCaseDefinition, request: ProviderExecutionRequest, forged: JsonValue, safety: object
+) -> EvaluationReceiptV2:
     return asyncio.run(
         execute_selected_case_with_judge(
             definition,
             request,
             SelectedCaseExecutionInput(forged, safety),
-            _UnavailableCapabilities(),
-            _UnavailableCapabilities(),
+            _UnavailableProvider(request, []),
+            _UnavailableJudge(request.provider, []),
         )
     )
 
@@ -199,3 +214,36 @@ def _assert_changed_bytes_recover(
         prepare_selected_case_context(definition, ("references/guide.md",))
     path.write_text(original, encoding="utf-8")
     assert prepare_selected_case_context(definition, ("references/guide.md",)) == payload
+
+
+def _context_documents(payload: object) -> list[object]:
+    assert isinstance(payload, dict)
+    context = payload["skill_context"]
+    assert isinstance(context, dict)
+    documents = context["documents"]
+    assert isinstance(documents, list)
+    return documents
+
+
+def _document_text(document: object, field: str) -> str:
+    assert isinstance(document, dict)
+    text = document[field]
+    assert isinstance(text, str)
+    return text
+
+
+def _replace_json_value(payload: JsonValue, path: tuple[str | int, ...], value: JsonValue) -> None:
+    for key in path[:-1]:
+        if isinstance(key, int):
+            assert isinstance(payload, list)
+            payload = payload[key]
+        else:
+            assert isinstance(payload, dict)
+            payload = payload[key]
+    leaf = path[-1]
+    if isinstance(leaf, int):
+        assert isinstance(payload, list)
+        payload[leaf] = value
+    else:
+        assert isinstance(payload, dict)
+        payload[leaf] = value

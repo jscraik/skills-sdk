@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from test_matched_calibration import _dimensions
@@ -19,9 +19,13 @@ from skills_sdk.cli.main import main
 from skills_sdk.cli.matched_offline import _FixtureProvider
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.evaluation.matched_admission import MatchedCaseExecution, MatchedVariantExecution
+from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedVariantJudgment
+from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, ProviderCallOutcome, execute_provider_call
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping
 
 
 @pytest.mark.parametrize("provider_mode", ["complete", "stream"])
@@ -29,7 +33,7 @@ from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, ProviderCallOutco
     "text", ["", "a" * 16_385, "\U0001f642" * 4_097], ids=["empty", "ascii-chunks", "unicode-chunks"]
 )
 def test_offline_provider_preserves_output_evidence_and_cleanup(
-    provider_mode: str, text: str, monkeypatch: pytest.MonkeyPatch
+    provider_mode: Literal["complete", "stream"], text: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def wrong_mode(*args: object) -> object:
         raise AssertionError("the descriptor selected the other provider protocol")
@@ -42,7 +46,9 @@ def test_offline_provider_preserves_output_evidence_and_cleanup(
         assert result.public_result.max_inflight_pulls == 1
 
 
-def _assert_offline_provider_evidence(result: ProviderCallOutcome, provider_mode: str, text: str) -> None:
+def _assert_offline_provider_evidence(
+    result: ProviderCallOutcome, provider_mode: Literal["complete", "stream"], text: str
+) -> None:
     assert result.complete_text == text
     public = result.public_result
     assert public.status == "completed" and public.mode == provider_mode
@@ -53,14 +59,14 @@ def _assert_offline_provider_evidence(result: ProviderCallOutcome, provider_mode
 
 
 @pytest.mark.parametrize("provider_mode", ["complete", "stream"])
-def test_offline_provider_output_limit_rejects_then_recovers(provider_mode: str) -> None:
+def test_offline_provider_output_limit_rejects_then_recovers(provider_mode: Literal["complete", "stream"]) -> None:
     oversized = "a" * (DEFAULT_PROVIDER_CALL_LIMITS.output_bytes + 1)
     with pytest.raises(ContractError, match=r"^provider_output_too_large:"):
         _offline_call(provider_mode, oversized)
     _assert_offline_provider_evidence(_offline_call(provider_mode, "recovered"), provider_mode, "recovered")
 
 
-def _offline_call(provider_mode: str, text: str) -> ProviderCallOutcome:
+def _offline_call(provider_mode: Literal["complete", "stream"], text: str) -> ProviderCallOutcome:
     request = _provider_request()
     adapter = _FixtureProvider(
         TextProviderAdapterDescriptor(provider=request.provider, mode=provider_mode),
@@ -78,7 +84,7 @@ def test_offline_trial_allocation_rejects_unbounded_fixture_settings(
 
     plan, _calibrations, batch, _events = _matched(tmp_path)
     payload = _variant(batch[0].baseline, plan.rubric)
-    payload["provider"]["parameters"]["trial_count"] = 10**9
+    _fixture_mapping(_fixture_mapping(payload["provider"])["parameters"])["trial_count"] = 10**9
 
     def unexpected_adapter(*args: object, **kwargs: object) -> object:
         raise AssertionError("unbounded trial input reached adapter allocation")
@@ -88,20 +94,21 @@ def test_offline_trial_allocation_rejects_unbounded_fixture_settings(
         matched_offline._variant(payload, matched=True)
 
 
-def _variant(item: object, rubric: object, provider_mode: str | None = None) -> dict[str, object]:
+def _variant(
+    item: MatchedVariantExecution | CalibrationProbeExecution, rubric: object, provider_mode: str | None = None
+) -> dict[str, object]:
+    safety = _fixture_instance(item.inputs.safety_evidence, PreExecutionSafetyEvidence)
     result = {
         "package_root": str(item.definition._package_root),
         "source_revision": item.request.candidate.source_revision,
         "case_id": item.request.case_id,
         "request": item.request.model_dump(mode="json"),
         "input_payload": item.inputs.payload,
-        "safety_evidence": item.inputs.safety_evidence.model_dump(mode="json"),
-        "provider": _provider_payload(item, provider_mode),
-        "judge": _judge_payload(item, rubric),
+        "safety_evidence": safety.model_dump(mode="json"),
     }
-    if getattr(item, "plugin_context", None) is not None:
+    if isinstance(item, MatchedVariantExecution) and item.plugin_context is not None:
         result["plugin_context"] = _context_payload(item.plugin_context)
-    return result
+    return dict(result, provider=_provider_payload(item, provider_mode), judge=_judge_payload(item, rubric))
 
 
 def _provider_payload(item: Any, provider_mode: str | None) -> dict[str, Any]:
@@ -255,7 +262,9 @@ def _run(command: str, payload: object, root: Path, capsys: pytest.CaptureFixtur
     return json.loads(capsys.readouterr().out)
 
 
-def _pairs(batch: tuple[object, ...], rubric: object, provider_mode: str | None = None) -> list[dict[str, object]]:
+def _pairs(
+    batch: tuple[MatchedCaseExecution, ...], rubric: object, provider_mode: str | None = None
+) -> list[dict[str, object]]:
     return [
         {
             "baseline": _variant(item.baseline, rubric, provider_mode),

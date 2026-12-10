@@ -22,6 +22,12 @@ from skills_sdk.models.intake import (
 )
 from skills_sdk.models.package import ArchiveSourceProvenance, ArchiveSourceSnapshot, SavedReleaseSnapshot
 from skills_sdk.models.plugin_quality import PluginQualityRequestV2, PluginQualityRequestV3, PluginQualityResultV3
+from tests.installed_observed_calibration_smoke import (
+    _fixture_instance,
+    _fixture_list,
+    _fixture_mapping,
+    _fixture_present,
+)
 
 _ARCHIVE_FIELDS = {
     "mode": ("root_mode_manifest_sha256", "b" * 64),
@@ -55,8 +61,11 @@ def _assert_archive_quality_result(result: PluginQualityResultV3) -> SkillPackag
     assert result.children[0].schema_version == "local-check/v4"
     intake = result.children[0].stages[0].receipt
     assert intake.schema_version == "skill-package-intake/v3"
-    assert intake.source.source_kind == "archive"
-    assert intake.source.provenance.snapshot.upstream_release is None
+    assert intake.source is not None and intake.source.source_kind == "archive"
+    provenance = _fixture_instance(intake.source.provenance, ArchiveSourceProvenance)
+    snapshot = _fixture_instance(provenance.snapshot, ArchiveSourceSnapshot)
+    assert snapshot.upstream_release is None
+    assert intake.normalized_package is not None
     assert intake.normalized_package.schema_version == "normalized-package/v3"
     assert result.release_ready is result.execution_authorized is result.evaluation_executed is False
     assert result.mutation_performed is False
@@ -89,12 +98,16 @@ def _change_archive_snapshot(snapshot: dict[str, Any], source: dict[str, Any], d
 
 
 def _assert_stale_archive_intake(result: SkillPackageIntakeReceiptV3) -> None:
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "saved_source_candidate_mismatch"
     assert result.schema_version == "skill-package-intake/v3"
     (finding,) = result.validation.findings
+    assert result.blocker is not None
     assert finding.code == result.blocker.code
+    assert result.blocker is not None
     assert finding.message == result.blocker.message
     assert "archive" in finding.message.lower() and "saved-release" not in finding.message.lower()
+    assert result.decision is not None
     assert "saved_source_candidate_mismatch" in result.decision.blocker_codes
     assert result.source is None and result.normalized_package is None
     SchemaRegistry().validate("skill-package-intake.v3", result.model_dump(mode="json"))
@@ -110,10 +123,10 @@ def _assert_restored_archive_intake(result: SkillPackageIntakeReceiptV3, context
 def archive_request(root: Path) -> tuple[Path, dict, dict, dict]:
     """Use synthetic admissions only for plumbing tests, never the actual release."""
     plugin, request, assessments, presentation = saved_request(root)
-    snapshot = _archive_snapshot(request["source_snapshot"])
+    snapshot = _archive_snapshot(_fixture_mapping(request["source_snapshot"]))
     request.update(schema_version="plugin-quality-request/v3", source_snapshot=snapshot)
-    for child in request["children"]:
-        _bind_archive_child(child["request"], snapshot)
+    for child in map(_fixture_mapping, _fixture_list(request["children"])):
+        _bind_archive_child(_fixture_mapping(child["request"]), snapshot)
     return plugin, request, assessments, presentation
 
 
@@ -126,7 +139,7 @@ def test_archive_handoff_runs_existing_quality_and_preserves_unknown_origin(tmp_
     )
 
     assert result.status == "local_checks_passed", result.model_dump_json()
-    intake = _assert_archive_quality_result(result)
+    intake = _assert_archive_quality_result(_fixture_instance(result, PluginQualityResultV3))
     _assert_schema_valid("plugin-quality.v3", result.model_dump(mode="json"))
     _assert_schema_valid("plugin-quality-request.v3", selected.model_dump(mode="json"))
     _assert_schema_valid("skill-package-intake.v3", intake.model_dump(mode="json"))
@@ -141,7 +154,8 @@ def test_archive_owner_assertions_do_not_promote_missing_checks(tmp_path: Path, 
     assert result.status == "blocked"
     child = result.children[0]
     assert child.blocked_stage == "intake" and len(child.stages) == 1
-    assert child.stages[0].receipt.decision.checks.model_dump()[check] is False
+    intake = _fixture_instance(child.stages[0].receipt, SkillPackageIntakeReceiptV3)
+    assert _fixture_present(intake.decision).checks.model_dump()[check] is False
     assert result.presentation is None and result.final_capture is None
     assert result.execution_authorized is result.release_ready is False
 
@@ -175,7 +189,7 @@ def test_archive_substitution_or_malformed_binding_stops_before_children(tmp_pat
     result = asyncio.run(check_plugin_quality(plugin, request))
     assert result.status == "blocked"
     assert result.children == ()
-    assert result.blocker.code in {"plugin_quality_request_invalid", "plugin_quality_root_mismatch"}
+    assert _fixture_present(result.blocker).code in {"plugin_quality_request_invalid", "plugin_quality_root_mismatch"}
     assert result.execution_authorized is result.release_ready is False
 
 
@@ -187,11 +201,12 @@ def test_archive_source_recapture_rejects_drift_and_restoration_recovers(tmp_pat
     target = plugin / child["path"] / "SKILL.md"
     original = target.read_bytes()
     target.write_bytes(original + b"\nchanged\n")
-    _assert_stale_archive_intake(intake_skill_package(target.parent, context))
+    stale = intake_skill_package(target.parent, context)
+    _assert_stale_archive_intake(_fixture_instance(stale, SkillPackageIntakeReceiptV3))
 
     target.write_bytes(original)
     restored = intake_skill_package(target.parent, context)
-    _assert_restored_archive_intake(restored, context)
+    _assert_restored_archive_intake(_fixture_instance(restored, SkillPackageIntakeReceiptV3), context)
 
 
 def test_archive_provenance_rejects_sibling_path_at_every_semantic_boundary(tmp_path: Path) -> None:

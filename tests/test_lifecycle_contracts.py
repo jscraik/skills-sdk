@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from scripts.package_safety_schema import MACHINE_PATH_SCHEMA_PATTERN, PUBLIC_TEXT_CREDENTIAL_SCHEMA_PATTERN
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
@@ -173,7 +173,7 @@ def test_receipt_ids_reject_credential_shapes_across_boundaries(
     assert list(Draft202012Validator(SchemaRegistry().load(schema_name)).iter_errors(payload))
 
 
-def _receipt_id_case(model_name: str, field: str, unsafe_value: str) -> tuple[type, dict[str, Any]]:
+def _receipt_id_case(model_name: str, field: str, unsafe_value: str) -> tuple[type[BaseModel], dict[str, Any]]:
     if model_name == "runtime-lock":
         entry = _entry().model_dump(mode="json")
         entry[field] = unsafe_value
@@ -184,7 +184,7 @@ def _receipt_id_case(model_name: str, field: str, unsafe_value: str) -> tuple[ty
     return InstallPlan, payload
 
 
-def _reject_model_and_registry(model: type, schema: str, payload: dict[str, Any], message: str) -> None:
+def _reject_model_and_registry(model: type[BaseModel], schema: str, payload: dict[str, Any], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         model.model_validate(payload)
     with pytest.raises(ContractError, match="contract_validation_failed"):

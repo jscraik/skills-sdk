@@ -220,7 +220,8 @@ def _compiled_configuration(
     data = tomllib.loads(source.profile_bytes.decode("utf-8"))
     providers = _compilation_providers(source, data)
     model = _compilation_model(source, binding)
-    parameters = lane.generator_parameters if role == "generator" else lane.judge_parameters
+    judge = cast(ScorerJudgeParameters, lane.judge_parameters)
+    parameters = lane.generator_parameters if role == "generator" else judge
     provider = cast(str, data["model_provider"])
     transport = _ProfileTransport(provider, providers[provider])
     configuration = _invocation_configuration(binding.native_model, transport, model, parameters)

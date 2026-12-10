@@ -18,6 +18,7 @@ from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope, MatchedPluginScope
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
 from skills_sdk.validation import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 
 def _capture(root: Path, count: int, revision: str) -> dict[str, object]:
@@ -120,8 +121,8 @@ def test_complete_plugin_scope_accepts_bound_one_two_nine_children(tmp_path: Pat
 def test_capacity_limitation_is_named_not_complete_coverage(tmp_path: Path, count: int) -> None:
     raw = _fixture(tmp_path, count)
     if count == 10:
-        raw["cases"][-1]["selected_skill_paths"] = ["skills/skill-0", "skills/skill-9"]
-    with pytest.raises(ValueError, match="matched_plugin_capacity") as rejected:
+        _fixture_mapping(_fixture_list(raw["cases"])[-1])["selected_skill_paths"] = ["skills/skill-0", "skills/skill-9"]
+    with pytest.raises(ValidationError, match="matched_plugin_capacity") as rejected:
         MatchedPluginScope.model_validate(raw)
     assert rejected.value.errors()[0]["type"] == "matched_plugin_capacity"
 
@@ -223,10 +224,10 @@ def _forged_model(good: BaseModel, bad: dict[str, Any], form: str) -> object:
 
 def test_case_order_is_retained_for_plan_join_not_silently_sorted(tmp_path: Path) -> None:
     raw = _fixture(tmp_path)
-    raw["cases"] = list(reversed(raw["cases"]))
+    raw["cases"] = list(reversed(_fixture_list(raw["cases"])))
     scope = MatchedPluginScope.model_validate(raw)
     assert scope.cases[0].case_id == "case-9"
-    raw["cases"].pop()
+    _fixture_list(raw["cases"]).pop()
     with pytest.raises(ValueError):
         MatchedPluginScope.model_validate(raw)
 
@@ -234,14 +235,16 @@ def test_case_order_is_retained_for_plan_join_not_silently_sorted(tmp_path: Path
 def test_schema_rejects_malformed_mode_and_missing_cases(tmp_path: Path) -> None:
     raw = _fixture(tmp_path)
     validator = Draft202012Validator(MatchedPluginScope.model_json_schema())
-    raw["baseline"]["files"][0]["permission_mode"] = True
+    _fixture_mapping(_fixture_list(_fixture_mapping(raw["baseline"])["files"])[0])["permission_mode"] = True
     assert list(validator.iter_errors(raw))
 
 
 @pytest.mark.parametrize("field", ["driver_skill_path", "selected_skill_paths"])
 def test_raw_paths_cannot_be_trimmed_before_binding(tmp_path: Path, field: str) -> None:
     raw = _fixture(tmp_path)
-    raw["cases"][0][field] = " skills/skill-0 " if field == "driver_skill_path" else [" skills/skill-0 "]
+    _fixture_mapping(_fixture_list(raw["cases"])[0])[field] = (
+        " skills/skill-0 " if field == "driver_skill_path" else [" skills/skill-0 "]
+    )
     with pytest.raises(ValueError):
         MatchedPluginScope.model_validate(raw)
 
@@ -306,7 +309,8 @@ def _identical_scope(raw: dict[str, object]) -> dict[str, object]:
     changed = deepcopy(raw)
     changed["candidate"] = deepcopy(changed["baseline"])
     changed["candidate_coverage"] = deepcopy(changed["baseline_coverage"])
-    for case in changed["cases"]:
+    for item in _fixture_list(changed["cases"]):
+        case = _fixture_mapping(item)
         case["candidate_scorer"] = deepcopy(case["baseline_scorer"])
     return changed
 
@@ -356,8 +360,13 @@ def test_same_package_distinct_revision_or_content_remains_accepted(tmp_path: Pa
         _recapture_modified_variant(tmp_path, raw, difference)
     good = MatchedPluginScope.model_validate(raw)
     left, right = good.baseline.candidate, good.candidate.candidate
+    assert left is not None
+    assert right is not None
     assert left.package_id == right.package_id and left != right
+    assert left is not None
+    assert right is not None
     assert (left.source_revision != right.source_revision) is (difference != "content")
+    assert left is not None
     assert (left.content_sha256 != right.content_sha256) is (difference != "revision")
     assert MatchedPluginScope.model_validate_json(good.model_dump_json()) == good
 

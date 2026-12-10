@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -34,7 +35,6 @@ from tests.test_runtime_execution_evidence import (
     _observation_chain,
     _observation_schemas,
     _outcome,
-    _outcome_payload,
     _plan,
     _removal_entry,
     _rollback_journal,
@@ -174,7 +174,7 @@ def test_direct_draft_rejects_incomplete_success_states(schema_name: str, payloa
     if schema_name == "installation-result.v1":
         complete = installation.model_dump(mode="json")
     else:
-        complete = RuntimeOutcomeReceipt(**_outcome_payload(plan, activation)).model_dump(mode="json")
+        complete = _outcome(plan, activation).model_dump(mode="json")
     complete.update(payload)
 
     validator = Draft202012Validator(SchemaRegistry().load(schema_name), format_checker=FormatChecker())
@@ -222,7 +222,7 @@ def test_installation_revalidates_forged_nested_blocker() -> None:
 def test_runtime_receipt_families_require_lane_at_every_public_boundary() -> None:
     plan = _plan()
     installation, discovery, activation = _observation_chain(plan)
-    outcome = RuntimeOutcomeReceipt(**_outcome_payload(plan, activation))
+    outcome = _outcome(plan, activation)
     journal = _rollback_journal(plan, installation, (_removal_entry(),))
     rollback = _successful_rollback(plan, journal)
     receipts = _observation_schemas(installation, discovery, activation, outcome)
@@ -236,7 +236,7 @@ def test_runtime_outcome_optional_refs_are_all_or_none() -> None:
     plan = _plan()
     _, _, activation = _observation_chain(plan)
     with pytest.raises(ValidationError, match="provider result reference"):
-        RuntimeOutcomeReceipt(**_outcome_payload(plan, activation), provider_result_id="provider-result-1234")
+        _outcome(plan, activation, provider_result_id="provider-result-1234")
 
 
 def test_every_downstream_hop_binds_package_version() -> None:
@@ -320,3 +320,9 @@ def test_runtime_evidence_revalidates_external_nested_models(field: str, forged:
 
     with pytest.raises(ValidationError):
         InstallationResult.model_validate(payload)
+
+
+def test_runtime_evidence_accepts_native_aware_datetime() -> None:
+    payload = _installation(_plan()).model_dump(mode="json")
+    payload["observed_at"] = datetime(2026, 9, 2, 9, tzinfo=UTC)
+    assert InstallationResult.model_validate(payload).observed_at == payload["observed_at"]

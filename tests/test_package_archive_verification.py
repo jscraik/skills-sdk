@@ -114,8 +114,19 @@ def _write_duplicate_manifest(path: Path) -> None:
         archive.writestr("package-manifest.json", "{}")
 
 
-def _blocker_code(path: Path, **kwargs: object) -> str:
-    result = verify_package_archive(path, **kwargs)
+def _blocker_code(
+    path: Path,
+    *,
+    policy: PackageArchiveVerificationPolicy | None = None,
+    expected_archive_sha256: str | None = None,
+    expected_package_receipt: PackageReceiptV2 | None = None,
+) -> str:
+    result = verify_package_archive(
+        path,
+        policy=policy,
+        expected_archive_sha256=expected_archive_sha256,
+        expected_package_receipt=expected_package_receipt,
+    )
     assert result.blocker is not None
     return result.blocker.code
 
@@ -311,15 +322,18 @@ def test_snapshot_io_failure_is_typed_and_closes_descriptor(
 
 def _track_open_descriptors(patch: pytest.MonkeyPatch, descriptors: list[int]) -> None:
     """Collect root and archive descriptors opened by the production reader."""
-    original_open = os.open
+    tracked_open = _tracking_open(os.open, descriptors)
+    patch.setattr(archive_verification.os, "open", tracked_open)
+    patch.setattr(archive_verification.os, "supports_dir_fd", {*os.supports_dir_fd, tracked_open})
 
-    def tracked_open(*args: object, **kwargs: object) -> int:
-        descriptor = original_open(*args, **kwargs)
+
+def _tracking_open[**P](open_file: Callable[P, int], descriptors: list[int]) -> Callable[P, int]:
+    def tracked(*args: P.args, **kwargs: P.kwargs) -> int:
+        descriptor = open_file(*args, **kwargs)
         descriptors.append(descriptor)
         return descriptor
 
-    patch.setattr(archive_verification.os, "open", tracked_open)
-    patch.setattr(archive_verification.os, "supports_dir_fd", {*os.supports_dir_fd, tracked_open})
+    return tracked
 
 
 def _inject_snapshot_failure(patch: pytest.MonkeyPatch, stage: str) -> None:

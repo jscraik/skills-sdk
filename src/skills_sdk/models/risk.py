@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Set
 from enum import StrEnum
 from typing import Literal
 
@@ -159,19 +160,19 @@ class SecurityScreeningResult(_ContractModel):
                 _require_blocking_screen(severities)
 
 
-def _require_passing_screen(severities: set[str]) -> None:
+def _require_passing_screen(severities: Set[str]) -> None:
     if severities - {"info"}:
         raise ValueError("pass screening cannot contain warning or blocker findings")
 
 
-def _require_reviewable_screen(severities: set[str]) -> None:
+def _require_reviewable_screen(severities: Set[str]) -> None:
     if "blocker" in severities:
         raise ValueError("needs_review screening cannot contain a blocker finding")
     if "warning" not in severities:
         raise ValueError("needs_review screening requires a warning finding")
 
 
-def _require_blocking_screen(severities: set[str]) -> None:
+def _require_blocking_screen(severities: Set[str]) -> None:
     if "blocker" not in severities:
         raise ValueError("blocked screening requires a blocker finding")
 

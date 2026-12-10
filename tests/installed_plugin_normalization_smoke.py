@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
+from installed_observed_calibration_smoke import _fixture_mapping, _fixture_present
 from installed_plugin_normalization_limits import (
     verify_capture_limit,
     verify_normalization_alias,
@@ -230,12 +231,12 @@ def _check_oversized_metadata(
     invalid: dict[str, str],
 ) -> None:
     """Reject a canonical manifest one byte over the limit before a destination exists."""
-    _assert_model_rejects(PluginNormalizationMetadata, invalid, "metadata model admitted an oversized manifest")
+    _assert_model_rejects(PluginNormalizationMetadata, dict(invalid), "metadata model admitted an oversized manifest")
     schema = "plugin-normalization-metadata.v1"
-    _assert_schema_rejects(schema, invalid, "installed metadata registry admitted an oversized manifest")
+    _assert_schema_rejects(schema, dict(invalid), "installed metadata registry admitted an oversized manifest")
     destination = root / "invalid-budget-plugin"
     rejected = normalize_standalone_skill_package(source, destination, context, metadata.model_copy(update=invalid))
-    assert rejected.status == "blocked" and rejected.blocker.code == "plugin_metadata_invalid"
+    assert rejected.status == "blocked" and _fixture_present(rejected.blocker).code == "plugin_metadata_invalid"
     assert not rejected.candidate_created and not destination.exists()
 
 
@@ -258,6 +259,7 @@ def _extra_output_payload(
 ) -> dict[str, object]:
     """Bind a genuine validation receipt for an extra root file into the prepared payload."""
     (destination / "extra.md").write_text("Not normalization output.\n", encoding="utf-8")
+    assert prepared.plugin_validation is not None
     validation = validate_plugin_package(
         destination, source_revision=context.source_revision, policy=prepared.plugin_validation.policy
     )
@@ -277,7 +279,8 @@ def verify_standalone_normalization(root: Path) -> None:
     cli_receipt = _check_cli_receipt(command, root, source, foreign_validation)
     _verify_normalization_metadata_budget(root, source, context)
     _verify_normalization_output_closure(root, source, context)
-    verify_capture_limit(command, source, root, cli_receipt["source_intake"]["candidate"])
+    candidate = _fixture_mapping(_fixture_mapping(cli_receipt["source_intake"])["candidate"])
+    verify_capture_limit(command, source, root, candidate)
     verify_normalization_loop(command, root)
     verify_normalization_file_capacity(command, root, source)
     verify_normalization_alias(command, root, source)

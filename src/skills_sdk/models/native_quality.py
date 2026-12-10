@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import ClassVar, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from skills_sdk.models.inventory import NonEmptyText
+from skills_sdk.models.inventory import NonEmptyText, _literal_field, _model_field
 from skills_sdk.models.native_judge import CodexNativeJudgeParameters
 from skills_sdk.models.observed_calibration import (
     NativeCalibrationPlan,
@@ -21,8 +21,19 @@ from skills_sdk.models.quality_workflow import (
     LocalCheckResultV2,
     LocalQualityStage,
     QualityStageReceipt,
+    _LocalCheckRequestV2Versions,
+    _LocalCheckResultV2Versions,
+    _revalidate_quality_input,
+    _revalidate_quality_result_input,
 )
-from skills_sdk.models.scorer_quality import ScorerCalibrationMetrics, ScorerCalibrationReceipt, ScorerQualityReceipt
+from skills_sdk.models.scorer_quality import (
+    ScorerCalibrationMetrics,
+    ScorerCalibrationReceipt,
+    ScorerQualityReceipt,
+    _JudgeParameters,
+    _ScorerCalibrationReceiptVersions,
+    _ScorerQualityReceiptVersions,
+)
 
 _PROOF_FLAGS = (
     "mutation_performed",
@@ -102,7 +113,7 @@ def _require_native_type(item: object) -> None:
 def _native_quality_input(value: object) -> object:
     """Reject native subclasses before shared quality normalization loses their class."""
     _NativeInputAudit([value]).inspect()
-    return LocalCheckRequestV2.inputs_are_revalidated(value)
+    return _revalidate_quality_input(value)
 
 
 def native_calibration_matrix(observation: NativeCalibrationReceipt) -> ScorerCalibrationMetrics:
@@ -117,9 +128,11 @@ def native_calibration_matrix(observation: NativeCalibrationReceipt) -> ScorerCa
 class NativeScorerQualityReceipt(ScorerQualityReceipt):
     """Native declaration assessment; no numeric temperature is invented."""
 
-    schema_version: Literal["native-scorer-quality/v1"] = "native-scorer-quality/v1"
+    schema_version: Annotated[_ScorerQualityReceiptVersions, _literal_field("native-scorer-quality/v1")] = (
+        "native-scorer-quality/v1"
+    )
     model_config = ConfigDict(revalidate_instances="always")
-    parameters: CodexNativeJudgeParameters | None = None
+    parameters: Annotated[_JudgeParameters | None, _model_field(CodexNativeJudgeParameters | None)] = None
     calibration_probe_ids: tuple[NonEmptyText, ...] = ()
     calibration_expected_labels: tuple[Literal["pass", "fail"], ...] = ()
     scorer_type: Literal["deterministic", "llm_judge", "hybrid", "external"] | None = None
@@ -186,9 +199,11 @@ def _matches_score_policy(plan: NativeCalibrationPlan, declaration: NativeScorer
 class NativeScorerCalibrationReceipt(ScorerCalibrationReceipt):
     """Retain a supplied native observation alongside its recomputed summary."""
 
-    schema_version: Literal["native-scorer-calibration/v1"] = "native-scorer-calibration/v1"
+    schema_version: Annotated[_ScorerCalibrationReceiptVersions, _literal_field("native-scorer-calibration/v1")] = (
+        "native-scorer-calibration/v1"
+    )
     model_config = ConfigDict(revalidate_instances="always")
-    parameters: CodexNativeJudgeParameters | None = None
+    parameters: Annotated[_JudgeParameters | None, _model_field(CodexNativeJudgeParameters | None)] = None
     observation: NativeCalibrationReceipt | None = None
 
     @model_validator(mode="before")
@@ -243,7 +258,7 @@ def _matches_native_plan_receipt(summary: NativeScorerCalibrationReceipt, plan: 
 class NativeLocalCheckRequest(LocalCheckRequestV2):
     """Freeze the complete expected calibration before accepting supplied evidence."""
 
-    schema_version: Literal["native-local-check-request/v1"]
+    schema_version: Annotated[_LocalCheckRequestV2Versions, _literal_field("native-local-check-request/v1")]
     calibration_plan: NativeCalibrationPlan
     calibration: NativeCalibrationReceipt | None = None
 
@@ -281,7 +296,9 @@ class NativeLocalQualityStage(LocalQualityStage):
 class NativeLocalCheckResult(LocalCheckResultV2):
     """Native local quality is supplied evidence, never live authentication."""
 
-    schema_version: Literal["native-local-check/v1"] = "native-local-check/v1"
+    schema_version: Annotated[_LocalCheckResultV2Versions, _literal_field("native-local-check/v1")] = (
+        "native-local-check/v1"
+    )
     request: NativeLocalCheckRequest | None
     stages: tuple[NativeLocalQualityStage, ...] = ()
     _stage_types: ClassVar[dict] = _NATIVE_TYPES
@@ -289,7 +306,7 @@ class NativeLocalCheckResult(LocalCheckResultV2):
     @model_validator(mode="before")
     @classmethod
     def evidence_is_revalidated(cls, value: object) -> object:
-        return super().evidence_is_revalidated(_native_quality_input(value))
+        return _revalidate_quality_result_input(_native_quality_input(value))
 
     @model_validator(mode="after")
     def calibration_matches_frozen_plan(self) -> Self:
@@ -312,4 +329,4 @@ class NativeLocalCheckResult(LocalCheckResultV2):
         if observed is None or observed.plan != request.calibration_plan:
             raise ValueError("native quality requires its exact frozen calibration plan")
         declared = next(item.receipt for item in self.stages if item.name == "scorer-quality")
-        require_native_declaration(request.calibration_plan, declared)
+        require_native_declaration(request.calibration_plan, cast(ScorerQualityReceipt, declared))

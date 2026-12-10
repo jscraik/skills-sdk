@@ -9,7 +9,7 @@ import stat
 from collections.abc import Callable
 from itertools import count
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 from test_entrypoint_maintenance import _backup_files, _fixture, _maintenance_arguments
@@ -48,10 +48,10 @@ def test_writer_racing_publication_is_preserved_in_backup(tmp_path: Path, monkey
     _source, target, backup, args = _fixture(tmp_path)
     exchange = entrypoint._exchange
 
-    def racing_exchange(*positional: object, **keywords: object) -> None:
+    def racing_exchange(parent: int, left: str, right: str) -> None:
         """Inject a target write immediately before publication."""
         target.write_text("Concurrent writer bytes\n")
-        exchange(*positional, **keywords)
+        exchange(parent, left, right)
 
     monkeypatch.setattr(entrypoint, "_exchange", racing_exchange)
     assert main([*args, "--apply"]) == 2
@@ -85,12 +85,18 @@ def test_replaced_recovery_reports_retained_stage(
     assert (target.parent / result["recovery_name"]).exists()
 
 
+class _LinkKeywords(TypedDict, total=False):
+    src_dir_fd: int | None
+    dst_dir_fd: int | None
+    follow_symlinks: bool
+
+
 def _replace_linked_file(
     root: Path, name: str, text: str, monkeypatch: pytest.MonkeyPatch, *, replace_source: bool
 ) -> None:
     link = os.link
 
-    def racing_link(source: str, destination: str, **keywords: object) -> None:
+    def racing_link(source: str, destination: str, **keywords: Unpack[_LinkKeywords]) -> None:
         link(source, destination, **keywords)
         replacement = root / name
         replacement.write_text(text)
@@ -155,11 +161,11 @@ def _rename_target_parent_before_exchange(target: Path, monkeypatch: pytest.Monk
     exchange = entrypoint._exchange
     moved = target.parent.with_name("moved-example")
 
-    def racing_exchange(*positional: object, **keywords: object) -> None:
+    def racing_exchange(parent: int, left: str, right: str) -> None:
         target.parent.rename(moved)
         target.parent.mkdir()
         target.write_text("Replacement directory writer\n")
-        exchange(*positional, **keywords)
+        exchange(parent, left, right)
 
     monkeypatch.setattr(entrypoint, "_exchange", racing_exchange)
 

@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Coroutine
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypeVar, cast
+from typing import Literal, Protocol, TypeVar, cast
 
 import pytest
 
@@ -17,16 +17,19 @@ from skills_sdk.models.provider_call import (
 )
 from skills_sdk.models.provider_execution import ProviderExecutionRequest, ProviderUsageMetadata
 from skills_sdk.providers import (
+    DEFAULT_PROVIDER_CALL_LIMITS,
     ProviderAdapterBatch,
     ProviderAdapterChunk,
     ProviderAdapterComplete,
     ProviderAdapterFailure,
     ProviderAdapterStreamItem,
     ProviderAdapterTerminal,
+    ProviderCallClock,
     ProviderCallLimits,
     ProviderCallOutcome,
     execute_provider_call,
 )
+from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 from tests.test_provider_execution_contracts import _request
 
 _T = TypeVar("_T")
@@ -47,7 +50,7 @@ def _provider_request(
 
 class FakeClock:
     def __init__(self, *timeouts_to_fail: float) -> None:
-        self.current = datetime(2026, 9, 8, 10, 0, tzinfo=UTC)
+        self.current: datetime = datetime(2026, 9, 8, 10, 0, tzinfo=UTC)
         self.timeouts_to_fail = list(timeouts_to_fail)
         self.observed_timeouts: list[float] = []
 
@@ -126,14 +129,24 @@ class FakeAdapter:
             raise self.cleanup_error
 
 
+class _ClockedAdapter(Protocol):
+    @property
+    def clock(self) -> ProviderCallClock: ...
+
+
 def _run(
     request: ProviderExecutionRequest,
     payload: object,
-    adapter: FakeAdapter,
-    **kwargs: object,
+    adapter: _ClockedAdapter,
+    *,
+    limits: ProviderCallLimits = DEFAULT_PROVIDER_CALL_LIMITS,
+    clock: ProviderCallClock | None = None,
 ) -> ProviderCallOutcome:
-    kwargs.setdefault("clock", adapter.clock)
-    return asyncio.run(execute_provider_call(request, payload, adapter, **kwargs))
+    return asyncio.run(
+        _invoke_untyped_fixture(
+            execute_provider_call, request, payload, adapter, clock=clock or adapter.clock, limits=limits
+        )
+    )
 
 
 def test_complete_call_returns_private_output_and_public_bound_evidence() -> None:
@@ -256,7 +269,13 @@ def test_input_boundaries_fail_closed(payload: object, limits: ProviderCallLimit
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 0.0, -1.0, 30.0001])
 def test_timeout_limits_require_finite_positive_tightening(field_name: str, value: float) -> None:
     with pytest.raises(ValueError, match=field_name):
-        ProviderCallLimits(**{field_name: value})
+        if field_name == "overall_seconds":
+            ProviderCallLimits(overall_seconds=value)
+        elif field_name == "idle_seconds":
+            ProviderCallLimits(idle_seconds=value)
+        else:
+            assert field_name == "cleanup_seconds"
+            ProviderCallLimits(cleanup_seconds=value)
 
 
 def test_timeout_limits_accept_defaults_and_exact_tightening_and_revalidate_forgery() -> None:

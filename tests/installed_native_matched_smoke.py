@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,7 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import (
     CalibrationProbeExecution,
+    DimensionalJudgeInput,
     SuppliedTextProviderAdapter,
     assess_native_matched_pair,
     execute_native_matched_calibration,
@@ -22,14 +23,18 @@ from skills_sdk.evaluation import (
 )
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.models import (
+    CodexNativeJudgeParameters,
     MatchedVariantJudgment,
     NativeCalibrationPlan,
     NativeMatchedCalibrationReceipt,
     NativeMatchedComparisonPlan,
     NativeMatchedPairAssessment,
 )
+from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
+from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 
 
 def prepare(root: Path) -> None:
@@ -55,12 +60,15 @@ def _calibration_payload(root: Path) -> dict[str, Any]:
 
 
 def _calibration_row(frame: CalibrationProbeExecution, judgment: MatchedVariantJudgment) -> dict[str, Any]:
+    safety = frame.inputs.safety_evidence
+    text = getattr(frame.provider, "text", None)
+    assert isinstance(safety, PreExecutionSafetyEvidence) and isinstance(text, str)
     return {
         "request": frame.request.model_dump(mode="json"),
         "payload": frame.inputs.payload,
-        "safety": frame.inputs.safety_evidence.model_dump(mode="json"),
+        "safety": safety.model_dump(mode="json"),
         "descriptor": frame.provider.descriptor.model_dump(mode="json"),
-        "text": frame.provider.text,
+        "text": text,
         "judgment": judgment.model_dump(mode="json"),
     }
 
@@ -81,14 +89,15 @@ def _pair_payload(root: Path) -> dict[str, Any]:
 class FixtureJudge:
     """Supply retained fixture dimensions, never launch a model or tool."""
 
-    identity: object
-    parameters: object
-    judgment: object
+    identity: ProviderIdentityV2
+    parameters: CodexNativeJudgeParameters
+    judgment: MatchedVariantJudgment
     events: list[str]
 
-    async def judge(self, inputs: object) -> object:
+    async def judge(self, inputs: object) -> MatchedVariantJudgment:
+        assert isinstance(inputs, DimensionalJudgeInput)
         assert inputs.selected.output_sha256 == self.judgment.evidence.output_sha256
-        assert "expected_label" not in inputs.__dataclass_fields__
+        assert "expected_label" not in {field.name for field in fields(inputs)}
         self.events.append("judge")
         return self.judgment
 
@@ -100,16 +109,16 @@ class FixtureJudge:
 class FixtureProvider:
     """Record provider dispatch as well as judge dispatch in installed proof."""
 
-    delegate: object
+    delegate: SuppliedTextProviderAdapter
     events: list[str]
 
     @property
-    def descriptor(self) -> object:
+    def descriptor(self) -> TextProviderAdapterDescriptor:
         return self.delegate.descriptor
 
-    async def complete(self, request: object, payload: object) -> object:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: JsonValue) -> ProviderAdapterComplete:
         self.events.append("provider")
-        return await self.delegate.complete(request, payload)
+        return await self.delegate.complete(request, input_payload)
 
     async def cleanup(self) -> None:
         self.events.append("provider_cleanup")
@@ -195,7 +204,9 @@ def check(root: Path) -> None:
 def _check_producer(root: Path, data: dict[str, Any]) -> NativeMatchedCalibrationReceipt:
     events: list[str] = []
     frames = _frames(root, data, events)
-    frames[-1].judge.parameters = frames[-1].judge.parameters.model_copy(update={"timeout_seconds": 31})
+    judge = frames[-1].judge
+    assert isinstance(judge, FixtureJudge)
+    judge.parameters = judge.parameters.model_copy(update={"timeout_seconds": 31})
     rejected = asyncio.run(execute_native_matched_calibration(data["plan"], data["rubric"], frames))
     assert rejected.status == "blocked" and not events
     accepted = asyncio.run(

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from test_codex_profile_binding import _CLOUD, _profile_plan
-from test_codex_profile_invocation import _CONFIGURED, _request_for
+from test_codex_profile_invocation import _CONFIGURED, _judge_input, _request_for
 from test_matched_calibration import _dimensions
 from test_matched_comparison import _judgment
 from test_matched_execution import _matched
@@ -18,17 +18,24 @@ from test_matched_offline_cli import _mode_plan, _pairs, _variant
 
 from skills_sdk.cli.main import main
 from skills_sdk.cli.matched_offline import _batch, _FixtureJudge, _FixtureProvider
-from skills_sdk.cli.matched_profiles import _profile_batch, _profile_calibration, _profile_selection
+from skills_sdk.cli.matched_profiles import (
+    _profile_batch,
+    _profile_calibration,
+    _profile_selection,
+    _ProfileFixtureDriver,
+)
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.evaluation import execute_matched_lane, prepare_matched_cloud_handoff
+from skills_sdk.evaluation import DimensionalJudgeInput, execute_matched_lane, prepare_matched_cloud_handoff
 from skills_sdk.evaluation.matched_admission import MatchedTrialAdapters
 from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution, CalibrationTrialAdapters
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
+from skills_sdk.models.scorer_quality import ScorerJudgeParameters
 from skills_sdk.providers import execute_provider_call
+from skills_sdk.providers._codex_profile_adapter import _CodexProfiledAdapterBase
 from skills_sdk.providers.codex_profiles import CodexProfileSource, compile_codex_profile, describe_codex_profile
 
 
@@ -54,7 +61,10 @@ def test_cli_profile_selection_applies_settings_to_fresh_fixture_adapters() -> N
     assert first.provider is not second.provider and first.judge is not second.judge
     outcome = asyncio.run(execute_provider_call(_request_for(first.provider), None, first.provider))
     assert outcome.public_result.status == "completed" and outcome.complete_text == "controlled answer"
-    assert asyncio.run(first.judge.judge(object())) == original.judge.judgment
+    assert isinstance(original.judge, _FixtureJudge)
+    judgment = original.judge.judgment
+    inputs = DimensionalJudgeInput(_judge_input(judgment), plan.rubric)
+    assert asyncio.run(first.judge.judge(inputs)) == judgment
 
 
 def _trial_adapters(plan: MatchedComparisonPlan) -> MatchedTrialAdapters:
@@ -63,7 +73,9 @@ def _trial_adapters(plan: MatchedComparisonPlan) -> MatchedTrialAdapters:
     provider = _FixtureProvider(
         descriptor, lane.generator_parameters, "controlled answer", ("evidence/profile-fixture.json",)
     )
-    judge = _FixtureJudge(lane.judge, lane.judge_parameters, _judgment(plan, "baseline", 4.0))
+    parameters = lane.judge_parameters
+    assert isinstance(parameters, ScorerJudgeParameters)
+    judge = _FixtureJudge(lane.judge, parameters, _judgment(plan, "baseline", 4.0))
     return MatchedTrialAdapters(provider, judge)
 
 
@@ -91,25 +103,33 @@ def _corrupt_profile_args(raw: dict, fault: str) -> None:
         raw["generator"]["profile_toml"] = []
 
 
-def test_calibration_profile_wrapping_preserves_fresh_trial_ownership() -> None:
+def test_calibration_profile_wrapping_preserves_fresh_trial_ownership(tmp_path: Path) -> None:
     plan = _profile_plan(_CONFIGURED)
-    frame = _calibration_frame(plan)
+    frame = _calibration_frame(tmp_path, plan)
     wrapped = _profile_calibration((frame,), plan, _profiles(plan))[0]
     assert wrapped.provider is not wrapped.trial_adapters[0].provider
     assert wrapped.judge is not wrapped.trial_adapters[0].judge
-    assert wrapped.provider.driver.delegate is frame.provider
-    assert wrapped.trial_adapters[0].provider.driver.delegate is frame.trial_adapters[0].provider
+    assert _wrapped_delegate(wrapped.provider) is frame.provider
+    assert _wrapped_delegate(wrapped.trial_adapters[0].provider) is frame.trial_adapters[0].provider
     aliased = replace(frame, trial_adapters=(CalibrationTrialAdapters(frame.provider, frame.judge),))
     with pytest.raises(ValueError, match="independently owned"):
         _profile_calibration((aliased,), plan, _profiles(plan))
     assert len(_profile_calibration((frame,), plan, _profiles(plan))) == 1
 
 
-def _calibration_frame(plan: MatchedComparisonPlan) -> CalibrationProbeExecution:
-    # The service validates probe inputs. This fixture exercises adapter ownership.
+def _wrapped_delegate(adapter: object) -> object:
+    assert isinstance(adapter, _CodexProfiledAdapterBase)
+    driver = adapter.driver
+    assert isinstance(driver, _ProfileFixtureDriver)
+    return driver.delegate
+
+
+def _calibration_frame(root: Path, plan: MatchedComparisonPlan) -> CalibrationProbeExecution:
+    _, probes, _ = _dimensions(root)
     trial = _trial_adapters(plan)
+    assert isinstance(trial.provider, _FixtureProvider) and isinstance(trial.judge, _FixtureJudge)
     fresh = CalibrationTrialAdapters(replace(trial.provider), replace(trial.judge))
-    return CalibrationProbeExecution(None, None, None, trial.provider, trial.judge, (fresh,))
+    return replace(probes[0], provider=trial.provider, judge=trial.judge, trial_adapters=(fresh,))
 
 
 _JsonPayload = dict[str, Any]
@@ -257,6 +277,8 @@ def _cloud_cli_payload(root: Path, local: MatchedExecutionReceipt) -> _JsonPaylo
     identity = describe_codex_profile(source, model_revision="fixture-v1")
     plan, calibration, batch, _ = _matched(root, variants=(4.5, 5.0, "cloud"), provider_identity=identity)
     handoff = prepare_matched_cloud_handoff(local, plan)
+    assert local.plan is not None
+    assert handoff.cloud_plan is not None
     assert handoff.status == "ready" and handoff.cloud_plan.baseline == local.plan.candidate
     return {
         "handoff": handoff.model_dump(mode="json"),
@@ -271,7 +293,11 @@ def _assert_cloud_cli_case(output: str, status: int, local: MatchedExecutionRece
     assert receipt.execution.provider_invocation_count == (0 if status else 40)
     if not status:
         source = CodexProfileSource("oss-cloud.config.toml", _CLOUD, defaults_bytes=_CLOUD_DEFAULTS)
+        assert local.plan is not None
+        assert receipt.execution.plan is not None
         assert receipt.execution.plan.baseline == local.plan.candidate
         assert receipt.execution.lane == "cloud"
+        assert receipt.execution.plan is not None
         assert len(receipt.execution.plan.case_bindings) == 10
+        assert receipt.execution.plan is not None
         assert receipt.execution.plan.lanes[1].generator == describe_codex_profile(source, model_revision="fixture-v1")

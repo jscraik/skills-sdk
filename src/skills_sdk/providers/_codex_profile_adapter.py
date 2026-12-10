@@ -100,7 +100,9 @@ class _CodexProfiledAdapterBase:
     @property
     def parameters(self) -> ScorerJudgeParameters:
         self._check()
-        return self._lane.generator_parameters if self._role == "generator" else self._lane.judge_parameters
+        if self._role == "generator":
+            return self._lane.generator_parameters
+        return cast(ScorerJudgeParameters, self._lane.judge_parameters)
 
     def _request(self, request: ProviderExecutionRequest) -> ProviderExecutionRequest:
         current_request = ProviderExecutionRequest.model_validate(_canonical_matched_input(request))

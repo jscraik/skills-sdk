@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from test_plugin_quality import _plugin, _tree_state
@@ -38,6 +39,7 @@ from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2
 from skills_sdk.validation import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 _NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
 _OWNER = "sdk-tests"
@@ -65,7 +67,7 @@ def _right(path: str, *, permitted: bool = True, reference: str = "evidence/perm
 class _Verifier:
     change: Callable[[StageOneEvidenceView], StageOneEvidenceView] = lambda view: view
     current: str = "17"
-    reason: str | None = None
+    reason: Literal["offline", "changed", "revoked", "expired", "unavailable"] | None = None
     confirmation_time: datetime = _NOW
     calls: list[str] = field(default_factory=list)
 
@@ -102,7 +104,7 @@ def _skill_input(root: Path, quality: LocalCheckRequestV2, baseline: StageOneBas
         kind="skill",
         intent=quality.intent,
         candidate=quality.candidate,
-        intake=quality.intake,
+        intake=_fixture_instance(quality.intake, SkillPackageIntakeContext),
         skill_policy=quality.policy,
         quality_request=quality,
         assessment=_assessment(root),
@@ -124,7 +126,9 @@ def _whole_plugin(tmp_path: Path, intent: str = "external-check") -> StageOneReq
     root, payload, assessments, presentation = _plugin(tmp_path)
     quality = PluginQualityRequest.model_validate(payload)
     old = quality.children[0]
-    context = _source_context(old.request.intake, f"plugins/fixture/{old.path}")
+    context = _source_context(
+        _fixture_instance(old.request.intake, SkillPackageIntakeContext), f"plugins/fixture/{old.path}"
+    )
     child = StageOneChild(path=old.path, candidate=old.request.candidate, intake=context)
     child_quality = old.request.model_copy(update={"intent": intent, "intake": context})
     updated = quality.model_copy(update={"children": (old.model_copy(update={"request": child_quality}),)})
@@ -191,7 +195,7 @@ def _skill_quality(handoff: StageOneSkillHandoff) -> str:
 
 def _plugin_quality(handoff: StageOnePluginHandoff) -> str:
     result = _check_plugin_handoff(handoff)
-    assert tuple(child.request.candidate for child in result.children) == tuple(
+    assert tuple(_fixture_present(child.request).candidate for child in result.children) == tuple(
         pin.request.candidate for pin in handoff.request.children
     )
     return result.status
@@ -202,7 +206,7 @@ def _check_plugin_handoff(handoff: StageOnePluginHandoff) -> PluginQualityResult
         check_plugin_quality(
             handoff.root,
             handoff.request,
-            assessments=handoff.assessments,
+            assessments=dict(handoff.assessments),
             presentation_request=handoff.presentation_request,
         )
     )

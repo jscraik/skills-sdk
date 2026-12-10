@@ -10,7 +10,7 @@ import pytest
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.packaging import PackageFileRole
-from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation
+from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation, PluginSkillBinding
 from skills_sdk.validation.plugin_package import validate_plugin_package
 from skills_sdk.validation.skill_package import validate_skill_package
 
@@ -60,17 +60,17 @@ def _valid(root: Path) -> PluginPackageValidation:
     return result
 
 
-def _forged_role(good: PluginPackageValidation, path: str, form: str) -> object:
+def _forged_role(good: PluginPackageValidation, path: str, form: str) -> dict[str, object] | PluginPackageValidation:
     """Inject one forged child role into raw, copied, or constructed evidence."""
     changed = _child_with_forged_role(good, path)
     if form == "raw":
         return {**good.model_dump(mode="json"), "skills": [changed.model_dump(mode="json")]}
     if form == "copy":
         return good.model_copy(update={"skills": (changed,)})
-    return PluginPackageValidation.model_construct(**{**good.__dict__, "skills": (changed,)})
+    return PluginPackageValidation.model_construct(None, **{**good.__dict__, "skills": (changed,)})
 
 
-def _child_with_forged_role(good: PluginPackageValidation, path: str) -> object:
+def _child_with_forged_role(good: PluginPackageValidation, path: str) -> PluginSkillBinding:
     """Replace the canonical role for the selected child record only."""
     child = good.skills[0]
     role = PackageFileRole.SCRIPT if path == "assets/example.txt" else PackageFileRole.ASSET

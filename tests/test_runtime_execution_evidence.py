@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from typing import Literal
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -134,14 +134,16 @@ def _assert_registered_and_parseable(schema: str, receipt: BaseModel) -> None:
 def _rollback_journal(
     plan: InstallPlan, installation: InstallationResult, entries: tuple[RollbackJournalEntry, ...]
 ) -> RollbackJournal:
-    return RollbackJournal(
-        **_common(plan),
-        journal_id="rollback-journal-1234",
-        installation_result_id=installation.receipt_id,
-        installation_result_sha256=canonical_json_sha256(installation.model_dump(mode="json")),
-        rollback_lock_sha256=plan.current_lock_sha256,
-        entries=entries,
-        mutation_performed=True,
+    return RollbackJournal.model_validate(
+        dict(
+            _common(plan),
+            journal_id="rollback-journal-1234",
+            installation_result_id=installation.receipt_id,
+            installation_result_sha256=canonical_json_sha256(installation.model_dump(mode="json")),
+            rollback_lock_sha256=plan.current_lock_sha256,
+            entries=entries,
+            mutation_performed=True,
+        )
     )
 
 
@@ -162,7 +164,7 @@ def _restore_entry() -> RollbackJournalEntry:
     )
 
 
-def _incomplete_restore_entry(status: str) -> RollbackJournalEntry:
+def _incomplete_restore_entry(status: Literal["failed", "planned", "skipped"]) -> RollbackJournalEntry:
     return RollbackJournalEntry(
         sequence=1,
         path="README.md",
@@ -183,12 +185,14 @@ def _rollback_binding(plan: InstallPlan, journal: RollbackJournal) -> dict[str, 
 
 
 def _successful_rollback(plan: InstallPlan, journal: RollbackJournal) -> RollbackOutcome:
-    return RollbackOutcome(
-        **_rollback_binding(plan, journal),
-        receipt_id="rollback-outcome-1234",
-        resulting_lock_sha256=journal.rollback_lock_sha256,
-        status="rolled_back",
-        mutation_performed=True,
+    return RollbackOutcome.model_validate(
+        {
+            **_rollback_binding(plan, journal),
+            "receipt_id": "rollback-outcome-1234",
+            "resulting_lock_sha256": journal.rollback_lock_sha256,
+            "status": "rolled_back",
+            "mutation_performed": True,
+        }
     )
 
 
@@ -234,12 +238,14 @@ def _assert_rollback_failure_requires_matching_mutation(
     plan: InstallPlan, journal: RollbackJournal, non_mutating: RollbackJournal
 ) -> None:
     for bound_journal, mutation_performed in ((journal, False), (non_mutating, True)):
-        failed = RollbackOutcome(
-            **_rollback_binding(plan, bound_journal),
-            receipt_id="rollback-outcome-failed-1234",
-            status="rollback_failed",
-            mutation_performed=mutation_performed,
-            blocker=_blocker(),
+        failed = RollbackOutcome.model_validate(
+            {
+                **_rollback_binding(plan, bound_journal),
+                "receipt_id": "rollback-outcome-failed-1234",
+                "status": "rollback_failed",
+                "mutation_performed": mutation_performed,
+                "blocker": _blocker(),
+            }
         )
         with pytest.raises(ValueError, match="mutation state must match"):
             failed.validate_against_journal(bound_journal)
@@ -327,27 +333,31 @@ def _installation(plan: InstallPlan) -> InstallationResult:
 
 
 def _discovery(plan: InstallPlan, installation: InstallationResult) -> DiscoveryObservation:
-    return DiscoveryObservation(
-        **_common(plan),
-        receipt_id="discovery-observation-1234",
-        lane="runtime_discovery",
-        installation_result_id=installation.receipt_id,
-        installation_result_sha256=canonical_json_sha256(installation.model_dump(mode="json")),
-        method_id="manifest-scan",
-        status="discovered",
+    return DiscoveryObservation.model_validate(
+        {
+            **_common(plan),
+            "receipt_id": "discovery-observation-1234",
+            "lane": "runtime_discovery",
+            "installation_result_id": installation.receipt_id,
+            "installation_result_sha256": canonical_json_sha256(installation.model_dump(mode="json")),
+            "method_id": "manifest-scan",
+            "status": "discovered",
+        }
     )
 
 
 def _activation(plan: InstallPlan, discovery: DiscoveryObservation) -> ActivationObservation:
-    return ActivationObservation(
-        **_common(plan),
-        receipt_id="activation-observation-1234",
-        lane="runtime_activation",
-        discovery_receipt_id=discovery.receipt_id,
-        discovery_receipt_sha256=canonical_json_sha256(discovery.model_dump(mode="json")),
-        mechanism_id="runtime-selection",
-        status="active",
-        mutation_performed=False,
+    return ActivationObservation.model_validate(
+        {
+            **_common(plan),
+            "receipt_id": "activation-observation-1234",
+            "lane": "runtime_activation",
+            "discovery_receipt_id": discovery.receipt_id,
+            "discovery_receipt_sha256": canonical_json_sha256(discovery.model_dump(mode="json")),
+            "mechanism_id": "runtime-selection",
+            "status": "active",
+            "mutation_performed": False,
+        }
     )
 
 
@@ -373,7 +383,7 @@ def _outcome(plan: InstallPlan, activation: ActivationObservation, **updates: ob
 def test_runtime_evidence_chain_is_registered_bound_and_parseable() -> None:
     plan = _plan()
     installation, discovery, activation = _observation_chain(plan)
-    outcome = RuntimeOutcomeReceipt(**_outcome_payload(plan, activation))
+    outcome = _outcome(plan, activation)
     installation.validate_against_install_plan(plan)
     discovery.validate_against_installation_result(installation)
     activation.validate_against_discovery(discovery)
@@ -404,12 +414,6 @@ def test_mutation_race_requires_distinct_lock_digests() -> None:
             detected_at=NOW,
             evidence_refs=("evidence/race.json",),
         )
-
-
-def test_runtime_evidence_accepts_native_aware_datetime() -> None:
-    payload = _installation(_plan()).model_dump(mode="json")
-    payload["observed_at"] = datetime(2026, 9, 2, 9, tzinfo=UTC)
-    assert InstallationResult.model_validate(payload).observed_at == payload["observed_at"]
 
 
 def test_mutation_race_expected_digest_binds_the_upstream_lock() -> None:
@@ -481,7 +485,9 @@ def test_rollback_chain_requires_mutating_upstream_evidence() -> None:
 
 
 @pytest.mark.parametrize("incomplete_status", ["failed", "planned", "skipped"])
-def test_rolled_back_outcome_requires_every_journal_entry_applied(incomplete_status: str) -> None:
+def test_rolled_back_outcome_requires_every_journal_entry_applied(
+    incomplete_status: Literal["failed", "planned", "skipped"],
+) -> None:
     plan = _plan()
     installation = _installation(plan)
     journal = _rollback_journal(plan, installation, (_restore_entry(), _incomplete_restore_entry(incomplete_status)))

@@ -176,7 +176,7 @@ def _admit_execution(
         parsed = MatchedComparisonPlan.model_validate(plan)
         if lane not in ("local", "cloud"):
             raise ValueError("matched lane is undeclared")
-        selected = cast(_Lane, lane)
+        selected = lane
         problem = preflight_matched_lane(parsed, selected, calibrations, executions)
         if problem is not None:
             return _receipt(_RunBinding(parsed, selected), _RunObservations(), problem.code)

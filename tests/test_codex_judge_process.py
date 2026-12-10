@@ -92,7 +92,7 @@ def test_primary_process_failure_survives_cleanup_failure(tmp_path: Path, monkey
 def test_cleanup_deadline_returns_a_typed_blocker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A cleanup deadline must not leak a raw timeout across the adapter boundary."""
 
-    async def expired(awaitable: object, timeout: float) -> object:
+    async def expired(awaitable: asyncio.Future[object], timeout: float) -> object:
         assert timeout == 5
         awaitable.cancel()
         await asyncio.gather(awaitable, return_exceptions=True)

@@ -47,7 +47,7 @@ def test_mcp_override_limits_preserve_boundary_keys_and_reject_typed_forgery() -
     schema = CodexNativeJudgeParameters.model_json_schema()
     Draft202012Validator(schema).validate(json.loads(parameters.model_dump_json()))
     forged = CodexNativeJudgeParameters.model_construct(
-        **{**settings.public_settings(), "disabled_mcp_servers": (*names, "extra")}
+        None, **{**settings.public_settings(), "disabled_mcp_servers": (*names, "extra")}
     )
     with pytest.raises(ValidationError):
         CodexNativeJudgeParameters.model_validate(forged)
@@ -72,7 +72,7 @@ def test_public_native_tags_remain_valid_and_forged_paths_fail_revalidation() ->
     payload = CodexJudgeSettings("fixture-model", "0.153.4", ()).public_settings()
     payload["model"] = "provider/public-model"
     assert CodexNativeJudgeParameters.model_validate(payload).model == "provider/public-model"
-    forged = CodexNativeJudgeParameters.model_construct(**{**payload, "model": "/absolute/local-model"})
+    forged = CodexNativeJudgeParameters.model_construct(None, **{**payload, "model": "/absolute/local-model"})
     with pytest.raises(ValidationError):
         CodexNativeJudgeParameters.model_validate(forged)
 
@@ -88,7 +88,7 @@ def test_mcp_names_preserve_raw_binding_and_reject_forged_whitespace() -> None:
         .calibration_parameters()
         .settings_sha256()
     )
-    forged = CodexNativeJudgeParameters.model_construct(**{**payload, "disabled_mcp_servers": (" docs ",)})
+    forged = CodexNativeJudgeParameters.model_construct(None, **{**payload, "disabled_mcp_servers": (" docs ",)})
     with pytest.raises(ValidationError):
         CodexNativeJudgeParameters.model_validate(forged)
 
@@ -142,6 +142,7 @@ def test_native_mcp_names_reject_credentials_before_receipt_retention(tmp_path: 
     candidate = _plan_with_parameters(plan, parameters, representation)
 
     result = asyncio.run(execute_native_calibration(candidate, executions))
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "invalid_calibration_input"
     assert result.plan is None and name not in result.model_dump_json()
     assert result.judge_invocation_count == 0 and events == []

@@ -26,6 +26,7 @@ from skills_sdk.evaluation import assess_scorer_calibration, assess_scorer_quali
 from skills_sdk.models.scorer_quality import (
     ScorerCalibrationReceipt,
 )
+from skills_sdk.models.validation import SkillPackageValidation
 
 
 def test_false_positive_rejected_then_corrected(tmp_path: Path) -> None:
@@ -307,7 +308,7 @@ def _observe_raw_reads(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     original = calibration_artifacts.read_candidate_artifact
     raw_reads: list[dict[str, Any]] = []
 
-    def tracked(root: Path, validation: object, path: str, **kwargs: Any) -> bytes:
+    def tracked(root: Path, validation: SkillPackageValidation, path: str, **kwargs: Any) -> bytes:
         if "/raw/" in path:
             raw_reads.append(kwargs)
         return original(root, validation, path, **kwargs)
@@ -333,7 +334,7 @@ def _observe_candidate_indexes(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     original_index = calibration_artifacts.index_candidate_files
     indexes: list[object] = []
 
-    def tracked_index(validation: object) -> object:
+    def tracked_index(validation: SkillPackageValidation) -> object:
         index = original_index(validation)
         indexes.append(index)
         return index

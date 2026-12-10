@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import subprocess
 import sys
 from collections import UserDict, UserList
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import fields, replace
 from pathlib import Path
+from typing import Literal, cast
 
 from pydantic import ValidationError, model_serializer
 
@@ -16,11 +19,14 @@ import skills_sdk
 from skills_sdk.evaluation import (
     CalibrationProbeExecution,
     CalibrationTrialAdapters,
+    DimensionalJudgeInput,
+    SelectedCaseDefinition,
     SuppliedTextProviderAdapter,
     execute_matched_calibration,
     execute_scorer_calibration,
     load_selected_case,
 )
+from skills_sdk.evaluation.live_selected_case import SelectedCaseJudgeInput
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.models import (
     CalibrationJudgeVerdict,
@@ -33,6 +39,7 @@ from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.scorer_quality import ScorerJudgeParameters
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 
 
 def prepare(root: Path) -> None:
@@ -75,9 +82,9 @@ class FixtureJudge:
         self.single_use = False
         self.closed = False
 
-    async def judge(self, inputs: object) -> object:
+    async def judge(self, inputs: SelectedCaseJudgeInput) -> CalibrationJudgeVerdict:
         """Return retained fixture verdict through an actually invoked callback."""
-        assert "expected_label" not in inputs.__dataclass_fields__
+        assert "expected_label" not in {item.name for item in fields(inputs)}
         assert not (self.single_use and self.closed)
         self.events.append("judge")
         return self.verdict
@@ -99,11 +106,11 @@ class ClosingProvider:
         self.descriptor = delegate.descriptor
         self.closed = False
 
-    async def complete(self, request: object, payload: object) -> object:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: JsonValue) -> ProviderAdapterComplete:
         """Reject calls after cleanup and record each delegated completion."""
         assert not self.closed
         self.events.append("provider")
-        return await self.delegate.complete(request, payload)
+        return await self.delegate.complete(request, input_payload)
 
     async def cleanup(self) -> None:
         """Close the provider once, record the event and clean up its delegate."""
@@ -123,9 +130,10 @@ class DimensionalFixtureJudge:
         self.judgment = MatchedVariantJudgment.model_validate(raw["judgment"])
         self.events, self.closed = events, False
 
-    async def judge(self, inputs: object) -> object:
+    async def judge(self, inputs: object) -> MatchedVariantJudgment:
         """Return the fixture judgment only while open and without held-out labels."""
-        assert not self.closed and "expected_label" not in inputs.__dataclass_fields__
+        assert isinstance(inputs, DimensionalJudgeInput)
+        assert not self.closed and "expected_label" not in {item.name for item in fields(inputs)}
         self.events.append("judge")
         return self.judgment
 
@@ -153,6 +161,7 @@ def _dimensional(root: Path) -> None:
 def _check_dimensional_recovery(accepted: MatchedCalibrationReceipt, events: list[str]) -> None:
     """Require all six two-trial probes to execute and clean up without claiming release authority."""
     assert accepted.status == "pass" and len(accepted.judgments) == 12
+    assert accepted.calibration is not None
     assert accepted.calibration.judge_invocation_count == 12
     assert events.count("provider_closed") == events.count("judge_closed") == 12
     assert not accepted.promotion_authorized and not accepted.external_authenticity_verified
@@ -162,24 +171,30 @@ def _check_dimensional_recovery(accepted: MatchedCalibrationReceipt, events: lis
 def _dimensional_frame(item: dict[str, object], events: list[str]) -> CalibrationProbeExecution:
     """Bind two fresh single-use adapter pairs to a release-mode case."""
     pairs = tuple(_dimensional_pair(item, events) for _ in range(2))
-    selected = load_selected_case(
-        Path(item["package_root"]), source_revision=item["source_revision"], case_id=item["case_id"], mode="release"
-    )
     return CalibrationProbeExecution(
-        selected,
+        _load_dimensional_case(item),
         ProviderExecutionRequest.model_validate(item["request"]),
-        SelectedCaseExecutionInput(item["input_payload"], item["safety_evidence"]),
+        SelectedCaseExecutionInput(cast(JsonValue, item["input_payload"]), item["safety_evidence"]),
         pairs[0].provider,
         pairs[0].judge,
         pairs[1:],
     )
 
 
+def _load_dimensional_case(item: dict[str, object]) -> SelectedCaseDefinition:
+    return load_selected_case(
+        Path(_fixture_text(item["package_root"])),
+        source_revision=_fixture_text(item["source_revision"]),
+        case_id=_fixture_text(item["case_id"]),
+        mode="release",
+    )
+
+
 def _dimensional_pair(item: dict[str, object], events: list[str]) -> CalibrationTrialAdapters:
     """Create an independent provider and dimensional judge for one trial."""
     return CalibrationTrialAdapters(
-        ClosingProvider(_supplied_provider(item["provider"]), events),
-        DimensionalFixtureJudge(item["judge"], events),
+        ClosingProvider(_supplied_provider(_fixture_mapping(item["provider"])), events),
+        DimensionalFixtureJudge(_fixture_mapping(item["judge"]), events),
     )
 
 
@@ -187,26 +202,30 @@ def _supplied_provider(data: dict[str, object]) -> SuppliedTextProviderAdapter:
     """Create a supplied-offline provider with its retained descriptor and evidence."""
     return SuppliedTextProviderAdapter(
         TextProviderAdapterDescriptor.model_validate(data["descriptor"]),
-        data["output_text"],
-        tuple(data["evidence_refs"]),
+        _fixture_text(data["output_text"]),
+        tuple(map(_fixture_text, _fixture_list(data["evidence_refs"]))),
     )
 
 
 def _executions(root: Path, data: dict[str, object], events: list[str]) -> tuple[CalibrationProbeExecution, ...]:
     """Build the scorer calibration probe set from supplied observations."""
-    revision = data["plan"]["candidate"]["source_revision"]
-    return tuple(_scorer_frame(root / "simplify", revision, item, events) for item in data["executions"])
+    candidate = _fixture_mapping(_fixture_mapping(data["plan"])["candidate"])
+    revision = _fixture_text(candidate["source_revision"])
+    items = map(_fixture_mapping, _fixture_list(data["executions"]))
+    return tuple(_scorer_frame(root / "simplify", revision, item, events) for item in items)
 
 
 def _scorer_frame(source: Path, revision: str, item: dict[str, object], events: list[str]) -> CalibrationProbeExecution:
     """Bind a source-selected probe to its controlled capabilities."""
-    selected = load_selected_case(source, source_revision=revision, case_id=item["case_id"], mode=item["mode"])
+    selected = load_selected_case(
+        source, source_revision=revision, case_id=_fixture_text(item["case_id"]), mode=_fixture_mode(item["mode"])
+    )
     return CalibrationProbeExecution(
         selected,
         ProviderExecutionRequest.model_validate(item["request"]),
-        SelectedCaseExecutionInput(item["input_payload"], item["safety_evidence"]),
-        _supplied_provider(item["provider"]),
-        FixtureJudge(item["judge"], events),
+        SelectedCaseExecutionInput(cast(JsonValue, item["input_payload"]), item["safety_evidence"]),
+        _supplied_provider(_fixture_mapping(item["provider"])),
+        FixtureJudge(_fixture_mapping(item["judge"]), events),
     )
 
 
@@ -215,8 +234,7 @@ def _api(root: Path, original: dict[str, object]) -> None:
     plan = ObservedCalibrationPlan.model_validate(original["plan"])
     valid = _executions(root, original, events)
     accepted = asyncio.run(execute_scorer_calibration(plan, valid))
-    assert accepted.status == "pass" and events == ["judge", "judge"]
-    assert accepted.plan.candidate == plan.candidate and not accepted.external_authenticity_verified
+    _assert_numeric_recovery(accepted, plan, events)
     events.clear()
     invalid = json.loads(json.dumps(original))
     invalid["executions"][1]["request"]["case_id"] = "other-case"
@@ -225,6 +243,13 @@ def _api(root: Path, original: dict[str, object]) -> None:
     assert asyncio.run(execute_scorer_calibration(plan, valid)).status == "pass"
     events.clear()
     _ingress(plan, valid, events)
+
+
+def _assert_numeric_recovery(
+    accepted: ObservedCalibrationReceipt, plan: ObservedCalibrationPlan, events: list[str]
+) -> None:
+    assert accepted.status == "pass" and events == ["judge", "judge"] and not accepted.external_authenticity_verified
+    assert accepted.plan is not None and accepted.plan.candidate == plan.candidate
 
 
 def _repeated_api(root: Path, original: dict[str, object]) -> None:
@@ -252,7 +277,9 @@ def _repeat_probe(
     first: CalibrationProbeExecution, second: CalibrationProbeExecution, events: list[str]
 ) -> CalibrationProbeExecution:
     """Pair independent single-use scorer capabilities for one probe."""
-    first.judge.single_use = second.judge.single_use = True
+    _fixture_judge(first).single_use = _fixture_judge(second).single_use = True
+    assert isinstance(first.provider, SuppliedTextProviderAdapter)
+    assert isinstance(second.provider, SuppliedTextProviderAdapter)
     return replace(
         first,
         provider=ClosingProvider(first.provider, events),
@@ -268,6 +295,7 @@ def _check_reuse_rejection(
     reused = CalibrationTrialAdapters(first.provider, first.judge)
     invalid = (replace(first, trial_adapters=(reused,)), *valid[1:])
     rejected = asyncio.run(execute_scorer_calibration(plan, invalid))
+    assert rejected.blocker is not None
     assert rejected.status == "blocked" and rejected.blocker.code == "calibration_capability_reuse"
     assert rejected.judge_invocation_count == 0 and events == []
 
@@ -284,7 +312,7 @@ def _check_repeated_recovery(accepted: ObservedCalibrationReceipt, events: list[
 def _ingress(plan: ObservedCalibrationPlan, valid: tuple[CalibrationProbeExecution, ...], events: list[str]) -> None:
     """Reject caller serializers, direct subclasses and bytes in the installed API."""
     _reject_serializer(plan, valid, events)
-    verdict = valid[0].judge.verdict
+    verdict = _fixture_judge(valid[0]).verdict
     _reject_typed_evidence_bytes(verdict)
     _reject_evidence_containers(verdict)
     _reject_subclass_verdict(plan, valid, verdict)
@@ -311,6 +339,7 @@ def _reject_serializer(
     forged = _caller_provider(plan, calls)
     for judge in (forged, UserDict({"provider": forged})):
         blocked = asyncio.run(execute_scorer_calibration({**plan.model_dump(mode="json"), "judge": judge}, valid))
+        assert blocked.blocker is not None
         assert blocked.blocker.code == "invalid_calibration_input" and blocked.judge_invocation_count == 0
         assert calls == [] and events == []
 
@@ -352,10 +381,11 @@ def _reject_subclass_verdict(
     class CallerVerdict(CalibrationJudgeVerdict):
         """No subclass may lose its identity before the wrap validator."""
 
-    valid[0].judge.verdict = CallerVerdict.model_construct(**verdict.__dict__)
+    judge = _fixture_judge(valid[0])
+    judge.verdict = CallerVerdict.model_construct(**verdict.__dict__)
     blocked = asyncio.run(execute_scorer_calibration(plan, valid))
     assert blocked.status == "blocked" and blocked.judge_invocation_count == 1 and blocked.results == ()
-    valid[0].judge.verdict = verdict
+    judge.verdict = verdict
     assert asyncio.run(execute_scorer_calibration(plan, valid)).status == "pass"
 
 
@@ -389,7 +419,7 @@ def _check_cli_recovery(root: Path, original: dict[str, object]) -> None:
     for accepted in (True, False, True):
         payload = _two_trial_payload(original)
         if not accepted:
-            payload["executions"][1]["safety_evidence"] = None
+            _fixture_mapping(_fixture_list(payload["executions"])[1])["safety_evidence"] = None
         path.write_text(json.dumps(payload), encoding="utf-8")
         _check_cli_receipt(_cli(root), accepted)
 
@@ -401,6 +431,48 @@ def _check_cli_receipt(result: tuple[int, dict[str, object]], accepted: bool) ->
     assert receipt["status"] == ("pass" if accepted else "blocked")
     assert receipt["judge_invocation_count"] == (4 if accepted else 0)
     assert receipt["promotion_authorized"] is False and receipt["external_authenticity_verified"] is False
+
+
+def _invoke_untyped_fixture[T](target: Callable[..., T], /, *args: object, **kwargs: object) -> T:
+    """Exercise runtime validation with inputs an untyped Python caller can supply."""
+    bound = inspect.signature(target).bind(*args, **kwargs)
+    return target(*bound.args, **bound.kwargs)
+
+
+def _fixture_instance[T](value: object, expected: type[T]) -> T:
+    assert isinstance(value, expected)
+    return value
+
+
+def _fixture_present[T](value: T | None) -> T:
+    assert value is not None
+    return value
+
+
+def _fixture_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict) and all(isinstance(key, str) for key in value)
+    return value
+
+
+def _fixture_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _fixture_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _fixture_mode(value: object) -> Literal["smoke", "release"]:
+    assert value in ("smoke", "release")
+    return cast(Literal["smoke", "release"], value)
+
+
+def _fixture_judge(probe: CalibrationProbeExecution) -> FixtureJudge:
+    judge = probe.judge
+    assert isinstance(judge, FixtureJudge)
+    return judge
 
 
 if __name__ == "__main__":

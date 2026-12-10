@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Literal, Self
+from typing import Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -30,7 +30,7 @@ class _LocalPluginEvidence(_ContractModel):
             value = _copied_plugin_members(value, cls)
         if type(value) is not dict:
             raise ValueError("local plugin evidence requires an object")
-        _check_projected_authority(value)
+        _check_projected_authority(cast(dict[str, object], value))
         return value
 
 

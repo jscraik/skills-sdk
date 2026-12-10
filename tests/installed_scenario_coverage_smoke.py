@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
+from installed_observed_calibration_smoke import _fixture_list
 from pydantic import ValidationError
 
 import skills_sdk
@@ -123,7 +124,7 @@ def _check_installed_routes(root: Path, plan: dict[str, object]) -> None:
     plan_path = root.parent / "plan.json"
     for change, expected in (
         ({"mappings": []}, "blocked"),
-        ({"claims": plan["claims"] * 2}, "blocked"),
+        ({"claims": _fixture_list(plan["claims"]) * 2}, "blocked"),
         ({"mappings": [_mapping("case-1")]}, "blocked"),
         ({"mappings": [_mapping(" case-0 ")]}, "pass"),
         ({"mappings": [_mapping("case-0")]}, "pass"),

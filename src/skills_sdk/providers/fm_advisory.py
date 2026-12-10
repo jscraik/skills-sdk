@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, Required, TypedDict, Unpack
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -26,13 +26,31 @@ class _InvocationState:
     cancelled: asyncio.CancelledError | None = None
 
 
-def _availability() -> str | None:
+def _availability() -> Literal["unsupported_platform", "fm_unavailable"] | None:
     if sys.platform != "darwin":
         return "unsupported_platform"
     return None if Path("/usr/bin/fm").is_file() else "fm_unavailable"
 
 
-def _outcome(request: FMAdvisoryRequest, **fields: object) -> FMAdvisoryResult:
+class _OutcomeFields(TypedDict, total=False):
+    status: Required[Literal["skipped", "unavailable", "error"]]
+    reason: Required[
+        Literal[
+            "input_limit",
+            "execution_failed",
+            "execution_timeout",
+            "invalid_model_output",
+            "custom_provider_configured",
+            "missing_required_context",
+            "unsupported_platform",
+            "fm_unavailable",
+        ]
+    ]
+    generation_attempted: bool
+    missing_context_ids: tuple[str, ...]
+
+
+def _outcome(request: FMAdvisoryRequest, **fields: Unpack[_OutcomeFields]) -> FMAdvisoryResult:
     return FMAdvisoryResult(
         candidate=request.candidate,
         request_sha256=canonical_json_sha256(request.model_dump(mode="json")),

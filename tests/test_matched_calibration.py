@@ -4,33 +4,42 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from dataclasses import fields, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from observed_calibration_fixtures import NumericJudge
 from pydantic import ValidationError
 from test_live_selected_case import _Provider
 from test_matched_comparison import _plan
 from test_observed_calibration import _batch
 from test_selected_case_evaluation import _evidence
 
-from skills_sdk.evaluation.matched_calibration import execute_matched_calibration
-from skills_sdk.evaluation.observed_calibration import CalibrationTrialAdapters
+from skills_sdk.evaluation.matched_calibration import DimensionalJudgeInput, execute_matched_calibration
+from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution, CalibrationTrialAdapters
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
-from skills_sdk.models.matched_comparison import MatchedVariantJudgment
+from skills_sdk.models.matched_comparison import MatchedRubricDimension, MatchedVariantJudgment
+from skills_sdk.models.native_judge import CodexNativeJudgeParameters
 from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
 from skills_sdk.models.provider import ProviderIdentityV2
+from skills_sdk.models.scorer_quality import ScorerJudgeParameters
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
-class DimensionJudge:
-    def __init__(self, numeric: object, score: float, events: list[str]) -> None:
-        self.identity, self.parameters = numeric.identity, numeric.parameters
+class DimensionJudge[P: ScorerJudgeParameters | CodexNativeJudgeParameters]:
+    def __init__(
+        self, numeric: NumericJudge | DimensionJudge | SimpleNamespace, score: float, events: list[str], parameters: P
+    ) -> None:
+        self.identity, self.parameters = numeric.identity, parameters
         self.definition, self.request = numeric.definition, numeric.request
         self.score, self.events = score, events
 
-    async def judge(self, inputs: object) -> object:
+    async def judge(self, inputs: object) -> MatchedVariantJudgment:
+        assert isinstance(inputs, DimensionalJudgeInput)
         self.events.append("dimensional_judge")
-        assert "expected_label" not in inputs.__dataclass_fields__
+        assert "expected_label" not in {field.name for field in fields(inputs)}
         assert "expected_label" not in str(inputs.selected.request.model_dump(mode="json"))
         evidence = _evidence(self.definition, self.request, inputs.selected.output_text)
         return MatchedVariantJudgment(
@@ -39,7 +48,7 @@ class DimensionJudge:
             dimensions=tuple(self._dimension(item) for item in inputs.rubric.dimensions),
         )
 
-    def _dimension(self, item: object) -> dict[str, object]:
+    def _dimension(self, item: MatchedRubricDimension) -> dict[str, object]:
         return {
             "dimension_id": item.dimension_id,
             "score": self.score,
@@ -53,7 +62,7 @@ class DimensionJudge:
 
 def _dimensions(
     root: Path, count: int = 6, trials: int = 1, provider_identity: ProviderIdentityV2 | None = None
-) -> tuple[object, tuple[object, ...], list[str]]:
+) -> tuple[ObservedCalibrationPlan, tuple[CalibrationProbeExecution, ...], list[str]]:
     """Build dimensional probes with alternating labels and fresh adapters per trial."""
     plan, batch, events = _batch(root, provider_identity)
     texts = [f"observed held-out output {index}" for index in range(count)]
@@ -78,19 +87,18 @@ def _dimensional_plan(plan: ObservedCalibrationPlan, texts: list[str], trials: i
     return ObservedCalibrationPlan.model_validate(raw)
 
 
-def _dimension_frame(frame: object, plan: ObservedCalibrationPlan, events: list[str], index: int, text: str) -> object:
+def _dimension_frame(
+    frame: CalibrationProbeExecution, plan: ObservedCalibrationPlan, events: list[str], index: int, text: str
+) -> CalibrationProbeExecution:
     score = 4.5 if index % 2 == 0 else 0.5
-    judge = DimensionJudge(frame.judge, score, events)
-    judge.parameters = plan.parameters
-    return replace(
-        frame,
-        provider=_Provider(frame.request, events, text),
-        judge=judge,
-        trial_adapters=tuple(
-            CalibrationTrialAdapters(_Provider(frame.request, events, text), DimensionJudge(judge, score, events))
-            for _ in range(plan.parameters.trial_count - 1)
-        ),
+    judge = DimensionJudge(_fixture_instance(frame.judge, NumericJudge), score, events, plan.parameters)
+    trials = tuple(
+        CalibrationTrialAdapters(
+            _Provider(frame.request, events, text), DimensionJudge(judge, score, events, judge.parameters)
+        )
+        for _ in range(plan.parameters.trial_count - 1)
     )
+    return replace(frame, provider=_Provider(frame.request, events, text), judge=judge, trial_adapters=trials)
 
 
 def test_six_dimensional_callbacks_retain_recomputable_scores(tmp_path: Path) -> None:
@@ -98,12 +106,12 @@ def test_six_dimensional_callbacks_retain_recomputable_scores(tmp_path: Path) ->
     result = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
     assert result.status == "pass" and len(result.judgments) == 6
     assert events.count("dimensional_judge") == 6
-    assert [item.score for item in result.calibration.results] == [0.9, 0.1] * 3
+    assert [item.score for item in _fixture_present(result.calibration).results] == [0.9, 0.1] * 3
     assert not result.promotion_authorized and not result.external_authenticity_verified
     assert MatchedCalibrationReceipt.model_validate_json(result.model_dump_json()) == result
 
 
-def _malformed_cleanup(cleanup: object, result: object) -> object:
+def _malformed_cleanup(cleanup: Callable[[], Awaitable[None]], result: object) -> Callable[[], Awaitable[object]]:
     async def malformed() -> object:
         await cleanup()
         return result
@@ -112,15 +120,17 @@ def _malformed_cleanup(cleanup: object, result: object) -> object:
 
 
 @pytest.mark.parametrize("invalid_result", [False, {"cleanup": "invalid"}])
-def test_dimensional_cleanup_return_is_not_discarded_then_recovers(tmp_path: Path, invalid_result: object) -> None:
+def test_dimensional_cleanup_return_is_not_discarded_then_recovers(
+    tmp_path: Path, invalid_result: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plan, batch, events = _dimensions(tmp_path)
-    original_cleanup = batch[0].judge.cleanup
-    batch[0].judge.cleanup = _malformed_cleanup(original_cleanup, invalid_result)
-    blocked = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
+    judge = batch[0].judge
+    with monkeypatch.context() as patch:
+        patch.setattr(judge, "cleanup", _malformed_cleanup(judge.cleanup, invalid_result))
+        blocked = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
     assert blocked.status == "blocked" and not blocked.judgments
     assert events.count("provider") == events.count("dimensional_judge") == 1
     assert events.count("dimensional_cleanup") == 1
-    batch[0].judge.cleanup = original_cleanup
     events.clear()
     assert asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch)).status == "pass"
 
@@ -202,9 +212,12 @@ def test_incomplete_batch_has_zero_callbacks_then_recovers(tmp_path: Path) -> No
 
 def test_false_positive_is_observed_then_rejected_and_recovers(tmp_path: Path) -> None:
     plan, batch, events = _dimensions(tmp_path)
-    batch[1].judge.score = 4.5
+    judge = batch[1].judge
+    assert isinstance(judge, DimensionJudge)
+    judge.score = 4.5
     result = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "calibration_policy_failed"
     assert events.count("dimensional_judge") == 6 and len(result.judgments) == 6
-    batch[1].judge.score = 0.5
+    judge.score = 0.5
     assert asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch)).status == "pass"

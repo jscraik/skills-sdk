@@ -19,6 +19,7 @@ from test_selected_case_evaluation import _prepared_request, _safety_for
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.evaluation import execute_native_matched_calibration
+from skills_sdk.evaluation.matched_admission import MatchedVariantExecution
 from skills_sdk.evaluation.matched_calibration import execute_matched_calibration
 from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
@@ -30,12 +31,19 @@ from skills_sdk.models import (
     NativeMatchedVariantCalibrationBundle,
 )
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt, _dimension_digest
-from skills_sdk.models.matched_comparison import MatchedVariantJudgment
-from skills_sdk.models.observed_calibration import NativeCalibrationPlan
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedComparisonRubric, MatchedVariantJudgment
+from skills_sdk.models.observed_calibration import (
+    NativeCalibrationPlan,
+    ObservedCalibrationPlan,
+    ObservedCalibrationReceipt,
+)
 from skills_sdk.models.provider import ProviderIdentityV2
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers.types import JsonValue, ProviderAdapterComplete
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
-def _native_identity(rubric: object) -> tuple[object, object]:
+def _native_identity(rubric: MatchedComparisonRubric) -> tuple[CodexNativeJudgeParameters, ProviderIdentityV2]:
     parameters = CodexNativeJudgeParameters(
         model="native-fixture",
         cli_version="fixture-v1",
@@ -46,10 +54,10 @@ def _native_identity(rubric: object) -> tuple[object, object]:
     return parameters, _judge_identity(parameters, rubric)
 
 
-class NativeDimensionJudge(DimensionJudge):
+class NativeDimensionJudge(DimensionJudge[CodexNativeJudgeParameters]):
     """Inert host callback supplies dimensions, not a scalar conversion."""
 
-    async def judge(self, inputs: object) -> object:
+    async def judge(self, inputs: object) -> MatchedVariantJudgment:
         result = await super().judge(inputs)
         return MatchedVariantJudgment.model_validate(
             result.model_copy(
@@ -60,7 +68,7 @@ class NativeDimensionJudge(DimensionJudge):
         )
 
 
-def _native_plan(original: object, rubric: object) -> NativeCalibrationPlan:
+def _native_plan(original: ObservedCalibrationPlan, rubric: MatchedComparisonRubric) -> NativeCalibrationPlan:
     parameters, identity = _native_identity(rubric)
     raw = original.model_dump(mode="json", exclude={"schema_version"})
     raw.update(
@@ -69,32 +77,40 @@ def _native_plan(original: object, rubric: object) -> NativeCalibrationPlan:
     return NativeCalibrationPlan.model_validate(raw)
 
 
-def _native_dimensions(root: Path) -> tuple[object, object, list[str]]:
+def _native_dimensions(root: Path) -> tuple[NativeCalibrationPlan, tuple[CalibrationProbeExecution, ...], list[str]]:
     original, frames, events = _dimensions(root)
     plan = _native_plan(original, _plan().rubric)
     converted = []
     for frame in frames:
-        judge = NativeDimensionJudge(frame.judge, frame.judge.score, events)
-        judge.parameters, judge.identity = plan.parameters, plan.judge
+        assert isinstance(frame.judge, DimensionJudge)
+        judge = NativeDimensionJudge(frame.judge, frame.judge.score, events, plan.parameters)
+        judge.identity = plan.judge
         converted.append(replace(frame, judge=judge))
     return plan, tuple(converted), events
 
 
-def _observe_target(original: object, execution: object, rubric: object) -> object:
-    plan = _native_plan(original.calibration.plan, rubric)
+def _observe_target(
+    original: MatchedCalibrationReceipt, execution: MatchedVariantExecution, rubric: MatchedComparisonRubric
+) -> NativeMatchedCalibrationReceipt:
+    calibration = original.calibration
+    assert isinstance(calibration, ObservedCalibrationReceipt) and calibration.plan is not None
+    plan = _native_plan(calibration.plan, rubric)
     definition = execution.definition
-    payload = {"prompt": definition.scenario_set.cases[0].prompt}
+    payload: dict[str, JsonValue] = {"prompt": definition.scenario_set.cases[0].prompt}
     request = _prepared_request(definition, payload)
     events: list[str] = []
     host = SimpleNamespace(identity=plan.judge, parameters=plan.parameters, definition=definition, request=request)
     frames = tuple(_calibration_probe(host, payload, index, events) for index in range(6))
     result = asyncio.run(execute_native_matched_calibration(plan, rubric, frames))
-    assert result.status == "pass", result
-    assert events.count("dimensional_judge") == 6
+    assert result.status == "pass" and events.count("dimensional_judge") == 6, result
     return result
 
 
-def _native_pair(root: Path) -> tuple[object, tuple[object, object]]:
+def _native_pair(
+    root: Path,
+) -> tuple[
+    NativeMatchedComparisonPlan, tuple[NativeMatchedVariantCalibrationBundle, NativeMatchedVariantCalibrationBundle]
+]:
     numeric, calibrations, pairs, _ = _matched(root, child_count=2)
     baseline, candidate = (
         _native_bundle(numeric.rubric, bundle, [getattr(pair, variant) for pair in pairs])
@@ -106,7 +122,7 @@ def _native_pair(root: Path) -> tuple[object, tuple[object, object]]:
     return NativeMatchedComparisonPlan.model_validate(raw), (baseline, candidate)
 
 
-def _pair_judgment(plan: object, variant: str, score: float) -> MatchedVariantJudgment:
+def _pair_judgment(plan: MatchedComparisonPlan, variant: str, score: float) -> MatchedVariantJudgment:
     result = _judgment(plan, variant, score)
     result = _updated_judgment(result, assertion_contract_sha256=plan.case_bindings[0].assertion_contract_sha256)
     digest = _dimension_digest(plan.rubric, result)
@@ -120,8 +136,8 @@ def test_native_dimensional_producer_rejects_numeric_consumer_and_recovers(tmp_p
     assert asyncio.run(execute_matched_calibration(plan, _plan().rubric, frames)).status == "blocked"
     assert not events
     result = asyncio.run(execute_native_matched_calibration(plan, _plan().rubric, frames))
-    assert result.status == "pass" and result.calibration.judge_invocation_count == 6
-    assert [row.score for row in result.calibration.results] == [0.9, 0.1] * 3
+    assert result.status == "pass" and _fixture_present(result.calibration).judge_invocation_count == 6
+    assert [row.score for row in _fixture_present(result.calibration).results] == [0.9, 0.1] * 3
     assert NativeMatchedCalibrationReceipt.model_validate_json(result.model_dump_json()) == result
     with pytest.raises(ValidationError):
         MatchedCalibrationReceipt.model_validate(result)
@@ -181,6 +197,7 @@ def test_callback_invalidated_after_admission_records_no_dispatch(tmp_path: Path
     result = asyncio.run(execute_native_matched_calibration(plan, _plan().rubric, frames))
     assert result.status == "blocked"
     assert result.calibration is not None
+    assert result.calibration.blocker is not None
     assert result.calibration.blocker.code == "calibration_execution_incomplete"
     assert result.calibration.judge_invocation_count == 0
     assert result.calibration.judge_execution_performed is False
@@ -195,8 +212,8 @@ def test_failure_retains_honest_partial_counts_then_recovers(tmp_path: Path, fai
     plan, frames, events = _native_dimensions(tmp_path)
     _break_callback(frames[1].judge, failure)
     result = asyncio.run(execute_native_matched_calibration(plan, _plan().rubric, frames))
-    assert result.status == "blocked" and result.calibration.judge_invocation_count == 2
-    assert len(result.judgments) == len(result.calibration.results) == 1
+    assert result.status == "blocked" and _fixture_present(result.calibration).judge_invocation_count == 2
+    assert len(result.judgments) == len(_fixture_present(result.calibration).results) == 1
     assert events.count("provider") == 2
     assert "private-marker" not in result.model_dump_json()
 
@@ -229,14 +246,14 @@ def _judge_identity_digest(parameters: CodexNativeJudgeParameters, rubric: Any) 
 
 
 def _calibration_probe(
-    host: SimpleNamespace, payload: dict[str, str], index: int, events: list[str]
+    host: SimpleNamespace, payload: dict[str, JsonValue], index: int, events: list[str]
 ) -> CalibrationProbeExecution:
     return CalibrationProbeExecution(
         host.definition,
         host.request,
         SelectedCaseExecutionInput(payload, _safety_for(host.definition, host.request)),
         _Provider(host.request, events, f"calibration output {index}"),
-        NativeDimensionJudge(host, 4.5 if index % 2 == 0 else 0.5, events),
+        NativeDimensionJudge(host, 4.5 if index % 2 == 0 else 0.5, events, host.parameters),
     )
 
 
@@ -305,7 +322,7 @@ def _change_judgment(judgment: dict[str, Any], change: str) -> None:
 def _invalidate_final_judge(
     frames: tuple[CalibrationProbeExecution, ...], change: str
 ) -> tuple[CalibrationProbeExecution, ...]:
-    last = frames[-1].judge
+    last = _fixture_instance(frames[-1].judge, NativeDimensionJudge)
     if change == "alias":
         return (*frames[:-1], replace(frames[-1], judge=frames[0].judge))
     updates = {
@@ -320,14 +337,17 @@ def _invalidate_final_judge(
 
 
 def _invalidate_after_completion(first: CalibrationProbeExecution) -> None:
-    original_complete = first.provider.complete
+    provider = _fixture_instance(first.provider, _Provider)
+    original_complete = provider.complete
 
-    async def invalidate_callback(request: object, payload: object) -> object:
-        result = await original_complete(request, payload)
-        first.judge.judge = None
+    async def invalidate_callback(
+        request: ProviderExecutionRequest, input_payload: JsonValue
+    ) -> ProviderAdapterComplete:
+        result = await original_complete(request, input_payload)
+        object.__setattr__(first.judge, "judge", None)
         return result
 
-    first.provider.complete = invalidate_callback
+    object.__setattr__(provider, "complete", invalidate_callback)
 
 
 def _break_callback(judge: Any, failure: str) -> None:
@@ -364,7 +384,7 @@ async def _cancel_in_judgment(plan: NativeCalibrationPlan, frames: tuple[Calibra
         started.set()
         await asyncio.Future()
 
-    frames[0].judge.judge = wait_for_cancellation
+    object.__setattr__(frames[0].judge, "judge", wait_for_cancellation)
     task = asyncio.create_task(execute_native_matched_calibration(plan, _plan().rubric, frames))
     await asyncio.wait_for(started.wait(), 2)
     task.cancel()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 if TYPE_CHECKING:
     from skills_sdk.evaluation.matched_admission import (
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
         MatchedTrialAdapters,
         MatchedVariantExecution,
     )
-    from skills_sdk.evaluation.matched_calibration import DimensionalJudgeAdapter, DimensionalJudgeInput
+    from skills_sdk.evaluation.matched_calibration import DimensionalJudgeAdapter
     from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext
     from skills_sdk.evaluation.selected_case import SelectedCaseDefinition
     from skills_sdk.models.matched_comparison import MatchedVariantJudgment
@@ -32,7 +32,7 @@ class _FixtureJudge:
     parameters: ScorerJudgeParameters
     judgment: MatchedVariantJudgment
 
-    async def judge(self, inputs: DimensionalJudgeInput) -> object:
+    async def judge(self, inputs: object) -> MatchedVariantJudgment:
         """Return explicit fixture evidence, not external model authenticity."""
         del inputs
         return self.judgment
@@ -125,8 +125,8 @@ def _selected_documents(raw: object, limit: int) -> tuple[str, ...]:
     return tuple(raw)
 
 
-def _text_paths(items: list[object]) -> bool:
-    return all(type(item) is str for item in items)
+def _text_paths(items: object) -> TypeGuard[list[str]]:
+    return type(items) is list and all(type(item) is str for item in items)
 
 
 def _capture_plugin_context(

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from matched_execution_fixtures import MatchedProvider
 from test_live_selected_case import _Provider
 from test_matched_calibration import DimensionJudge
 from test_matched_comparison import _plan
@@ -33,17 +34,18 @@ from skills_sdk.models.matched_feedback import MatchedRegressionReceipt
 from skills_sdk.models.matched_plugin_calibration import MatchedVariantCalibrationBundle
 from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope
 from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present, _invoke_untyped_fixture
 
 
 def _calibrated(root: Path, count: int = 6) -> tuple[MatchedComparisonPlan, MatchedVariantCalibrationBundle, list[str]]:
-    """Obtain actual controlled callbacks; never invent an executed receipt."""
     plan, bundles, batch, events = _matched(root)
     bundle = bundles[0]
     if count == 6:
         return plan, bundle, events
     target = bundle.targets[0]
     texts = tuple(f"held-out output {index}" for index in range(count))
-    calibration = _calibration_plan_with_probes(target.receipt.calibration.plan, texts)
+    original = _fixture_instance(_fixture_present(target.receipt.calibration).plan, ObservedCalibrationPlan)
+    calibration = _calibration_plan_with_probes(original, texts)
     executions = _build_probe_frames(batch[0].baseline, calibration, texts, events)
     events.clear()
     receipt = asyncio.run(execute_matched_calibration(calibration, plan.rubric, executions))
@@ -86,9 +88,11 @@ def _probe_frame(
 ) -> CalibrationProbeExecution:
     score = 4.5 if index % 2 == 0 else 0.5
     provider = _Provider(context.request, events, text)
-    judge = DimensionJudge(context, score, events)
+    judge = DimensionJudge(context, score, events, context.parameters)
     repeats = tuple(
-        CalibrationTrialAdapters(_Provider(context.request, events, text), DimensionJudge(judge, score, events))
+        CalibrationTrialAdapters(
+            _Provider(context.request, events, text), DimensionJudge(judge, score, events, judge.parameters)
+        )
         for _ in range(context.parameters.trial_count - 1)
     )
     return CalibrationProbeExecution(
@@ -100,6 +104,7 @@ def test_observed_calibration_binds_before_matched_execution(tmp_path: Path) -> 
     plan, receipt, _ = _calibrated(tmp_path)
     _require_calibration(plan, plan.lanes[0], "baseline", receipt)
     target = receipt.targets[0]
+    assert target.receipt.calibration is not None
     observed = target.receipt.calibration.model_copy(update={"judge_invocation_count": 0})
     forged_target = target.model_copy(update={"receipt": target.receipt.model_copy(update={"calibration": observed})})
     forged = receipt.model_copy(update={"targets": (forged_target, *receipt.targets[1:])})
@@ -155,7 +160,7 @@ def test_missing_calibration_blocks_without_inspecting_host_batch() -> None:
         def __iter__(self) -> object:
             raise AssertionError("host batch must not be accessed")
 
-    blocker = preflight_matched_lane(_plan(), "local", (None, None), UnreadableBatch())
+    blocker = _invoke_untyped_fixture(preflight_matched_lane, _plan(), "local", (None, None), UnreadableBatch())
     assert blocker is not None and blocker.code == "invalid_matched_execution"
 
 
@@ -235,11 +240,12 @@ def test_nested_plan_and_registry_reject_automatic_entrypoint_then_recover() -> 
 def test_recovery_keeps_passing_baseline_calibration_frozen(tmp_path: Path) -> None:
     failed, plan, calibrations, batch, events = _failure(tmp_path)
     owners = ({"case_id": "case-0", "owner": "SDK maintainer"},)
-    batch[0].candidate.provider.text = "behavior preserved"
+    _fixture_instance(batch[0].candidate.provider, MatchedProvider).text = "behavior preserved"
     changed, changed_bundle = _alter_baseline_calibration(plan, calibrations[0])
     altered = changed_bundle, calibrations[1]
     rejected = asyncio.run(execute_matched_regression(failed, owners, changed, altered, batch))
     assert rejected.status == "blocked" and rejected.rerun is None and not events
+    assert rejected.blocker is not None
     assert rejected.blocker.code == "invalid_matched_feedback"
     recovered = asyncio.run(execute_matched_regression(failed, owners, plan, calibrations, batch))
     assert recovered.status == "closed"

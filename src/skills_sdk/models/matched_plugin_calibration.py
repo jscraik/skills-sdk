@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal, cast
+from typing import Annotated, ClassVar, Literal, cast
 
 from pydantic import Field, field_validator, model_validator
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.evaluation import ScorerProfile
-from skills_sdk.models.inventory import PortablePath, Sha256
+from skills_sdk.models.inventory import PortablePath, Sha256, _literal_field, _model_field
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedComparisonRubric, MatchedLaneSpec
 from skills_sdk.models.matched_ingress import _MatchedContractModel
@@ -18,7 +18,11 @@ from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.safety import _public_text_is_redaction_safe
-from skills_sdk.models.scorer_quality import ScorerJudgeParameters
+from skills_sdk.models.scorer_quality import ScorerJudgeParameters, _JudgeParameters
+
+_MatchedVariantCalibrationBundleVersions = Literal[
+    "matched-variant-calibration/v1", "native-matched-variant-calibration/v1"
+]
 
 
 class MatchedCalibrationTarget(_MatchedContractModel):
@@ -50,7 +54,7 @@ class MatchedCalibrationTarget(_MatchedContractModel):
         return self
 
     def _completed_calibration(self) -> tuple[ObservedCalibrationReceipt, ObservedCalibrationPlan]:
-        observed = self.receipt.calibration
+        observed = cast(ObservedCalibrationReceipt | None, self.receipt.calibration)
         if self.receipt.status != "pass" or observed is None or observed.plan is None:
             raise ValueError("calibration target requires completed observed calibration")
         return observed, observed.plan
@@ -68,11 +72,13 @@ class MatchedCalibrationTarget(_MatchedContractModel):
 class MatchedVariantCalibrationBundle(_MatchedContractModel):
     """A shared judge configuration with explicit child-specific observations."""
 
-    schema_version: Literal["matched-variant-calibration/v1"] = "matched-variant-calibration/v1"
+    schema_version: Annotated[
+        _MatchedVariantCalibrationBundleVersions, _literal_field("matched-variant-calibration/v1")
+    ] = "matched-variant-calibration/v1"
     plugin_candidate: PackageCandidateIdentity
     mode_manifest_sha256: Sha256
     judge: ProviderIdentityV2
-    judge_parameters: ScorerJudgeParameters
+    judge_parameters: Annotated[_JudgeParameters, _model_field(ScorerJudgeParameters)]
     rubric: MatchedComparisonRubric
     targets: tuple[MatchedCalibrationTarget, ...] = Field(min_length=1, max_length=10)
     external_authenticity_verified: Literal[False] = False

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Annotated, Literal, TypeGuard
 
@@ -65,7 +65,7 @@ def _check_depth(depth: int) -> None:
 
 
 @contextmanager
-def _track_container(value: object, active: set[int] | None) -> Iterator[set[int]]:
+def _track_container(value: object, active: set[int] | None) -> Generator[set[int]]:
     active = active if active is not None else set()
     identity = id(value)
     if identity in active:

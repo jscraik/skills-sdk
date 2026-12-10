@@ -12,6 +12,8 @@ import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from installed_observed_calibration_smoke import _fixture_present
+
 REVISION = "1" * 40
 RECEIPT_SCHEMA = "plugin-presentation-check.v1"
 
@@ -42,13 +44,14 @@ def _request(root: Path, image_path: str) -> dict[str, object]:
 
     capture = validate_plugin_package(root, source_revision=REVISION)
     assert capture.status == "pass"
+    assert capture.candidate is not None
     candidate = capture.candidate.model_dump(mode="json")
     image = next(item for item in capture.files if item.path == image_path)
     return {
         "candidate": candidate,
         "mode_manifest_sha256": capture.mode_manifest_sha256,
         "image_approvals": [_image_approval(candidate, image_path, image.sha256)],
-        "copy_approval": _copy_approval(candidate, capture.manifest.openai_settings_sha256),
+        "copy_approval": _copy_approval(candidate, _fixture_present(capture.manifest).openai_settings_sha256),
     }
 
 

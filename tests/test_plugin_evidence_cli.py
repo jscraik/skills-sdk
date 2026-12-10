@@ -11,6 +11,7 @@ import pytest
 from skills_sdk.cli.main import main
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginValidationPolicy
 from skills_sdk.validation import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 REVISION = "1" * 40
 
@@ -89,7 +90,7 @@ def test_cli_rejects_forged_digest_and_recovers(tmp_path: Path, capsys: pytest.C
     forged["manifest"]["openai_settings_sha256"] = "0" * 64
     evidence.write_text(json.dumps(forged), encoding="utf-8")
     blocked = _cli(root, evidence, capsys, "blocked")
-    assert blocked["findings"][0]["code"] == "plugin_evidence_mismatch"
+    assert _fixture_mapping(_fixture_list(blocked["findings"])[0])["code"] == "plugin_evidence_mismatch"
     evidence.write_text(good, encoding="utf-8")
     _cli(root, evidence, capsys, "pass")
 
@@ -106,7 +107,7 @@ def test_cli_explicit_policy_survives_invalid_mismatch_and_recovery(
     _invalidate_policy_evidence(evidence, kind, strict.model_dump(mode="json"))
     blocked = _cli(root, evidence, capsys, "blocked", policy)
     code = "plugin_evidence_mismatch" if kind == "mismatch" else "plugin_evidence_invalid"
-    assert blocked["findings"][0]["code"] == code
+    assert _fixture_mapping(_fixture_list(blocked["findings"])[0])["code"] == code
     assert blocked["policy"] == policy.model_dump(mode="json")
     evidence.write_text(strict.model_dump_json(), encoding="utf-8")
     recovered = _cli(root, evidence, capsys, "pass", policy)
@@ -122,7 +123,7 @@ def _invalidate_policy_evidence(evidence: Path, kind: str, forged: dict[str, obj
     elif kind == "semantic":
         evidence.write_text("{}", encoding="utf-8")
     else:
-        forged["manifest"]["openai_settings_sha256"] = "0" * 64
+        _fixture_mapping(forged["manifest"])["openai_settings_sha256"] = "0" * 64
         evidence.write_text(json.dumps(forged), encoding="utf-8")
 
 
@@ -132,7 +133,7 @@ def test_cli_evidence_path_and_json_bounds(tmp_path: Path, capsys: pytest.Captur
     root, evidence, good = _fixture(tmp_path)
     _replace_fixture_evidence(root, evidence, kind)
     result = _cli(root, evidence, capsys, "blocked")
-    assert result["findings"][0]["code"] == "plugin_evidence_invalid"
+    assert _fixture_mapping(_fixture_list(result["findings"])[0])["code"] == "plugin_evidence_invalid"
     if kind == "directory":
         evidence.rmdir()
     elif kind != "missing":

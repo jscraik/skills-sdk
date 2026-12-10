@@ -28,11 +28,12 @@ from skills_sdk.models.content_review import (
 )
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation.content_review import assess_content_review
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 
 def test_large_valid_assessment_cli_matches_public_api(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root, data = _fixture(tmp_path)
-    data["items"][0]["rationale"] = "Known review. " * 90_000
+    _fixture_mapping(_fixture_list(data["items"])[0])["rationale"] = "Known review. " * 90_000
     review = ContentReviewAssessment.model_validate(data)
     SchemaRegistry().validate("content-review-assessment.v1", review.model_dump(mode="json"))
     assert assess_content_review(root, source_revision=REVISION, assessment=data).status == "pass"
@@ -48,7 +49,7 @@ def test_large_valid_assessment_cli_matches_public_api(tmp_path: Path, capsys: p
 def test_assessment_size_budget_rejects_and_recovers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root, data = _fixture(tmp_path)
     malformed = deepcopy(data)
-    malformed["items"][0]["rationale"] = "Known review. " * 650_000
+    _fixture_mapping(_fixture_list(malformed["items"])[0])["rationale"] = "Known review. " * 650_000
     _assert_oversized_assessment_rejected(root, malformed)
     assessment = tmp_path / "oversized-assessment.json"
     assessment.write_text(json.dumps(malformed))
@@ -164,6 +165,7 @@ def test_invocation_claim_requires_candidate_and_reviewer(tmp_path: Path, missin
 def test_returned_review_requires_observed_invocation(tmp_path: Path) -> None:
     root, data = _fixture(tmp_path)
     review = _assess(root, data)
+    assert review.assessment is not None
     payload = {
         **_blocked_payload(),
         "candidate": data["candidate"],
@@ -183,12 +185,12 @@ def test_warning_only_blocked_result_requires_actual_blocker(
     model: type[ContentReviewResult] | type[ContentReviewExecutionResult], schema: str
 ) -> None:
     payload = _blocked_payload()
-    payload["findings"][0]["severity"] = "warning"
+    _fixture_mapping(_fixture_list(payload["findings"])[0])["severity"] = "warning"
     with pytest.raises(ValidationError):
         model.model_validate(payload)
     with pytest.raises(ContractError):
         SchemaRegistry().validate(schema, payload)
-    payload["findings"][0]["severity"] = "blocker"
+    _fixture_mapping(_fixture_list(payload["findings"])[0])["severity"] = "blocker"
     model.model_validate(payload)
     SchemaRegistry().validate(schema, payload)
 
@@ -267,7 +269,7 @@ def test_streaming_findings_and_evidence_ids_are_not_consumed(tmp_path: Path) ->
     with pytest.raises(ValidationError):
         type(item).model_validate({**item.model_dump(mode="json"), "evidence_ids": evidence_ids})
     assert tuple(evidence_ids) == item.evidence_ids
-    findings = _blocked_payload()["findings"]
+    findings = _fixture_list(_blocked_payload()["findings"])
     iterator = iter(findings)
     with pytest.raises(ValidationError):
         ContentReviewResult.model_validate({**_blocked_payload(), "findings": iterator})
@@ -283,7 +285,7 @@ def test_streaming_findings_and_evidence_ids_are_not_consumed(tmp_path: Path) ->
 def test_nested_finding_refs_reject_without_consumption_and_recover(
     container: Callable, reference: str | bytes, model: type[ContentReviewResult], schema: str
 ) -> None:
-    finding = _blocked_payload()["findings"][0]
+    finding = _fixture_mapping(_fixture_list(_blocked_payload()["findings"])[0])
     references = (value for value in (reference,))
     payload = {**_blocked_payload(), "findings": [container({**finding, "evidence_refs": references})]}
     with pytest.raises(ValidationError):

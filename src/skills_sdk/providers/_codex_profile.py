@@ -11,7 +11,7 @@ import ipaddress
 import re
 import tomllib
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal, TypeGuard, cast
 from urllib.parse import SplitResult, urlsplit
 
 from skills_sdk.core.errors import ContractError
@@ -81,7 +81,7 @@ def _valid_profile_bytes(value: object) -> bool:
     return type(value) is bytes and 0 < len(value) <= _MAX_PROFILE_BYTES
 
 
-def _text(value: object) -> bool:
+def _text(value: object) -> TypeGuard[str]:
     return type(value) is str and 0 < len(value) <= 4096 and value == value.strip() and _public_profile_text(value)
 
 
@@ -153,8 +153,9 @@ def _validate_provider(name: object, entry: object) -> None:
         raise _invalid()
     if set(entry) - _PROVIDER_FIELDS or not all(map(_text, entry.values())):
         raise _invalid()
-    _validate_provider_endpoint(entry)
-    _require_environment_reference(entry)
+    fields = cast(dict[str, object], entry)
+    _validate_provider_endpoint(fields)
+    _require_environment_reference(fields)
 
 
 def _require_environment_reference(entry: dict[str, object]) -> None:
@@ -163,7 +164,7 @@ def _require_environment_reference(entry: dict[str, object]) -> None:
 
 
 def _valid_provider_name(name: object) -> bool:
-    return _text(name) and _PROVIDER.fullmatch(cast(str, name)) is not None
+    return _text(name) and _PROVIDER.fullmatch(name) is not None
 
 
 def _validate_provider_endpoint(entry: dict[str, object]) -> None:
@@ -243,7 +244,7 @@ def _validate_model_selection(model: object, provider: object) -> None:
 
 
 def _valid_model_name(model: object) -> bool:
-    return _text(model) and _MODEL.fullmatch(cast(str, model)) is not None and len(cast(str, model)) <= 128
+    return _text(model) and _MODEL.fullmatch(model) is not None and len(model) <= 128
 
 
 def _require_disabled_features(features: object) -> None:

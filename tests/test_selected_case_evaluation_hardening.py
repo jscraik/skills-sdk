@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Never
 
 import pytest
 import yaml
@@ -43,7 +44,7 @@ def _run_with_evidence(
     adapter: TextProviderAdapter,
     evidence: SelectedCaseJudgeEvidence,
 ) -> EvaluationReceiptV2:
-    inputs = SelectedCaseExecutionInput(_case_prompt(definition), _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(_case_prompt(definition)), _safety_for(definition, request))
     return asyncio.run(execute_selected_case(definition, request, inputs, adapter, evidence))
 
 
@@ -71,13 +72,13 @@ class _HostAdapter:
 
 
 class _NeverCallAdapter(_HostAdapter):
-    async def complete(self, request: object, input_payload: object) -> None:
+    async def complete(self, request: object, input_payload: object) -> Never:
         """Fail if execution reaches the adapter unexpectedly."""
         raise AssertionError("adapter must not be called")
 
 
 class _PrivateFailureAdapter(_HostAdapter):
-    async def complete(self, request: object, input_payload: object) -> None:
+    async def complete(self, request: object, input_payload: object) -> Never:
         """Raise an adapter failure carrying a private code."""
         raise ProviderAdapterFailure(code="client_secret", category="provider", retryable=False, evidence_refs=())
 
@@ -244,7 +245,7 @@ def test_blocked_provider_request_returns_bound_receipt_without_adapter(tmp_path
     """Return bound blocker evidence without invoking an adapter."""
     definition, request = _prepared_case(tmp_path)
     blocked = _blocked_request(request)
-    inputs = SelectedCaseExecutionInput(_case_prompt(definition), None)
+    inputs = SelectedCaseExecutionInput(dict(_case_prompt(definition)), None)
     receipt = asyncio.run(execute_selected_case(definition, blocked, inputs, None, None))
 
     blocker = _assert_blocked(receipt, "safety_unavailable")
@@ -267,7 +268,7 @@ def test_forged_provider_request_is_rejected_before_blocked_receipt(tmp_path: Pa
     definition, request = _prepared_case(tmp_path)
     forged_provider = request.provider.model_copy(update={"model_id": "ghp_secret"})
     forged_request = request.model_copy(update={"provider": forged_provider, "status": "blocked"})
-    inputs = SelectedCaseExecutionInput(_case_prompt(definition), _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(_case_prompt(definition)), _safety_for(definition, request))
 
     with pytest.raises(ContractError, match="invalid_provider_request"):
         asyncio.run(execute_selected_case(definition, forged_request, inputs, None, None))

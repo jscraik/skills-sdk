@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import builtins
 import io
+import os
 import warnings
+from collections.abc import Mapping, Sequence
+from typing import IO, Literal
 
 import pytest
 
 from skills_sdk.validation.plugin_images import inspect_plugin_image
+from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 
 def _raster(image_format: str, size: tuple[int, int] = (48, 48)) -> bytes:
@@ -68,15 +72,25 @@ def test_animation_is_unsupported() -> None:
         inspect_plugin_image("icon.png", buffer.getvalue())
 
 
-def test_missing_optional_decoder_is_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def _without_decoder(monkeypatch: pytest.MonkeyPatch) -> None:
     original = builtins.__import__
 
-    def missing(name: str, *args: object, **kwargs: object) -> object:
+    def missing(
+        name: str,
+        globals: dict[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> object:
         if name == "PIL":
             raise ImportError("optional image decoder unavailable")
-        return original(name, *args, **kwargs)
+        return original(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", missing)
+
+
+def test_missing_optional_decoder_is_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    _without_decoder(monkeypatch)
     with pytest.raises(ImportError):
         inspect_plugin_image("icon.png", b"synthetic")
     assert inspect_plugin_image("icon.svg", _svg()) == ("svg", 48.0, 48.0)
@@ -94,17 +108,27 @@ def test_permissive_decoder_globals_block_without_mutation(monkeypatch: pytest.M
     assert inspect_plugin_image("icon.jpg", payload) == ("jpeg", 48.0, 48.0)
 
 
+def _warn_on_image_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PIL import Image
+
+    original = Image.open
+
+    def warned(
+        fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | IO[bytes],
+        mode: Literal["r"] = "r",
+        formats: list[str] | tuple[str, ...] | None = None,
+    ) -> object:
+        warnings.warn("synthetic caller warning", Image.DecompressionBombWarning, stacklevel=1)
+        return original(fp, mode, formats)
+
+    monkeypatch.setattr(Image, "open", warned)
+
+
 def test_caller_warning_as_error_is_typed_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
     from PIL import Image
 
     payload = _raster("PNG")
-    original = Image.open
-
-    def warned(*args: object, **kwargs: object) -> object:
-        warnings.warn("synthetic caller warning", Image.DecompressionBombWarning, stacklevel=1)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(Image, "open", warned)
+    _warn_on_image_open(monkeypatch)
     _assert_decode_warning_blocks(payload, Image.DecompressionBombWarning)
     monkeypatch.undo()
     assert inspect_plugin_image("icon.png", payload) == ("png", 48.0, 48.0)
@@ -204,14 +228,7 @@ def test_screenshot_profile_bounds_and_svg_rejection() -> None:
 
 
 def test_screenshot_missing_decoder_is_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    original = builtins.__import__
-
-    def missing(name: str, *args: object, **kwargs: object) -> object:
-        if name == "PIL":
-            raise ImportError("optional image decoder unavailable")
-        return original(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", missing)
+    _without_decoder(monkeypatch)
     with pytest.raises(ImportError):
         inspect_plugin_image("screenshot.png", b"synthetic", kind="screenshot")
 
@@ -219,4 +236,4 @@ def test_screenshot_missing_decoder_is_import_error(monkeypatch: pytest.MonkeyPa
 @pytest.mark.parametrize("kind", ["other", "", None, True, 1])
 def test_invalid_kind_rejected(kind: object) -> None:
     with pytest.raises(ValueError, match="inspection kind"):
-        inspect_plugin_image("icon.svg", _svg(), kind=kind)
+        _invoke_untyped_fixture(inspect_plugin_image, "icon.svg", _svg(), kind=kind)

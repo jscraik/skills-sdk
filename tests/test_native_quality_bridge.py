@@ -14,7 +14,7 @@ from test_quality_workflow import QualityFixtureReviewer, _assessment, _request
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.evaluation.quality_workflow import check_local_quality
-from skills_sdk.models.native_quality import NativeLocalCheckRequest, NativeLocalCheckResult
+from skills_sdk.models.native_quality import NativeLocalCheckRequest, NativeLocalCheckResult, NativeScorerQualityReceipt
 from skills_sdk.models.observed_calibration import (
     CalibrationJudgeVerdict,
     HeldOutCalibrationProbe,
@@ -24,6 +24,7 @@ from skills_sdk.models.observed_calibration import (
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2
 from skills_sdk.providers.codex_judge import CodexJudgeSettings
 from skills_sdk.validation import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_present
 
 _SETTINGS = CodexJudgeSettings("gpt-6.1-sol", "0.153.4", ())
 _CALIBRATION_MINIMUMS = {
@@ -66,7 +67,9 @@ def _fixture(root: Path, external: bool = False) -> tuple:
     request = _request(root)
     package = next(root.rglob("SKILL.md")).parent
     metadata = _declare_native_scorer(package, external)
-    candidate = validate_skill_package(package, source_revision=REVISION).candidate.model_dump(mode="json")
+    candidate = _fixture_present(validate_skill_package(package, source_revision=REVISION).candidate).model_dump(
+        mode="json"
+    )
     scorer = _scorer_identity(candidate, metadata, external)
     labels = tuple(
         "pass" if case["probe_type"] == "obvious_correct" else "fail" for case in metadata["calibration_cases"]
@@ -94,6 +97,7 @@ def test_native_bridge_stops_recovers_and_round_trips(tmp_path: Path) -> None:
     )
     assert passed.status == "local_checks_passed", passed
     assert type(passed.request) is NativeLocalCheckRequest
+    assert passed.final_capture is not None
     assert passed.final_capture.candidate == passed.request.candidate
     assert not passed.evaluation_executed and not passed.promotion_authorized
     assert NativeLocalCheckResult.model_validate_json(passed.model_dump_json()) == passed
@@ -138,7 +142,9 @@ def test_external_declaration_maps_to_canonical_plan_type(tmp_path: Path) -> Non
     package, request, observed = _fixture(tmp_path, external=True)
     passed = _assess_native_quality(package, request, observed)
     assert passed.status == "local_checks_passed", passed
-    assert passed.stages[-3].receipt.scorer_type == "external"
+    stage = passed.stages[-3]
+    assert isinstance(stage.receipt, NativeScorerQualityReceipt)
+    assert stage.receipt.scorer_type == "external"
 
 
 @pytest.mark.parametrize("intent", ["create", "update"])
@@ -249,9 +255,11 @@ def _scorer_identity(candidate: dict[str, Any], metadata: dict[str, Any], extern
 def _assess_native_quality(
     package: Path, request: dict[str, Any], observation: NativeCalibrationReceipt
 ) -> NativeLocalCheckResult:
-    return asyncio.run(
+    result = asyncio.run(
         check_local_quality(package, {**request, "calibration": observation}, assessment=_assessment(package))
     )
+    assert isinstance(result, NativeLocalCheckResult)
+    return result
 
 
 def _change_plan(raw: dict[str, Any], defect: str) -> None:
@@ -286,7 +294,9 @@ def _replace_probe_ids(probes: list[dict[str, Any]]) -> list[str]:
 
 def _invalid_observation(observed: NativeCalibrationReceipt, defect: str) -> NativeCalibrationReceipt:
     if defect == "candidate":
+        assert observed.plan is not None
         candidate = observed.plan.candidate.model_copy(update={"source_revision": "2" * 40})
+        assert observed.plan is not None
         return observed.model_copy(update={"plan": observed.plan.model_copy(update={"candidate": candidate})})
     overwrites = {
         "partial": {"results": observed.results[:-1]},

@@ -20,6 +20,7 @@ from skills_sdk.models.plugin_build import PluginBuildReceipt, PluginHardeningPo
 from skills_sdk.models.plugin_presentation import PluginPresentationRequest
 from skills_sdk.packaging import build_plugin_package, build_skill_package, harden_plugin_package
 from skills_sdk.packaging import manifest as service
+from tests.installed_observed_calibration_smoke import _fixture_present
 
 REVISION = "1" * 40
 
@@ -59,6 +60,7 @@ def test_whole_plugin_read_only_build_hardening_and_schema_roundtrip(tmp_path: P
     assert hardened.build.build_digest == build.build_digest
     assert _snapshot(root) == before
     for receipt in (build, hardened):
+        assert build.validation.candidate is not None
         _assert_read_only_receipt(receipt, build.validation.candidate.package_id)
     _assert_standalone_build_boundaries(root)
 
@@ -203,6 +205,7 @@ def test_minimal_blocked_receipt_parses_with_unbound_candidate() -> None:
     SchemaRegistry().validate("plugin-build.v1", payload)
     result = parse_receipt(payload)
     assert result.status == "blocked" and result.candidate is None and result.evidence == ()
+    assert result.blocker is not None
     assert result.blocker.code == "fixture_blocked"
 
 
@@ -266,7 +269,7 @@ def _assert_read_only_receipt(receipt: PluginBuildReceipt | PluginHardeningRecei
     SchemaRegistry().validate(receipt.schema_version.replace("/", "."), payload)
     parsed = parse_receipt(payload)
     assert parsed.status == "pass"
-    assert parsed.candidate.package_id == package_id
+    assert _fixture_present(parsed.candidate).package_id == package_id
     assert type(receipt).model_validate_json(receipt.model_dump_json()) == receipt
 
 
@@ -296,6 +299,7 @@ def _receipt_with_findings(findings: Iterable[dict[str, str]]) -> dict[str, obje
 def _assert_owned_findings(result: Receipt, expected: Receipt) -> None:
     frozen = result.payload["validation"]["findings"]
     assert len(frozen) == 1
+    assert result.blocker is not None
     assert frozen[0]["code"] == result.blocker.code == "fixture_blocked"
     assert frozen[0]["message"] == "Synthetic invalid source"
     assert result.receipt_id == expected.receipt_id

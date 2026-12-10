@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from test_matched_comparison import _plan
@@ -19,6 +19,7 @@ from skills_sdk.providers._codex_profile_binding import (
     _check_codex_profile_binding,
     _CodexProfileSource,
 )
+from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 _LOCAL = b"""model = "example-model:small"
 model_provider = "example-local"
@@ -84,7 +85,7 @@ _SOURCE = _CodexProfileSource("oss-local.config.toml", _LOCAL, _PROVIDER, _CATAL
 
 
 @pytest.mark.parametrize("role", ["generator", "judge"])
-def test_named_profiles_bind_both_lanes_without_changing_active_cases(role: str) -> None:
+def test_named_profiles_bind_both_lanes_without_changing_active_cases(role: Literal["generator", "judge"]) -> None:
     plan = _profile_plan()
     cloud = _CodexProfileSource("oss-cloud.config.toml", _CLOUD)
     for source in (_SOURCE, cloud):
@@ -242,4 +243,4 @@ def test_inline_provider_ports_reject_and_recover(port: str) -> None:
 @pytest.mark.parametrize("lane", ["other", None, [], {}])
 def test_unsupported_lane_fails_before_parsing(lane: object) -> None:
     with pytest.raises(ContractError):
-        _parse_codex_profile(_LOCAL, lane)
+        _invoke_untyped_fixture(_parse_codex_profile, _LOCAL, lane)

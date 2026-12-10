@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import UserDict
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Never
 
 from installed_content_review_workers import FixtureReviewer, _active_children, _assert_recovered
 from pydantic import ValidationError
@@ -55,8 +55,8 @@ class OrdinaryTransferFailure(Exception):
     """Caller-defined ordinary transfer failure."""
 
 
-class CustomTransferFailureReviewer:
-    def __reduce_ex__(self, protocol: int) -> object:
+class CustomTransferFailureReviewer(FixtureReviewer):
+    def __reduce_ex__(self, protocol: object, /) -> Never:
         raise OrdinaryTransferFailure("private transfer diagnostic")
 
 
@@ -213,7 +213,11 @@ def _assert_finding_invariants(
     model: type[ContentReviewResult] | type[ContentReviewExecutionResult], schema: str, blocker: SkillPackageFinding
 ) -> None:
     finding = blocker.model_dump(mode="json")
-    warning_only = {"candidate": None, "status": "blocked", "findings": [{**finding, "severity": "warning"}]}
+    warning_only: dict[str, object] = {
+        "candidate": None,
+        "status": "blocked",
+        "findings": [{**finding, "severity": "warning"}],
+    }
     _assert_contract_rejects(model, schema, warning_only)
     corrected = {**warning_only, "findings": [finding]}
     model.model_validate(corrected)

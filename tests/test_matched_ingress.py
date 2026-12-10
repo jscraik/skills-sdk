@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from _collections_abc import dict_values
 from collections import UserList
+from collections.abc import Iterator
 
 import pytest
-from pydantic import ValidationError, model_serializer
+from pydantic import BaseModel, ValidationError, model_serializer
 from test_matched_comparison import _judgment, _plan
 
 from skills_sdk.core.errors import ContractError
@@ -51,7 +53,7 @@ def _hidden_provider(lane: MatchedLaneSpec, calls: list[str]) -> ProviderIdentit
             calls.append("serializer")
             return lane.judge.model_dump(mode="python")
 
-    return HiddenProvider.model_construct(**dict(lane.judge.__dict__, provider_kind="bogus"))
+    return HiddenProvider.model_construct(None, **dict(lane.judge.__dict__, provider_kind="bogus"))
 
 
 @pytest.mark.parametrize("mixed_mapping", [False, True])
@@ -96,8 +98,8 @@ def test_dictionary_subclass_cannot_hide_invalid_members() -> None:
     right = _judgment(_plan(), "candidate", 3.0)
 
     class HiddenMembers(dict[str, object]):
-        def values(self) -> tuple[object, ...]:
-            return ()
+        def values(self) -> dict_values[str, object]:
+            return dict[str, object]().values()
 
     hidden = HiddenMembers(right.evidence.__dict__)
     hidden["provider"] = right.evidence.provider.model_copy(update={"model_id": b"local-fixture"})
@@ -115,7 +117,7 @@ def _forge_model_storage(hidden: ProviderIdentityV2, storage: str, calls: list[s
 
 def _hidden_members(data: dict[str, object], calls: list[str]) -> dict[str, object]:
     class HiddenMembers(dict[str, object]):
-        def __iter__(self) -> object:
+        def __iter__(self) -> Iterator[str]:
             calls.append("iteration")
             return iter(())
 
@@ -178,7 +180,7 @@ def test_unsupported_objects_are_rejected_without_type_hooks(attack: str) -> Non
     assert MatchedLaneSpec.model_validate(lane) == lane
 
 
-def _assert_model_rejects(model: type, incoming: object, raw: dict, boundary: str) -> None:
+def _assert_model_rejects(model: type[BaseModel], incoming: object, raw: dict, boundary: str) -> None:
     with pytest.raises(ValidationError):
         if boundary == "json":
             model.model_validate_json(json.dumps(raw))
@@ -194,16 +196,17 @@ def _padded_plan(plan: MatchedComparisonPlan, raw: dict, field: str, padded: str
     scope = plan.plugin_scope.model_copy(update={"baseline": capture})
     if boundary == "copied":
         return plan.model_copy(update={"plugin_scope": scope})
-    return MatchedComparisonPlan.model_construct(**dict(plan.__dict__, plugin_scope=scope))
+    return MatchedComparisonPlan.model_construct(None, **dict(plan.__dict__, plugin_scope=scope))
 
 
 def _padded_assessment(blocked: MatchedPairAssessment, raw: dict, boundary: str) -> object:
     if boundary in ("raw", "json"):
         return raw
+    assert blocked.blocker is not None
     blocker = blocked.blocker.model_copy(update={"code": raw["blocker"]["code"]})
     if boundary == "copied":
         return blocked.model_copy(update={"blocker": blocker})
-    return MatchedPairAssessment.model_construct(**dict(blocked.__dict__, blocker=blocker))
+    return MatchedPairAssessment.model_construct(None, **dict(blocked.__dict__, blocker=blocker))
 
 
 @pytest.mark.parametrize("field", ["package_id", "source_revision", "content_sha256"])
@@ -228,6 +231,7 @@ def test_padded_nested_identity_is_rejected_and_canonical_input_recovers(field: 
 def test_padded_inherited_blocker_code_cannot_be_laundered(boundary: str) -> None:
     blocked = assess_matched_pair(None, "local", None, None)
     raw = blocked.model_dump(mode="json")
+    assert blocked.blocker is not None
     raw["blocker"]["code"] = " " + blocked.blocker.code + " "
     incoming = _padded_assessment(blocked, raw, boundary)
     _assert_model_rejects(MatchedPairAssessment, incoming, raw, boundary)

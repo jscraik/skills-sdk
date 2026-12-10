@@ -136,7 +136,9 @@ def test_blocked_plan_projects_resolved_package_identity_not_registry_fields() -
     plan = _plan(package_receipt, registry_receipt, RuntimeLock())
     assert plan.status == "blocked"
     assert plan.candidate == package_receipt.candidate
+    assert package_receipt.candidate is not None
     assert plan.package_name == package_receipt.candidate.package_id
+    assert package_receipt.manifest is not None
     assert plan.version == package_receipt.manifest.version
     assert plan.package_digest == package_receipt.package_digest
 

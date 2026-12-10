@@ -7,9 +7,18 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from skills_sdk.core.paths import require_portable_relative_path
-from skills_sdk.models.inventory import NonEmptyText, PackageId, PortablePath, _ContractModel
+from skills_sdk.models.inventory import (
+    NonEmptyText,
+    PackageId,
+    PortablePath,
+    _ContractModel,
+    _literal_field,
+    _model_field,
+)
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.packaging import BlockerCode
+
+_ScenarioQualityReceiptVersions = Literal["scenario-quality/v1", "scenario-quality/v2"]
 
 
 class ScenarioQualityFinding(_ContractModel):
@@ -44,8 +53,13 @@ class ScenarioQualityAppliedPolicyV2(_ContractModel):
     minimum_negative_or_edge: Literal[1]
 
 
+_AppliedPolicy = ScenarioQualityAppliedPolicy | ScenarioQualityAppliedPolicyV2
+
+
 class ScenarioQualityReceipt(_ContractModel):
-    schema_version: Literal["scenario-quality/v1"] = "scenario-quality/v1"
+    schema_version: Annotated[_ScenarioQualityReceiptVersions, _literal_field("scenario-quality/v1")] = (
+        "scenario-quality/v1"
+    )
     candidate: PackageCandidateIdentity | None = None
     scenario_set_id: NonEmptyText | None = None
     scope: Literal["all", "release"]
@@ -53,7 +67,7 @@ class ScenarioQualityReceipt(_ContractModel):
     scenario_count: int = Field(ge=0)
     pressure_or_regression_count: int = Field(default=0, ge=0)
     negative_or_edge_count: int = Field(default=0, ge=0)
-    effective_policy: ScenarioQualityAppliedPolicy
+    effective_policy: Annotated[_AppliedPolicy, _model_field(ScenarioQualityAppliedPolicy)]
     findings: tuple[ScenarioQualityFinding, ...] = ()
     mutation_performed: Literal[False] = False
     network_used: Literal[False] = False
@@ -103,8 +117,10 @@ class ScenarioQualityReceipt(_ContractModel):
 
 
 class ScenarioQualityReceiptV2(ScenarioQualityReceipt):
-    schema_version: Literal["scenario-quality/v2"] = "scenario-quality/v2"
-    effective_policy: ScenarioQualityAppliedPolicyV2
+    schema_version: Annotated[_ScenarioQualityReceiptVersions, _literal_field("scenario-quality/v2")] = (
+        "scenario-quality/v2"
+    )
+    effective_policy: Annotated[_AppliedPolicy, _model_field(ScenarioQualityAppliedPolicyV2)]
 
     @model_validator(mode="after")
     def passing_active_set_has_ten_cases(self) -> ScenarioQualityReceiptV2:

@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 from test_codex_judge import _events, _executable
+from test_live_selected_case import _Provider
 from test_observed_calibration import NumericJudge, _batch
 
 from skills_sdk.core.digests import canonical_json_sha256
@@ -25,7 +26,10 @@ from skills_sdk.models.observed_calibration import (
     NativeCalibrationReceipt,
     ObservedCalibrationPlan,
 )
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 from skills_sdk.providers.codex_judge import CodexCalibrationJudgeAdapter, CodexJudgeAdapter, CodexJudgeSettings
+from tests.installed_observed_calibration_smoke import _fixture_instance
 
 
 async def _retain(ref: str, data: bytes) -> None:
@@ -75,14 +79,11 @@ def _replace_judge(
 
 
 def _cleanup_result_owner(cleanup_result: object) -> type[CodexJudgeAdapter]:
-    class CleanupResultOwner(CodexJudgeAdapter):
-        """Close actual controlled resources before returning the selected result."""
+    async def cleanup(owner: CodexJudgeAdapter) -> object:
+        await CodexJudgeAdapter.cleanup(owner)
+        return cleanup_result
 
-        async def cleanup(self) -> object:
-            await super().cleanup()
-            return cleanup_result
-
-    return CleanupResultOwner
+    return type("CleanupResultOwner", (CodexJudgeAdapter,), {"cleanup": cleanup})
 
 
 def _failing_cleanup_owner(failure: BaseException) -> type[CodexJudgeAdapter]:
@@ -96,7 +97,15 @@ def _failing_cleanup_owner(failure: BaseException) -> type[CodexJudgeAdapter]:
     return FailingCleanupOwner
 
 
+def _drift_judge(judge: NumericJudge, plan: NativeCalibrationPlan, change: str) -> None:
+    if change == "identity":
+        judge.identity = judge.identity.model_copy(update={"model_id": "changed-model"})
+    else:
+        judge.parameters = plan.parameters.model_copy(update={"timeout_seconds": 60})
+
+
 def _assert_partial_cleanup_result(result: NativeCalibrationReceipt, index: int, events: list[str]) -> None:
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "calibration_execution_incomplete"
     assert result.judge_execution_performed and result.judge_invocation_count == index + 1
     assert len(result.results) == index and events.count("provider") == index + 1
@@ -113,18 +122,17 @@ def _assert_fresh_batch_succeeds(tmp_path: Path) -> None:
 def _change_judge_after_dispatch(
     first: CalibrationProbeExecution, judge: NumericJudge, plan: NativeCalibrationPlan, change: str
 ) -> None:
-    complete = first.provider.complete
+    provider = _fixture_instance(first.provider, _Provider)
+    complete = provider.complete
 
-    async def change_after_dispatch(request: object, payload: object) -> object:
-        """Simulate a host capability changing after the first provider request."""
-        result = await complete(request, payload)
-        if change == "identity":
-            judge.identity = judge.identity.model_copy(update={"model_id": "changed-model"})
-        else:
-            judge.parameters = plan.parameters.model_copy(update={"timeout_seconds": 60})
+    async def change_after_dispatch(
+        request: ProviderExecutionRequest, input_payload: JsonValue
+    ) -> ProviderAdapterComplete:
+        result = await complete(request, input_payload)
+        _drift_judge(judge, plan, change)
         return result
 
-    first.provider.complete = change_after_dispatch
+    object.__setattr__(provider, "complete", change_after_dispatch)
 
 
 def _native_plan_payload(plan: NativeCalibrationPlan, parameters: CodexNativeJudgeParameters) -> dict[str, Any]:
@@ -188,6 +196,7 @@ def test_native_parameters_reject_invented_or_weakened_controls(tmp_path: Path, 
     with pytest.raises(ValidationError):
         NativeCalibrationPlan.model_validate(raw)
     result = asyncio.run(execute_native_calibration(raw, executions))
+    assert result.blocker is not None
     assert result.blocker.code == "invalid_calibration_input"
     assert not result.judge_execution_performed and events == []
 
@@ -200,8 +209,10 @@ def test_native_settings_drift_and_reuse_block_before_judgment(tmp_path: Path) -
         NativeCalibrationPlan.model_validate(raw)
     aliased = (executions[0], replace(executions[1], judge=executions[0].judge))
     result = asyncio.run(execute_native_calibration(plan, aliased))
+    assert result.blocker is not None
     assert result.blocker.code == "calibration_capability_reuse" and events == []
     old = asyncio.run(execute_scorer_calibration(plan, executions))
+    assert old.blocker is not None
     assert old.blocker.code == "invalid_calibration_input" and events == []
 
 
@@ -253,6 +264,7 @@ def test_native_forged_parameters_and_partial_receipt_are_rejected(tmp_path: Pat
     plan, executions, events = _native_batch(tmp_path)
     forged = plan.model_copy(update={"parameters": plan.parameters.model_copy(update={"temperature": 0.0})})
     result = asyncio.run(execute_native_calibration(forged, executions))
+    assert result.blocker is not None
     assert result.blocker.code == "invalid_calibration_input" and events == []
     passed = asyncio.run(execute_native_calibration(plan, executions))
     raw = passed.model_dump(mode="json")
@@ -287,6 +299,7 @@ def test_native_policy_failure_retains_complete_observed_results(tmp_path: Path)
     plan, executions, _ = _native_batch(tmp_path)
     _executable(tmp_path / "judge1", "print(" + repr(_events(0.9, executions[1].definition.semantic_signal_ids)) + ")")
     result = asyncio.run(execute_native_calibration(plan, executions))
+    assert result.blocker is not None
     assert result.blocker.code == "calibration_policy_failed"
     assert len(result.results) == result.judge_invocation_count == 2
     SchemaRegistry().validate("native-calibration.v1", result.model_dump(mode="json"))

@@ -22,6 +22,7 @@ from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
 from skills_sdk.providers import ProviderAdapterComplete
+from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 @dataclass(slots=True)
@@ -200,5 +201,5 @@ def test_id_only_old_request_cannot_dispatch(tmp_path: Path, lane: str) -> None:
     adapters = _ObservedProvider(request, events), _ObservedJudge(request.provider, events)
     receipt = fixture.observed(lane, request, fixture.payload, adapters)
     assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker.code == "package_safety_evidence_required"
+    assert _fixture_present(receipt.case_results[0].blocker).code == "package_safety_evidence_required"
     assert events == []

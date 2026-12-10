@@ -17,20 +17,27 @@ from test_selected_case_evaluation import REVISION, _prepared_request, _safety_f
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.evaluation.matched_calibration import execute_matched_calibration
+from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, load_selected_case
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
+from skills_sdk.models.matched_comparison import MatchedComparisonRubric, MatchedLaneSpec
 from skills_sdk.models.matched_plugin_calibration import (
     MatchedCalibrationTarget,
     MatchedVariantCalibrationBundle,
+    _CalibrationTargets,
     _require_plugin_calibration_bundle,
 )
 from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation
+from skills_sdk.providers.types import JsonValue
 from skills_sdk.validation.plugin_package import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_list, _fixture_mapping
 
 
-def _bundle(root: Path) -> tuple[object, object, object, tuple[object, ...]]:
+def _bundle(
+    root: Path,
+) -> tuple[PluginPackageValidation, MatchedVariantCalibrationBundle, MatchedLaneSpec, _CalibrationTargets]:
     """Observe two distinct assertion targets for one captured child."""
     (root / "skills").mkdir()
     (root / "plugin.json").write_text(json.dumps({"$schema": PLUGIN_SCHEMA_URI, "name": "calibration"}))
@@ -46,10 +53,26 @@ def _bundle(root: Path) -> tuple[object, object, object, tuple[object, ...]]:
 
 
 def _observe_targets(
-    root: Path, observed: ObservedCalibrationPlan, frames: tuple[object, ...], rubric: object, events: list[str]
+    root: Path,
+    observed: ObservedCalibrationPlan,
+    frames: tuple[CalibrationProbeExecution, ...],
+    rubric: MatchedComparisonRubric,
+    events: list[str],
 ) -> tuple[MatchedCalibrationReceipt, MatchedCalibrationReceipt]:
     """Run real dimensional calibration for both assertion targets."""
     first = asyncio.run(execute_matched_calibration(observed, rubric, frames))
+    second = _observe_secondary_target(root, observed, frames, rubric, events)
+    assert first.status == second.status == "pass"
+    return first, second
+
+
+def _observe_secondary_target(
+    root: Path,
+    observed: ObservedCalibrationPlan,
+    frames: tuple[CalibrationProbeExecution, ...],
+    rubric: MatchedComparisonRubric,
+    events: list[str],
+) -> MatchedCalibrationReceipt:
     definition = load_selected_case(
         root / "skills/simplify", source_revision=REVISION, case_id="edge-empty-diff", mode="release"
     )
@@ -57,20 +80,19 @@ def _observe_targets(
         dict(observed.__dict__, assertion_contract_sha256=definition.assertion_contract_sha256)
     )
     changed = _replace_calibration_frames(definition, frames, events)
-    final = asyncio.run(execute_matched_calibration(second, rubric, changed))
-    assert first.status == final.status == "pass"
-    return first, final
+    return asyncio.run(execute_matched_calibration(second, rubric, changed))
 
 
 def _replace_calibration_frames(
-    definition: SelectedCaseDefinition, frames: tuple[object, ...], events: list[str]
-) -> tuple[object, ...]:
+    definition: SelectedCaseDefinition, frames: tuple[CalibrationProbeExecution, ...], events: list[str]
+) -> tuple[CalibrationProbeExecution, ...]:
     """Bind each probe's request, safety input and judge to the second assertion contract."""
-    payload = {"prompt": definition.scenario_set.cases[0].prompt}
+    payload: dict[str, JsonValue] = {"prompt": definition.scenario_set.cases[0].prompt}
     request = _prepared_request(definition, payload)
     changed = []
     for index, frame in enumerate(frames):
-        judge = DimensionJudge(frame.judge, 4.5 if index % 2 == 0 else 0.5, events)
+        original = _fixture_instance(frame.judge, DimensionJudge)
+        judge = DimensionJudge(original, 4.5 if index % 2 == 0 else 0.5, events, original.parameters)
         judge.definition, judge.request = definition, request
         inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
         changed.append(replace(frame, definition=definition, request=request, inputs=inputs, judge=judge))
@@ -80,10 +102,10 @@ def _replace_calibration_frames(
 def _calibration_bundle(
     plugin: PluginPackageValidation,
     observed: ObservedCalibrationPlan,
-    rubric: object,
+    rubric: MatchedComparisonRubric,
     receipts: tuple[MatchedCalibrationReceipt, ...],
 ) -> MatchedVariantCalibrationBundle:
-    """Bind unique observed targets to the captured plugin and judge parameters."""
+    assert plugin.candidate is not None and plugin.mode_manifest_sha256 is not None
     return MatchedVariantCalibrationBundle(
         plugin_candidate=plugin.candidate,
         mode_manifest_sha256=plugin.mode_manifest_sha256,
@@ -96,6 +118,7 @@ def _calibration_bundle(
 
 def _target(receipt: MatchedCalibrationReceipt) -> MatchedCalibrationTarget:
     """Retain a calibration result for the exact child and assertion digest it observed."""
+    assert receipt.calibration is not None and receipt.calibration.plan is not None
     plan = receipt.calibration.plan
     return MatchedCalibrationTarget(
         skill_path="skills/simplify",
@@ -106,7 +129,12 @@ def _target(receipt: MatchedCalibrationReceipt) -> MatchedCalibrationTarget:
     )
 
 
-def _require(plugin: object, bundle: object, lane: object, required: tuple[object, ...]) -> object:
+def _require(
+    plugin: PluginPackageValidation,
+    bundle: MatchedVariantCalibrationBundle,
+    lane: MatchedLaneSpec,
+    required: _CalibrationTargets,
+) -> MatchedVariantCalibrationBundle:
     return _require_plugin_calibration_bundle(
         bundle, plugin, bundle.rubric, (lane, canonical_json_sha256(bundle.model_dump(mode="json"))), required
     )
@@ -142,24 +170,24 @@ def test_calibration_bundle_tampering_rejects_and_recovers(tmp_path: Path, chang
 def _tamper_with_bundle(raw: dict[str, object], change: str) -> None:
     """Change one bundle-level field or delegate a target-level mutation."""
     if change == "judge":
-        raw["judge"]["adapter_version_or_digest"] = "different"
+        _fixture_mapping(raw["judge"])["adapter_version_or_digest"] = "different"
     elif change == "settings":
-        raw["judge_parameters"]["temperature"] = 0.2
+        _fixture_mapping(raw["judge_parameters"])["temperature"] = 0.2
     elif change == "rubric":
-        raw["rubric"]["rubric_id"] = "different"
+        _fixture_mapping(raw["rubric"])["rubric_id"] = "different"
     else:
         _tamper_with_target(raw, change)
 
 
 def _tamper_with_target(raw: dict[str, object], change: str) -> None:
     """Alter target identity, bound assertions or uniqueness."""
-    target = raw["targets"][0]
+    target = _fixture_mapping(_fixture_list(raw["targets"])[0])
     if change == "child":
-        target["child_candidate"]["content_sha256"] = "0" * 64
+        _fixture_mapping(target["child_candidate"])["content_sha256"] = "0" * 64
     elif change == "assertions":
         target["assertion_contract_sha256"] = "0" * 64
     elif change == "scorer":
-        target["scorer"]["version_or_digest"] = "different"
+        _fixture_mapping(target["scorer"])["version_or_digest"] = "different"
     elif change == "plugin_as_child":
         target["child_candidate"] = raw["plugin_candidate"]
     else:
@@ -186,7 +214,7 @@ def _mismatched_bundle(bundle: MatchedVariantCalibrationBundle, change: str) -> 
     return bundle
 
 
-def _mismatched_targets(required: tuple[object, ...], change: str) -> tuple[object, ...]:
+def _mismatched_targets(required: _CalibrationTargets, change: str) -> _CalibrationTargets:
     """Require a missing child or a different scorer for the selected drift case."""
     path, assertions, scorer = required[0]
     if change == "missing_child":
