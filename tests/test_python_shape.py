@@ -226,3 +226,20 @@ def test_malformed_indentation_is_a_typed_tokenize_finding(tmp_path: Path) -> No
     findings = _python_findings(tmp_path, source)
 
     assert any(finding.code == "tokenize" for finding in findings)
+
+
+@pytest.mark.parametrize(
+    ("signature", "expected"),
+    [
+        ("a: int, b: int, /, c: int, *, d: int, e: int", []),
+        ("a: int, b: int, /, c: int, *, d: int, e: int, f: int", ["public-parameters"]),
+        ("a: int, /, *values: int, **options: str", []),
+        ("a: int, /, *values, **options", ["public-typing", "public-typing"]),
+    ],
+)
+def test_python_shape_counts_and_checks_all_parameter_kinds(
+    tmp_path: Path, signature: str, expected: list[str]
+) -> None:
+    source = tmp_path / "shape.py"
+    source.write_text(f"def run({signature}) -> None:\n    pass\n" + "\n" * 148, encoding="utf-8")
+    assert [finding.code for finding in _python_findings(tmp_path, source)] == expected

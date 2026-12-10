@@ -34,7 +34,7 @@ PR_TEMPLATE_VALIDATOR = ".github/scripts/validate_pr_template_body.py"
 PR_TEMPLATE_BOOTSTRAP_BASE = "564c5df731897f082410b9a643f518c5e301820a"
 REQUIRED_MYPY_FILES = (
     "scripts/check_repository_standards.py",
-    "tests/test_repository_standards.py",
+    "tests/test_python_shape.py",
     "tests/test_repository_config_standards.py",
     "tests/test_repository_dependency_boundaries.py",
     "tests/test_repository_prose_standards.py",
@@ -117,7 +117,7 @@ def _tool_pin_findings(pyproject: dict[str, Any], mise: dict[str, Any], lock: di
 
 def _tool_versions(pyproject: dict[str, Any], mise_tools: dict[str, Any]) -> dict[str, str | None]:
     development = pyproject["dependency-groups"]["dev"]
-    observed = {
+    observed: dict[str, str | None] = {
         tool.replace("-", "_"): _dependency_version(development, tool)
         for tool in ("ruff", "pytest", "pytest-xdist", "mypy", "types-jsonschema", "types-pyyaml")
     }

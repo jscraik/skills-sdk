@@ -35,6 +35,39 @@ runtime policy are not dependencies of this SDK.
   frozen v1 model or generated schema. Unknown receipt families fail closed.
 - Keep validation, provider execution, registry mutation, runtime installation,
   and publication as separate evidence lanes.
+- Trace the normal CLI or API caller before changing a boundary. Check
+  re-exports, configuration, serialized fields, and generated schemas for
+  consumers that import searches miss. Preserve defaults, error behavior, and
+  ordering unless the change explicitly revises the contract.
+- Keep policy with its owning service and compose operations at the entrypoint.
+  Extract a shared mechanism when it removes repeated caller work or protects
+  a named invariant. For a migration, identify the old and new entrypoints,
+  affected callers, compatibility checks, and conditions for retiring the old
+  form.
+
+## Verification for maintainers and agents
+
+- Use [the CLI reference](docs/cli.md) and [the API reference](docs/api.md) to
+  find the maintained entrypoint. Verify the normal caller path, one relevant
+  rejection, and any state change the operation promises. Derive expected
+  results from the contract or a fixture with independently known output.
+- Record the candidate revision and relevant local changes, the command,
+  interpreter, exit status, and evidence location. Report local, hosted, and
+  installed-package results independently. After a failure, check whether the
+  operation changed state before retrying and preserve the original result.
+- For the shared Python baseline, use CPython 3.12.16. Use uv's
+  `--locked` sync option and select the `images` extra. Run `ruff check --no-cache .`,
+  `ruff check --no-cache --preview --select RUF055 .`, and
+  `ruff format --check --no-cache .` with the locked Ruff executable.
+  See the [Dots Python profile](https://github.com/jscraik/dots/blob/7ff72c9e3f8f5d782301473160fd6c87655083df/codex/instructions/project-baselines.md#2-python-profile).
+- Point `ty check --python <project-environment>` at that environment for the
+  shared check. Keep the existing MyPy gate until a migration demonstrates
+  equivalent coverage. Use `pytest --collect-only` and
+  `pytest -q tests/test_python_shape.py tests/test_ci_supply_chain.py` from
+  the locked environment.
+- Run `pip-audit` against the locked project's installed dependency directory.
+  If the audit tool runs from its own environment, pass the project's
+  site-packages directory with `pip-audit --path`.
 
 ## Enforcement
 

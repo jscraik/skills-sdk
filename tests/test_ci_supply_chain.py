@@ -241,3 +241,25 @@ def test_circleci_contract_rejects_missing_trust_proof_and_bad_order(
     findings, enforced = _circleci_findings(tmp_path)
     assert any(finding.code == expected for finding in findings)
     assert enforced is (damage != "base" and damage not in _WORKFLOW_DAMAGE)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mise exec -- uv sync",
+        "mise exec -- uv sync --upgrade",
+        "echo 'mise exec -- uv sync --frozen'",
+        "exit 0\nmise exec -- uv sync --frozen",
+    ],
+)
+def test_ci_supply_chain_requires_reachable_lock_sync(command: str) -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
+    steps = config["jobs"]["prepare"]["steps"]
+    index = _named_run_index(steps, "Install pinned repository tools")
+    install = dict(steps[index]["run"])
+    locked_sync = "env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --frozen"
+    assert locked_sync in install["command"]
+    install["command"] = install["command"].replace(locked_sync, command)
+    steps[index] = {"run": install}
+
+    assert ("ci-tooling", "missing executable pinned tooling in prepare") in command_contract_findings(config)

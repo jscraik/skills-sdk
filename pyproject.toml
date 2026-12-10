@@ -55,7 +55,7 @@ testpaths = ["tests"]
 python_version = "3.12"
 files = [
   "scripts/check_repository_standards.py",
-  "tests/test_repository_standards.py",
+  "tests/test_python_shape.py",
   "tests/test_repository_config_standards.py",
   "tests/test_repository_dependency_boundaries.py",
   "tests/test_repository_prose_standards.py",
@@ -67,3 +67,6 @@ no_implicit_optional = true
 show_error_codes = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+[tool.ty.environment]
+extra-paths = ["scripts", "tests"]
