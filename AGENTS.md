@@ -82,8 +82,9 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
   dependency boundaries, and architectural invariants when changing module
   responsibilities, dependencies, or a public workflow. A typo repair or local
   implementation fix does not by itself require an architecture read.
-- Read [`CODESTYLE.md`](CODESTYLE.md) before technical edits and
-  [`CONTRIBUTING.md`](CONTRIBUTING.md) before commit or pull-request work.
+- Follow [`CODESTYLE.md`](CODESTYLE.md) and its verification commands for the
+  affected scope. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before commit or
+  pull-request work.
 - Before public-contract changes or workflow migration, follow the acceptance
   and review procedure in [`CONTRIBUTING.md`](CONTRIBUTING.md#contract-acceptance-and-review)
   and the source-parity requirements in

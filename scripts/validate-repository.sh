@@ -23,8 +23,18 @@ run_timed() {
 }
 
 if [[ "$phase" == all || "$phase" == quality ]]; then
+  run_timed hooks mise exec -- prek run --all-files
   run_timed schemas mise exec -- uv run --frozen python scripts/generate_schemas.py --check
   run_timed codestyle bash scripts/validate-codestyle.sh
+  run_timed secrets-worktree mise exec -- gitleaks dir --config .gitleaks.toml \
+    --no-banner --redact=100 --log-level error --exit-code 23 .
+  if [[ "$(git rev-parse --is-shallow-repository)" != false ]]; then
+    echo "validation: secrets-history requires complete history reachable from HEAD" >&2
+    exit 1
+  fi
+  run_timed secrets-history mise exec -- gitleaks git --config .gitleaks.toml \
+    --no-banner --redact=100 --log-level error --exit-code 23 --log-opts=HEAD .
+  run_timed diagnostic-contract mise exec -- uv run --frozen pytest tests/test_package_validation_capture.py
 fi
 if [[ "$phase" == docs-tests ]]; then
   run_timed docs-tests mise exec -- uv run --frozen pytest \

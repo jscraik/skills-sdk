@@ -263,3 +263,20 @@ def test_ci_supply_chain_requires_reachable_lock_sync(command: str) -> None:
     steps[index] = {"run": install}
 
     assert ("ci-tooling", "missing executable pinned tooling in prepare") in command_contract_findings(config)
+
+
+def test_prepare_uses_full_history_and_provisions_security_tools_before_quality() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    steps = config["jobs"]["prepare"]["steps"]
+    checkout = steps[0]
+    install = _named_run_index(steps, "Install pinned hooks and secret scanner")
+    provision = steps.pop(install)
+    steps[0] = "checkout"
+
+    findings = command_contract_findings(config)
+    assert ("ci-tooling", "prepare requires a full checkout for secret history scanning") in findings
+    assert ("ci-tooling", "prepare must install hooks and the scanner before quality validation") in findings
+
+    steps[0] = checkout
+    steps.insert(install, provision)
+    assert command_contract_findings(config) == []

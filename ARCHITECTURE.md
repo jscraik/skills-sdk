@@ -173,6 +173,18 @@ docstrings and the linked API or CLI guides.
   filesystem, provider, runtime, or publication work.
 - `validation` depends on core and models. It does not depend on the packaging
   service, which keeps the read-only inspection path independently loadable.
+  These lower layers import the owner of each symbol directly. The public
+  `skills_sdk` facade brings higher-level services into the import graph and
+  remains available to external callers. The repository guard checks direct
+  and relative static imports. The import-order tests exercise actual loading.
+- The package build boundary is `build_skill_package` in
+  [the build service](src/skills_sdk/packaging/manifest.py) and the `skills-sdk build`
+  route. The validator owns filesystem inspection and findings. The builder
+  uses the captured records to bind a manifest and receipt to the candidate.
+  Callers provide the package root and source revision. They receive a receipt
+  or a typed blocker without following capture order or rescanning the package.
+  A name mismatch returns a blocked receipt and exit status 2 through the CLI.
+  The [CLI tests](tests/test_skill_package_cli.py) exercise both paths.
 - `packaging` composes validation and packaging models. Standalone hardening
   consumes the build receipt without rescanning source state. Whole-plugin
   hardening recaptures source before and after optional presentation checks to

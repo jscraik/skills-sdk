@@ -151,6 +151,7 @@ def command_contract_findings(config: Any) -> list[tuple[str, str]]:
     findings.extend(_phase_findings(commands))
     if "prepare" in _jobs(config):
         findings.extend(_shard_findings(_jobs(config)))
+        findings.extend(_prepare_security_findings(_jobs(config)["prepare"], commands))
     return findings
 
 
@@ -165,6 +166,15 @@ def _tooling_findings(config: Any) -> Iterable[tuple[str, str]]:
         for step in _TOOLING:
             if not _invoked(commands, step):
                 yield "ci-tooling", f"missing executable pinned tooling in {name}"
+
+
+def _prepare_security_findings(job: dict[str, Any], commands: list[str]) -> Iterable[tuple[str, str]]:
+    tools = _first_invocation(commands, "mise install pipx:prek gitleaks")
+    quality = _first_invocation(commands, _COMMAND_PREFIX + "quality")
+    if not tools < quality:
+        yield "ci-tooling", "prepare must install hooks and the scanner before quality validation"
+    if {"checkout": {"method": "full"}} not in job.get("steps", []):
+        yield "ci-tooling", "prepare requires a full checkout for secret history scanning"
 
 
 def _phase_findings(commands: list[str]) -> Iterable[tuple[str, str]]:

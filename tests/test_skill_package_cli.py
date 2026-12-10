@@ -40,18 +40,23 @@ def _run(command: str, root: Path, *, revision: str = REVISION) -> subprocess.Co
 
 def test_validate_and_build_commands_return_structured_success(tmp_path: Path) -> None:
     root = _skill(tmp_path / "fixture-skill", name="fixture-skill")
+    original = (root / "SKILL.md").read_bytes()
 
     validation = _run("validate", root)
     build = _run("build", root)
 
     assert validation.returncode == 0, validation.stderr
-    assert json.loads(validation.stdout)["status"] == "pass"
     assert build.returncode == 0, build.stderr
-    assert json.loads(build.stdout)["status"] == "built"
+    inspected, receipt = json.loads(validation.stdout), json.loads(build.stdout)
+    assert inspected["status"] == "pass" and receipt["status"] == "built"
+    assert receipt["candidate"] == inspected["candidate"]
+    assert receipt["mutation_performed"] is False
+    assert (root / "SKILL.md").read_bytes() == original
 
 
 def test_validate_and_build_commands_return_typed_blocker_exit(tmp_path: Path) -> None:
     root = _skill(tmp_path / "fixture-skill", name="wrong-name")
+    original = (root / "SKILL.md").read_bytes()
 
     validation = _run("validate", root)
     build = _run("build", root)
@@ -60,6 +65,8 @@ def test_validate_and_build_commands_return_typed_blocker_exit(tmp_path: Path) -
     assert json.loads(validation.stdout)["findings"][0]["code"] == "name_mismatch"
     assert build.returncode == 2
     assert json.loads(build.stdout)["blocker"]["code"] == "name_mismatch"
+    assert list(root.iterdir()) == [root / "SKILL.md"]
+    assert (root / "SKILL.md").read_bytes() == original
 
 
 @pytest.mark.parametrize("command", ["validate", "build"])

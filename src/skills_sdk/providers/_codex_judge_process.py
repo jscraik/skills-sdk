@@ -128,29 +128,34 @@ def _transport_failure(error: OSError) -> ContractError:
 
 
 async def _exchange(child: _JudgeChild, payload: bytes) -> bytes:
+    exit_status = asyncio.create_task(child.supervisor.exit_code())
     tasks = (
         asyncio.create_task(_read_bounded(child.stdout, 1024 * 1024)),
         asyncio.create_task(_read_bounded(child.stderr, 65536)),
-        asyncio.create_task(child.supervisor.exit_code()),
-        asyncio.create_task(_send_input(child.stdin, payload)),
+        exit_status,
+        asyncio.create_task(_send_input(child.stdin, payload, exit_status)),
     )
     try:
         stdout, stderr, code, _sent = await asyncio.gather(*tasks)
     finally:
         await _cancel_tasks(tasks)
     if code != 0:
-        diagnostic = _process_diagnostic(code, stdout, stderr)
-        raise ContractError("codex_judge_process_failed", "Codex judge returned a non-zero exit", (diagnostic,))
+        raise _failed_judge_exit(code, stdout, stderr)
     return stdout
 
 
-async def _send_input(stream: asyncio.StreamWriter, payload: bytes) -> None:
+def _failed_judge_exit(code: int, stdout: bytes, stderr: bytes) -> ContractError:
+    diagnostic = _process_diagnostic(code, stdout, stderr)
+    return ContractError("codex_judge_process_failed", "Codex judge returned a non-zero exit", (diagnostic,))
+
+
+async def _send_input(stream: asyncio.StreamWriter, payload: bytes, exit_status: asyncio.Task[int]) -> None:
     try:
         stream.write(payload)
         await stream.drain()
     except (BrokenPipeError, ConnectionResetError):
-        # An early exiting child still owns the authoritative exit/diagnostic.
-        pass
+        # Let the supervisor resolve an early stdin close through the child exit.
+        await asyncio.shield(exit_status)
     finally:
         stream.close()
 

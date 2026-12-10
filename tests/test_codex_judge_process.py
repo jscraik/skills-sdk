@@ -218,3 +218,10 @@ def test_early_exit_preserves_safe_diagnostic_without_leaking_stderr(tmp_path: P
     assert diagnostic.category == "app_server_initialization"
     assert diagnostic.stderr_bytes > 0 and len(diagnostic.stderr_sha256) == 64
     assert "secret-token" not in repr(error.details) and "fixture-sensitive-value" not in repr(error.details)
+
+
+def test_early_stdin_close_keeps_successful_child_output(tmp_path: Path) -> None:
+    script = "import os, sys; os.close(0); sys.stdout.write('complete')"
+    output = asyncio.run(_run((sys.executable, "-c", script), tmp_path, b"x" * (1024 * 1024), 5))
+
+    assert output == b"complete"

@@ -16,7 +16,7 @@ You need Git and `mise`. The [repository tool pins](.mise.toml) select Python
 ```bash
 git clone https://github.com/jscraik/skills-sdk.git
 cd skills-sdk
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks
 ```
 
 ## Quick start

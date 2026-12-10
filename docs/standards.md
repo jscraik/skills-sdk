@@ -21,7 +21,7 @@ for blocked checks and when to rerun.
 ## Validation entrypoints
 
 Install `uv` and Vale from `.mise.toml` with
-`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale`, then create
+`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks`, then create
 the project environment with
 `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen`.
 The validation
@@ -192,6 +192,43 @@ All accepted-main push runs remain full. Documentation proof does not establish
 full behavioural regression, build or installed-entrypoint proof, and must be reported
 as documentation-only rather than as a full aggregate result.
 
+### Hooks and secret scans
+
+Install the repository-pinned development tools before using the quality
+phase. To activate the Git hook in this checkout, run:
+
+```sh
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- prek install
+```
+
+The Git hook runs SDK Ruff lint on selected Python files. The
+`bash scripts/validate-repository.sh quality` phase also runs that hook on
+tracked Python files. Its repository-wide Ruff check covers the checkout.
+
+The same phase runs Gitleaks on the working directory and on all commits
+reachable from `HEAD`. The history check requires a complete checkout.
+CircleCI's prepare job uses a full checkout before calling the wrapper.
+Both scans redact findings and return status 23 for a detection. The
+[scanner configuration](../.gitleaks.toml) excludes ignored pytest reports
+and the exact placeholder JWT used in two registry rejection tests.
+
+### Package validation diagnostics
+
+The maintainer caller wraps `skills-sdk validate` and preserves its stdout
+and exit status. Give each invocation a new diagnostic filename in an
+existing private directory outside the package. For example:
+
+```sh
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen python scripts/capture_package_validation.py candidate --source-revision "$REVISION" --diagnostic-file evidence/validation.jsonl
+```
+
+A blocked validation creates one owner-only record with the operation,
+outcome and exit status. The record excludes package paths, raw input, and
+the original finding message. Successful validation creates no record.
+A persistence failure emits a fixed stderr diagnostic and preserves the
+original blocker and exit status. The caller owns the destination and
+removes records when its investigation or evidence review ends.
+
 ### Repository-wide checks
 
 The standards program scans Python source, scripts, tests, and examples for
@@ -203,6 +240,16 @@ immutable full-commit references for third-party actions and reusable
 workflows, required ignored output, and local Markdown link targets; and fails
 with typed, path-bound findings. Local actions and digest-bound container
 actions retain their native reference forms.
+
+The Python checker enforces the 500-line file cap, callable span and
+complexity, statement nesting, and static SDK dependency direction.
+The shape suite exercises its command-line exit for accepted and
+over-limit files. The dependency suite covers absolute and relative
+imports of the root SDK facade as well as direct imports of the owning
+module. These checks cover source shape and static edges. Review
+cohesion, dynamic imports, and public side effects against
+[the architecture guide](../ARCHITECTURE.md#dependency-direction-and-boundaries)
+and the applicable SDK behavior tests.
 
 The narrower semantic MyPy lane is intentional: versioned frozen Pydantic
 models retain their public v2-subclasses-v1 compatibility, while the structural

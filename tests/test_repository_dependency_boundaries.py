@@ -17,7 +17,7 @@ def test_public_annotation_and_dependency_findings_are_typed(tmp_path: Path) -> 
     findings = _python_findings(tmp_path, source)
     codes = {finding.code for finding in findings}
 
-    assert codes == {"dependency-direction", "module-size", "public-typing"}
+    assert codes == {"dependency-direction", "public-typing"}
 
 
 @pytest.mark.parametrize(
@@ -31,7 +31,7 @@ def test_core_rejects_provider_and_host_adapter_imports(tmp_path: Path, target: 
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 1)]
 
 
 def test_function_local_forbidden_import_is_rejected(tmp_path: Path) -> None:
@@ -41,7 +41,7 @@ def test_function_local_forbidden_import_is_rejected(tmp_path: Path) -> None:
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 2)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 2)]
 
 
 def test_relative_forbidden_import_is_rejected(tmp_path: Path) -> None:
@@ -51,7 +51,7 @@ def test_relative_forbidden_import_is_rejected(tmp_path: Path) -> None:
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 1)]
 
 
 @pytest.mark.parametrize(
@@ -65,7 +65,7 @@ def test_package_level_forbidden_import_alias_is_rejected(tmp_path: Path, statem
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 1)]
 
 
 def test_lower_layer_rejects_bare_root_sdk_import(tmp_path: Path) -> None:
@@ -75,7 +75,7 @@ def test_lower_layer_rejects_bare_root_sdk_import(tmp_path: Path) -> None:
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 1)]
 
 
 def test_validation_layer_rejects_bare_root_sdk_import(tmp_path: Path) -> None:
@@ -85,7 +85,7 @@ def test_validation_layer_rejects_bare_root_sdk_import(tmp_path: Path) -> None:
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 1)]
 
 
 def test_python_roots_include_github_validation_scripts(tmp_path: Path) -> None:
@@ -98,7 +98,6 @@ def test_python_roots_include_github_validation_scripts(tmp_path: Path) -> None:
     assert source in paths
     assert [(finding.code, finding.line) for finding in _python_findings(tmp_path, source)] == [
         ("suppression", 1),
-        ("module-size", 1),
     ]
 
 
@@ -112,7 +111,6 @@ def test_python_roots_include_tracked_examples(tmp_path: Path) -> None:
     assert source in paths
     assert [(finding.code, finding.line) for finding in _python_findings(tmp_path, source)] == [
         ("suppression", 1),
-        ("module-size", 1),
     ]
 
 
@@ -136,7 +134,7 @@ def test_portable_layers_reject_host_adapter_imports(tmp_path: Path, layer: str,
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("module-size", 1), ("dependency-direction", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("dependency-direction", 1)]
 
 
 @pytest.mark.parametrize(
@@ -148,4 +146,24 @@ def test_portable_layers_allow_core_and_distinct_namespaces(tmp_path: Path, laye
     source.parent.mkdir(parents=True)
     source.write_text(f"import {target}\n", encoding="utf-8")
 
-    assert [finding.code for finding in _python_findings(tmp_path, source)] == ["module-size"]
+    assert [finding.code for finding in _python_findings(tmp_path, source)] == []
+
+
+@pytest.mark.parametrize("layer", ["core", "models", "validation"])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from skills_sdk import build_skill_package as build",
+        "from .. import build_skill_package",
+        "from skills_sdk import core",
+        "from skills_sdk.core.errors import ContractError",
+    ],
+)
+def test_lower_layers_use_owning_modules(tmp_path: Path, layer: str, statement: str) -> None:
+    source = tmp_path / "src" / "skills_sdk" / layer / "fixture.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(statement + "\n", encoding="utf-8")
+
+    findings = _python_findings(tmp_path, source)
+    expected = [] if statement.startswith("from skills_sdk.core.") else ["dependency-direction"]
+    assert [finding.code for finding in findings] == expected

@@ -74,7 +74,8 @@ jobs:
       - image: cimg/python:3.12.12
     resource_class: large
     steps:
-      - checkout
+      - checkout:
+          method: full
       - run:
           name: Validate trusted PR contract and prepare merge result
           command: bash scripts/circleci_pr_contract.sh
@@ -102,6 +103,9 @@ jobs:
             - save_cache:
                 key: *mise-cache-key
                 paths: [/tmp/mise.tar.gz]
+      - run:
+          name: Install pinned hooks and secret scanner
+          command: mise install pipx:prek gitleaks
       - run:
           name: Quality and schema checks
           command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh quality

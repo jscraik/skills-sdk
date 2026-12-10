@@ -82,19 +82,17 @@ def _assert_contract_rejects(
     try:
         model.model_validate(data)
     except ValidationError:
-        pass
-    else:
-        raise AssertionError("malformed content-review proof accepted")
-    _assert_registry_rejects(schema, data)
+        _assert_registry_rejects(schema, data)
+        return
+    raise AssertionError("malformed content-review proof accepted")
 
 
 def _assert_registry_rejects(schema: str, data: object) -> None:
     try:
         SchemaRegistry().validate(schema, data)
     except ContractError:
-        pass
-    else:
-        raise AssertionError("malformed content-review proof accepted by registry")
+        return
+    raise AssertionError("malformed content-review proof accepted by registry")
 
 
 def _assert_byte_text(root: Path, assessment: ContentReviewAssessment) -> None:

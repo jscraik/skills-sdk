@@ -183,9 +183,8 @@ def _require_plan_schema_rejection(raw: dict[str, Any]) -> None:
     try:
         SchemaRegistry().validate("native-matched-comparison-plan.v1", raw)
     except ContractError:
-        pass
-    else:
-        raise AssertionError("installed schema semantics accepted a non-public MCP identity")
+        return
+    raise AssertionError("installed schema semantics accepted a non-public MCP identity")
 
 
 def check(root: Path) -> None:

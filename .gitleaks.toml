@@ -1,0 +1,15 @@
+title = "Skills SDK source secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignored local pytest reports can reproduce deliberate secret-shaped test inputs"
+paths = ['''^test-results/''']
+
+[[allowlists]]
+description = "Exact unsigned JWT-shaped rejection fixture with a literal placeholder signature"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^tests/test_registry_(contracts|preparation)\.py$''']
+regexes = ['''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0In0\.signaturevalue$''']

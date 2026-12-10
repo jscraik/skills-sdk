@@ -55,9 +55,12 @@ def _reject_duplicate_claims(registry: SchemaRegistry, malformed: dict[str, obje
     try:
         ScenarioCoveragePlan.model_validate(malformed)
     except ValidationError:
-        pass
-    else:
-        raise AssertionError("duplicate claims passed installed model validation")
+        _reject_duplicate_claims_in_registry(registry, malformed)
+        return
+    raise AssertionError("duplicate claims passed installed model validation")
+
+
+def _reject_duplicate_claims_in_registry(registry: SchemaRegistry, malformed: dict[str, object]) -> None:
     try:
         registry.validate(PLAN_SCHEMA, malformed)
     except ContractError:
