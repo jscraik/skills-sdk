@@ -1,6 +1,6 @@
 # Templates and check records
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 11 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
 
 **Form:** Reference
 
@@ -184,6 +184,16 @@ This adapts [StageShow's rehearsal handover](governance.md#2-november-stageshow-
 | Freshness           | A later change to the protected content or saved file requires reassessing this check's applicability. The result does not automatically transfer to another revision.         |
 
 An appropriate illustrative closeout is: “Updated the Summary sentence and compared the final saved text with the source. The protected JSON and text outside Summary are unchanged. No application test, wider regression run or publication was performed.” In real work, retain actual source/saved identities, comparison evidence and the relevant environment/time; never borrow this example's pass.
+
+## Plugin icon record <a href="#plugin-icon-record" id="plugin-icon-record"></a>
+
+Use this record for the [plugin icon acceptance check](../author/check-package.md#plugin-icon-acceptance). Add it to the existing candidate evidence. A separate file is optional.
+
+* **Identity** — plugin, version, revision or archive digest, intended host and artwork owner.
+* **Design** — task represented, related icons compared, distinguishing shape and reuse rights.
+* **Package** — manifest fields, resolved paths, file type, dimensions and decode result. Explain any host-managed fields.
+* **Preview** — light and dark results at 20 and 32 pixels, crop and contrast observations, reviewer, date and evidence location.
+* **Delivery** — separate results for the candidate, stored release and installed views. Record pass, fail, unverified or not applicable with a reason for each. Name the owner and next action for any gap.
 
 ## Located review finding
 
