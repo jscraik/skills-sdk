@@ -52,8 +52,6 @@ Use [Start here’s task-sized decision pattern](start/#use-the-same-decision-pa
 
 The [Skills SDK SOP](https://chatgpt.com/space/page_165e410a6c24819198db5cf058c12eb2) supplies the shared principles and retained rule reference; this library supplies detailed task procedures. Keep their shared decisions consistent while retaining useful differences in presentation and dated evidence. See the [source synchronisation record](reference/governance.md#30-november-2026-cross-edition-reconciliation) for the inspected versions, changes and remaining Page-side work.
 
-## 29 October amendments <a href="#id-29-october-amendments" id="id-29-october-amendments"></a>
+## Check what the evidence covers <a href="#id-29-october-amendments" id="id-29-october-amendments"></a>
 
-The subsequent documentation pass applies Technical Writer to technical accuracy and reader prerequisites, with Users Documentation supporting task navigation and usability. It improves the existing reader routes, terminology and record examples without changing the rule register, standing authority, execution pause or historical evidence. Verification and merge results belong to the corresponding change-request record; this note is not a runtime or human-reader-test claim.
-
-The [dated amendment notes](reference/governance.md#id-29-october-amendments) retain the original review, navigation and verification qualifications.
+See the [October evidence limits](reference/governance.md#id-29-october-amendments) before relying on a recorded plugin check.

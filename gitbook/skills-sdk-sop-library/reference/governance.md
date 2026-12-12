@@ -117,7 +117,7 @@ These are dated sources for the worked examples and procedural adaptations, not 
 | Article Creator 0.1.9 — saved-source inspection in the 29 October review                  | Release `pluginrel_6ae297eb1f1081919475439f23e550b9`; inspected entry point, evidence/citation, refresh/delivery guidance and bounded checker source                                                                                                                     | Latest durable execution report was not located in that review. Earlier reported run counts are not adopted here as independently inspected execution evidence                                                                             |
 | Article Images 0.1.5 — saved-source inspection in the 29 October review                   | Release `pluginrel_6ae29d51af68819184588ce89b60d010`; inspected entry point, production guidance and catalogue of 14 authored cases                                                                                                                                      | Authored cases are not executed image tests. Latest durable execution report was not located; source inspection does not establish image quality or measured accessibility                                                                 |
 
-Jamie’s Style was used in the editorial workflow; this review did not establish a new update to it in the same batch. Harvard Referencing's relevant refinement predates the 28–29 October batch. No aggregate “tests passed” score is formed from these unlike units.
+The review did not establish a new release of Jamie’s Style in the 28–29 October batch. The Harvard Referencing change predates it. The reports count different things, so keep their results separate.
 
 ### Remaining evidence and governance work <a href="#remaining-evidence-and-governance-work" id="remaining-evidence-and-governance-work"></a>
 
@@ -335,25 +335,23 @@ The [status/evidence reference](status-evidence.md) and [SOP-03](../author/check
 
 The owning [Skills SDK Plugin Creator SOP](https://chatgpt.com/space/page_165e410a6c24819198db5cf058c12eb2) received the same two clarifications and this amendment record at sequence 660. Readback confirmed one existing block changed, two blocks added and all 342 other existing blocks unchanged. Change request #20 (`MmIMrAaHLllPo95LDB7x`) records this GitBook amendment and its disposition. This is a documentation clarification, not evidence of a deployed SDK change or installed-plugin activation.
 
-## Entry-page notes retained on 7 December 2026 <a href="#entry-page-notes-retained-on-7-december-2026" id="entry-page-notes-retained-on-7-december-2026"></a>
+## How to use historical evidence <a href="#entry-page-notes-retained-on-7-december-2026" id="entry-page-notes-retained-on-7-december-2026"></a>
 
-The following entry-page notes are retained verbatim from the previous navigation page. Their historical qualifications remain in effect; current task authority is defined by the [authority guidance](status-evidence.md#evaluation-authority).
+Check the date and scope of each result. For the decision you are making now, follow the [authority guidance](status-evidence.md#evaluation-authority).
 
 ## Repeatable authoring and checks <a href="#repeatable-authoring-and-checks" id="repeatable-authoring-and-checks"></a>
 
 Use the [decision pattern in Start here](../start/#use-the-same-decision-pattern-with-detail-suited-to-the-task) to connect inputs, authority, action, expected results and recovery. The procedures apply it to different component roles; the [check records](templates.md) retain evidence, and the [contract register](contracts-gates.md) identifies which part of the pipeline owns each kind of check. Use only the detail the task and its applicable requirements need.
 
-The 1 November amendment draws on the remaining-skills comparison. It improves the existing instructions and records; the [source register](governance.md), under **1 November repeatable authoring and enforcement amendment**, retains the adaptations and evidence limits. These patterns are reviewable working guidance; their comparative benefit has not been demonstrated.
+The [source register](governance.md), under **1 November repeatable authoring and enforcement amendment**, records the adaptations and evidence limits. No comparison has established that the guidance improves results.
 
-## 29 October amendments <a href="#id-29-october-amendments" id="id-29-october-amendments"></a>
+## Limits of the 29 October checks <a href="#id-29-october-amendments" id="id-29-october-amendments"></a>
 
-The plugin-review amendment added dated examples for review bindings, checker controls, preserved first-run failures, original-input repair checks and saved-versus-loaded identity. The [source register](governance.md) retains those historical outcomes and gaps; they were not rerun for the documentation amendment.
-
-The subsequent documentation pass applies Technical Writer to technical accuracy and reader prerequisites, with Users Documentation supporting task navigation and usability. It improves the existing reader routes, terminology and record examples without changing the rule register, standing authority, execution pause or historical evidence. Verification and merge results belong to the corresponding change-request record; this note is not a runtime or human-reader-test claim.
+The examples cover review bindings, checker controls, first-run failures, repairs tested against the original input and differences between saved and loaded versions. The [source register](governance.md) records the results and gaps. The checks were not repeated when the documentation changed.
 
 ## 11 December 2026 skill-authoring comparison and amendment <a href="#skill-authoring-comparison-2026-12-11" id="skill-authoring-comparison-2026-12-11"></a>
 
-Jamie authorised the recommendations from the comparison of Emil Kowalski, Matt Pocock, HumanLayer and pstack, using Users Documentation and Jamie's Style. This amendment adds teaching material to the existing owning references, with links from the relevant procedure steps. Technical Writer supplies the developer-documentation checks. The source comparison used this edition at revision `NFASxmXbQnBsFvBg0EmM`; change request #31 (`FwgK1jTKliknyplR6YpC`) records the amendment’s revision history and current status.
+Jamie authorised the recommendations from the comparison of Emil Kowalski, Matt Pocock, HumanLayer and pstack. The comparison used revision `NFASxmXbQnBsFvBg0EmM`. See change request #31 (`FwgK1jTKliknyplR6YpC`) for the decision record.
 
 ### Sources and adaptations <a href="#sources-and-adaptations" id="sources-and-adaptations"></a>
 
@@ -376,7 +374,7 @@ One fresh model-reader context walked through three task prompts against the bas
 | Findings-only plugin review | Start to Home to SOP-02. The review branch reached findings without requiring edits.                                                                          |
 | Interpret a structural pass | Home to SOP-05's evidence-purpose table and status guidance. The result stayed limited to the checked invariant; stronger claims required their own evidence. |
 
-The core routes resolved, so the home and start pages are retained. SOP-01 clarifies the located metadata ambiguity: an early discussion draft can be returned with explicit unresolved checks, while a completed package still needs the applicable metadata check. The full observation records page order, conditional questions and limits. This is a model editorial walkthrough, not an SDK run, browser test, human usability result or measured improvement. Later verification of the saved amendment is recorded separately in the change-request closeout.
+SOP-01 allows an early discussion draft to identify unresolved checks. A completed package still needs the applicable metadata check. The walkthrough used one model context. It did not test the SDK, browser rendering or usability with human readers, and it did not measure improvement.
 
 ### Adoption scope and retained limits <a href="#adoption-scope-and-retained-limits" id="adoption-scope-and-retained-limits"></a>
 
