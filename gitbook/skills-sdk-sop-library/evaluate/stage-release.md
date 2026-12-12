@@ -55,5 +55,3 @@ If publication returns an uncertain result, inspect the destination before repea
 ## Related guidance
 
 [Principles and requirements](../reference/active-rules.md): R5/R20/R21/R23/R24/R42/R48/R50. [SOP-04](../author/review-risks.md); [SOP-08](verify-runtime.md).
-
-Use the [check record](../reference/templates.md), [status/evidence legend](../reference/status-evidence.md) and [authority record](../reference/decision-authority.md), which retains the unassigned roles and consequential decision authorities.

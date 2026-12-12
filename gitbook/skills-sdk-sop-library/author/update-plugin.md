@@ -75,4 +75,4 @@ If the editing owner is unresolved, return findings and the missing ownership de
 
 [Principles and requirements](../reference/active-rules.md): R5/R15/R20/R23/R30/R31/R33/R36/R42/R48/R51. [SOP-03](check-package.md); [SOP-04](review-risks.md).
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Owner and approving reviewer are not yet assigned; this draft does not create those roles. The [ownership/decision matrix](../reference/decision-authority.md) also records the unassigned evidence keeper and consequential decision authorities.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.

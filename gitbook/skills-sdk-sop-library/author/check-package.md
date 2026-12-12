@@ -92,5 +92,3 @@ If a validator fails, inspect the error, input and possible side effects before 
 ## Related guidance <a href="#related-guidance" id="related-guidance"></a>
 
 [Principles and requirements](../reference/active-rules.md): R19/R20/R21/R22/R23/R45/R46/R53. [SOP-04](review-risks.md) covers execution/distribution risks.
-
-Use the [check record](../reference/templates.md), [status/evidence legend](../reference/status-evidence.md) and [authority record](../reference/decision-authority.md), which retains the unassigned roles and consequential decision authorities.

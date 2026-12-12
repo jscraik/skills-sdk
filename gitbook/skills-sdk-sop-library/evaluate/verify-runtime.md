@@ -58,5 +58,3 @@ Before mutation, classify a failure without claiming rollback ran. After mutatio
 ## Related guidance
 
 [Principles and requirements](../reference/active-rules.md): R22/R23/R45/R46/R50/R51/R53. [SOP-09](diagnose.md).
-
-Use the [check record](../reference/templates.md), [status/evidence legend](../reference/status-evidence.md) and [authority record](../reference/decision-authority.md), which retains the unassigned roles and consequential decision authorities.

@@ -1,16 +1,22 @@
 # Owners and decision authority
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 22 November 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 30 November 2026
 
 **Form:** Reference
 
-## Status: appointments remain unresolved
+## Status and scope
 
-This record makes the missing decisions visible; it does not appoint people or claim the ownership gap is resolved. An editor, tool account or historical author is not automatically an approver. Only an authorised appointing decision can fill these fields. An existing explicit bounded user grant may authorise its stated work; this register neither invents nor expands it.
+This record distinguishes confirmed documentation-maintenance responsibilities from unresolved operational appointments; it does not create new approval powers. An editor, tool account or historical author is not automatically an approver. Only an authorised appointing decision can fill these fields. An existing explicit bounded user grant may authorise its stated work; this register neither invents nor expands it.
 
-The [pinned SDK workflow, Delivery and proof](https://github.com/jscraik/skills-sdk/blob/87411f4a89725d4e5c01095275a3fca8545a481e/docs/workflow.md#delivery-and-proof), inspected on 1 November 2026, explicitly names Jamie for public-release decisions. The scoped entry below records that existing policy source; it is not a new appointment or a release grant. Procedure owners, reviewers, evidence keepers and other unresolved decisions remain unassigned.
+The [pinned SDK workflow, Delivery and proof](https://github.com/jscraik/skills-sdk/blob/87411f4a89725d4e5c01095275a3fca8545a481e/docs/workflow.md#delivery-and-proof), inspected on 1 November 2026, explicitly names Jamie for public-release decisions. The scoped entry below records that existing policy source; it is not a new appointment or a release grant. Operational procedure doers, approving reviewers, evidence keepers and other unresolved decision roles remain unassigned. The separate documentation-maintenance decision below is already recorded in the source SOP.
 
-## Procedure ownership
+## SOP documentation maintenance
+
+The [Skills SDK SOP](https://chatgpt.com/space/page_165e410a6c24819198db5cf058c12eb2#15548b94-43d6-4ae7-b68b-a6ad69a26505) records Jamie's 24 October 2026 decision: **Jnr owns SOP maintenance, updates and follow-through; Codey, Skillify, Grumps and Red Team are reviewers.** Review participation does not make a reviewer an implementation owner or approver. Jamie retains decisions requiring his approval, including spending, publication and security-sensitive changes.
+
+This is a reconciliation of the existing Page record, inspected at sequence 662 on 30 November 2026. It does not assign technical execution roles, operational evidence keepers or action-specific approval authority, certify a review of this revision, or grant permission to run or release a candidate. Record each actual task's authority and evidence separately.
+
+## Operational procedure ownership
 
 | Procedure                           | Doer/owner | Approving reviewer | Evidence keeper |
 | ----------------------------------- | ---------- | ------------------ | --------------- |

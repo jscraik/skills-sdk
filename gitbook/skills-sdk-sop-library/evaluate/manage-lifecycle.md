@@ -48,4 +48,4 @@ Uncertain saves, rollback or retirement results require state reconciliation bef
 
 [Principles and requirements](../reference/active-rules.md): R4/R5/R20/R21/R23/R31/R42/R48/R49/R51. [SOP-02](../author/update-plugin.md); [SOP-07](stage-release.md); [SOP-08](verify-runtime.md); [SOP-09](diagnose.md).
 
-Owner, approving reviewer and evidence keeper: **UNASSIGNED**. See the [authority record](../reference/decision-authority.md).
+Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.

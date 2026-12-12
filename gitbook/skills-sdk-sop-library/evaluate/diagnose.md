@@ -75,4 +75,4 @@ Do not blindly retry failed executable checks, reinstall, widen permissions or s
 
 [Principles and requirements](../reference/active-rules.md): R5/R19/R23/R32/R33/R38/R39/R42/R45/R46/R48/R49. [SOP-02](../author/update-plugin.md); [SOP-03](../author/check-package.md).
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Owner and approving reviewer are not yet assigned; this draft does not create those roles. The [ownership/decision matrix](../reference/decision-authority.md) also records the unassigned evidence keeper and consequential decision authorities.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.

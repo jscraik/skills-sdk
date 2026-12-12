@@ -48,4 +48,4 @@ Preserve unrelated work. If a schema, owner or capability is unknown, stop only 
 
 [Principles and requirements](../reference/active-rules.md): R4/R7/R8/R9/R12/R20/R21/R23/R24/R46/R50. [SOP-03](check-package.md); [SOP-04](review-risks.md); [SOP-07](../evaluate/stage-release.md).
 
-Owner, approving reviewer and evidence keeper: **UNASSIGNED**. The [authority record](../reference/decision-authority.md) retains the open appointment decisions.
+Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
