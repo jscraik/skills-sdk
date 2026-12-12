@@ -947,6 +947,50 @@ Hidden evaluation, scorer, calibration and rubric documents are excluded from
 the generator context. Context paths and source bytes remain private inputs;
 portable receipts retain identities and digests instead of source text.
 
+### Check a changed reference layout
+
+Use shared `reference_paths` for controlled matched scoring. Both captures
+must contain each selected path. The bytes may differ. Declaring a renamed
+guide shared fails even if the other version has an equivalent guide.
+
+For a rename, split or consolidation, keep two separate delivery checks.
+Use the verified driver and `PluginExecutionContext` for each version.
+Pin each whole-plugin identity independently and retain both returned
+probes privately before inspecting the observed generator inputs.
+
+```python
+from dataclasses import replace
+from skills_sdk.evaluation import prepare_plugin_delivery_probe
+
+before = prepare_plugin_delivery_probe(
+    old_case,
+    replace(old_context, reference_paths=("references/documentation-quality.md",)),
+    variant="baseline",
+    expected_candidate=old_identity,
+)
+after = prepare_plugin_delivery_probe(
+    new_case,
+    replace(new_context, reference_paths=("references/runbook-review.md",)),
+    variant="candidate",
+    expected_candidate=new_identity,
+)
+before.verify_input("baseline", observed_old_payload)
+after.verify_input("candidate", observed_new_payload)
+```
+
+Supply sorted, unique Markdown paths within the capture. Include every
+required part. Recreate the probe and compare it with the retained one
+after source or criteria changes. Each probe binds the variant, candidate,
+case, checks, ordered document hashes and complete generator input digest.
+An input mismatch raises `ContractError`. Only compare against a trusted
+probe. The SDK cannot authenticate a caller's observation.
+
+Report these as separate input checks. They establish neither host routing
+nor behavioural lift. Record missing host observations as unverified.
+Keep models, budgets, cases, trials and scoring fixed for any separate
+matched run. If omitting the changed guidance would invalidate the task,
+report that the managed route cannot answer that comparison.
+
 ### Explicit Codex profiles
 
 `skills_sdk.providers.codex_profiles` exposes `CodexProfileSource`,

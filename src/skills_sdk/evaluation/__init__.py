@@ -43,8 +43,10 @@ if TYPE_CHECKING:
         prepare_matched_cloud_handoff,
     )
     from skills_sdk.evaluation.matched_plugin_context import (
+        PluginDeliveryProbe,
         PluginExecutionContext,
         prepare_matched_plugin_context,
+        prepare_plugin_delivery_probe,
     )
     from skills_sdk.evaluation.native_matched import (
         assess_native_matched_pair,
@@ -95,6 +97,7 @@ __all__ = [
     "MatchedTrialAdapters",
     "MatchedVariantExecution",
     "OfflineContentReviewAdapter",
+    "PluginDeliveryProbe",
     "PluginExecutionContext",
     "ScenarioQualityPolicy",
     "SelectedCaseDefinition",
@@ -128,6 +131,7 @@ __all__ = [
     "load_selected_case",
     "prepare_matched_cloud_handoff",
     "prepare_matched_plugin_context",
+    "prepare_plugin_delivery_probe",
     "prepare_selected_case_context",
     "screen_plugin_security",
 ]
@@ -146,6 +150,7 @@ _LAZY_EXPORTS = {
     "MatchedTrialAdapters": "matched_admission",
     "MatchedVariantExecution": "matched_admission",
     "OfflineContentReviewAdapter": "content_review",
+    "PluginDeliveryProbe": "matched_plugin_context",
     "PluginExecutionContext": "matched_plugin_context",
     "ScenarioQualityPolicy": "quality",
     "SelectedCaseDefinition": "selected_case",
@@ -177,6 +182,7 @@ _LAZY_EXPORTS = {
     "load_selected_case": "selected_case",
     "prepare_matched_cloud_handoff": "matched_handoff",
     "prepare_matched_plugin_context": "matched_plugin_context",
+    "prepare_plugin_delivery_probe": "matched_plugin_context",
     "prepare_selected_case_context": "skill_context",
     "screen_plugin_security": "plugin_safety",
 }

@@ -571,6 +571,12 @@ and [installed proof](../tests/installed_observed_calibration_smoke.py).
 
 ## Matched evaluation integration
 
+The Python [delivery probe](api.md#check-a-changed-reference-layout)
+is a private input check outside matched plans and receipts. Existing
+shared selections, canonical digests and historical verification use the
+same models. A probe cannot replace a matched result or authorise execution.
+Keep the original plan and observations when preparing revised inputs.
+
 ### Explicit profile adapter
 
 The PR #56 accepted `skills_sdk.providers.codex_profiles` adapter accepts explicit
