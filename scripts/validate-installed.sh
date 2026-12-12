@@ -34,7 +34,8 @@ if [[ ${#sdk_built_wheels[@]} -ne 1 || ! -f "${sdk_built_wheels[0]}" ]]; then
   echo "expected exactly one wheel for the current SDK version" >&2
   exit 1
 fi
-run_timed create-venv mise exec -- uv venv --python 3.12 "$smoke_venv_dir"
+# A minor-only request can select a different cached patch release from the build interpreter.
+run_timed create-venv mise exec -- uv venv --python "$(cat .python-version)" "$smoke_venv_dir"
 run_timed install-base-wheel mise exec -- uv pip install --python "$smoke_venv_dir/bin/python" "${sdk_built_wheels[0]}"
 run_timed pr-sweep "$smoke_venv_dir/bin/python" tests/installed_pr_sweep_smoke.py
 run_timed codex-judge "$smoke_venv_dir/bin/python" tests/installed_provider_smoke.py codex-judge
