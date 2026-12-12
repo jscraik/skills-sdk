@@ -1,0 +1,17 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+site:
+  title: Skills SDK Docs
+  structure:
+    - type: space
+      key: space-1
+      title: Docs
+      path: docs
+      default: true
+      content:
+        directory: ./docs
+    - type: space
+      key: space-2
+      title: Skills SDK SOP Library
+      path: skills-sdk-sop-library
+      content:
+        directory: ./skills-sdk-sop-library
