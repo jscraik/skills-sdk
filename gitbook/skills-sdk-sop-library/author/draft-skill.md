@@ -36,6 +36,19 @@ Compare the final candidate with the brief and source after style or presentatio
 
 For affected assets, technical-source captures, adapted guidance or attribution decisions, use the [assembly and attribution details](../reference/authoring-details.md#preserve-meaning-through-final-assembly). Recheck dependent assets when their depicted claims change.
 
+### Give examples a clear job
+
+When examples help the task, distinguish their roles:
+
+| Role                  | Useful purpose                                                                                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starting exemplar     | A complete reference outcome or implementation to adapt to the actual brief. Identify what was retained and changed; copying its identity or content alone does not satisfy a different task. |
+| Teaching pair         | A located failure and correction that explain a meaningful distinction. Keep unrelated variables comparable where that supports the lesson.                                                   |
+| Catalogue or specimen | A way to find available parts or options; it need not demonstrate a complete successful composition.                                                                                          |
+| Evaluation case       | A task with declared criteria and a recorded role in an authorised assessment. A prepared case has no observed outcome until run.                                                             |
+
+One resource may serve more than one purpose, but record that reuse honestly. Exposed exemplars and teaching pairs are not held-out cases. These are optional authoring choices, adapted from the [StageShow source review](../reference/governance.md#2-november-stageshow-review-and-amendment); they add no required folder layout or example count.
+
 ## Scripts and dependencies where the job needs them <a href="#scripts-and-dependencies-where-the-job-needs-them" id="scripts-and-dependencies-where-the-job-needs-them"></a>
 
 For a script, state its purpose, runtime/input contract, outputs, exit expectations, dependencies and useful failure diagnostics. For consequential effects, distinguish completed, partial and failed outcomes; preserve unrelated data and the primary result through cleanup. Follow the [script, dependency and recovery details](../reference/authoring-details.md#scripts-and-dependencies-where-the-job-needs-them) when designing or checking those paths. Planned checks remain unexecuted until run within valid authority; installation and execution each need applicable authorisation.

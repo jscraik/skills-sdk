@@ -37,6 +37,14 @@ Before claiming the original task repaired, return to its unchanged input and re
 
 Follow the [fixture and original-task rules](../reference/evaluation-recovery-details.md#original-task-and-diagnostic-fixtures) before reducing inputs, choosing an alternative profile or normalising a visual comparison. Record every omission or substitution and both original and derived identities; a fixture pass does not establish complete-repository support.
 
+### Worked example: a visual repair
+
+**Fictional teaching example, not an executed test.** A brief requires a confirmation message to remain readable at a named narrow width. A captured final state shows that message clipped. Apply the existing diagnosis route as follows:
+
+**Frame or state → fault → smallest fix → affected recheck.** Identify the candidate, viewport and exact captured state; locate the clipped required text and its consequence; correct the compact layout; then recapture that same state and any affected transition or wider layout. Retain the first frame and repaired candidate separately. Hiding the message or omitting the failing state would not meet the brief.
+
+A still supports only the visible-state finding. Motion, interaction and reduced-motion claims need their own relevant observations; missing frames remain unchecked. This adapts StageShow's symptom-to-remedy approach without adopting its visual preferences as universal requirements. Use the [optional visual detail in the existing check record](../reference/templates.md#optional-visual-rehearsal-detail) when useful.
+
 ### Dated example: Isometric Atlas 0.14.0 to 0.15.0
 
 See the [retained Atlas recovery example](../reference/evaluation-recovery-details.md#dated-example-isometric-atlas-0.14.0-to-0.15.0) for reduced-scope diagnosis, a distinct large-project route and a harness-only visual correction.

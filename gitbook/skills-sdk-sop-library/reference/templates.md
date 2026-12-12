@@ -157,6 +157,19 @@ A review binding identifies the material reviewed, not its truth. Keep mutable r
 
 For the [Jamie-owned disclosure profile](validation-details.md#check-progressive-disclosure-for-each-skill), extend this same candidate-bound record with the included skill inventory, entrypoint and resource identities, resource roles/loading conditions, task-route matrix, shared-policy owners, constraint-preservation review, relevant task probes and consuming gate. Keep structure, design review, observed delivery and task behaviour outcomes separate. Use the selected checker's supported record format; these fields do not by themselves implement an SDK schema, trusted review or gate. Maintain the record outside the skill's ordinary loading path and refresh affected evidence after changes. A useful single-path skill needs no invented branches.
 
+### Optional visual rehearsal detail
+
+For a visual or animated output, extend the same candidate-bound check record only where useful. Use its existing subject, dependencies and context fields to bind the source/candidate, checker and relevant tool versions, captured artefacts, run and configuration.
+
+* **Brief and exemplar:** Required result and destination; the starting example, if used, and what changed.
+* **Observed coverage:** Actual viewport widths, product states, relevant transitions or loop seam, and reduced-motion setting where applicable. Keep requested coverage separate from captures actually inspected.
+* **Accessibility and host behaviour, where applicable:** Meaningful text and its actual background/state; the received accessible name or equivalent description; the user's operable motion control in the shipped host. A pictured pause icon or a separate development viewer does not establish that the delivered control works. Distinguish token calculations from browser observations and keep the relevant requirement and exceptions explicit.
+* **Located finding:** Frame or state reference → visible fault → proposed or applied correction → affected recheck and actual result.
+* **Review:** Assessor role and evidence access; initial findings before builder self-assessment; later response or adjudication.
+* **Lineage and limits:** First-run evidence, corrected candidate and actual rerun; unresolved, omitted and unchecked properties. Distinguish still inspection, sampled geometry and watched real-time motion.
+
+This adapts [StageShow's rehearsal handover](governance.md#2-november-stageshow-review-and-amendment). It requires no separate `REHEARSAL.md`, fixed viewport or new schema. A filmed illustration of another system does not establish that the depicted operation occurred.
+
 ### Worked record: a narrow edit with limited evidence
 
 **Fictional teaching example—not a test performed for this library.** Suppose a user authorises one sentence change in a release-note file, requires the JSON below it to remain unchanged, and permits a save. In the scenario, the editor compares the final saved text with the source but does not run the application or a wider suite. The following illustrates how to report that scope. The short snapshot names are illustrative identifiers, not real releases or computed digests.

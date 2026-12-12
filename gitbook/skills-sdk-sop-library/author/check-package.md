@@ -45,6 +45,21 @@ Use the [retained example](../reference/validation-details.md#dated-example-hemi
 
 For Jamie-authored skills and Jamie-owned plugins using this profile, apply the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) to the final candidate and complete included-skill inventory. Run only the mechanical checks and reviews authorised for this assessment. Route behavioural probes to the applicable authorised evaluation/task-verification stage; this structural/delivery SOP does not itself grant execution authority. Keep mechanical results, independent review and task evidence distinct from package-schema validation. Missing, failed or stale evidence required for full adoption or release prevents that acceptance, even if every file and link exists. A bounded structural-review handoff may complete with the downstream probes recorded as not run. The consuming full-acceptance wrapper or admission route must preserve unresolved required outcomes; its invocation needs evidence.
 
+### Dated example: StageShow rehearsal result propagation
+
+Static inspection on 2 November 2026 found that StageShow's `film.mjs` can set a failed `--gate` exit status and then overwrite it with the general report's status. When `--gate` is used without `--strict`, capture coverage is complete, no recorded errors remain, and a gate-listed finding is present, the general result returns zero. The console can therefore report a rehearsal failure while the process succeeds. Conversely, no gate-listed findings can produce a rehearsal-pass message even when incomplete coverage makes the general result inconclusive. The written JSON contains the general report, without a separate gate decision. These are source-derived findings, not executed failures; exact sources are in the [dated record](../reference/governance.md#2-november-stageshow-review-and-amendment).
+
+For an authorised repair, select controls that compare the message, structured result, exit status and consuming decision:
+
+| Control              | Required distinction under the selected contract                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Known-invalid        | A prohibited gate finding remains a failure through final reporting.                                          |
+| Legitimate neighbour | Complete acceptable output passes; a permitted advisory alone does not silently become a mandatory rejection. |
+| Incomplete           | Missing or inadequate capture remains inconclusive or blocked for the dependent claim, never a clean pass.    |
+| Corrected input      | The repaired candidate passes the affected check while retaining the original failure and its identity.       |
+
+These proposed controls apply the existing checker rules. They neither certify StageShow nor add a universal visual gate; a stricter flag is not proof that the original gate semantics were repaired.
+
 ## Candidate and archive closure checks <a href="#candidate-and-archive-closure-checks" id="candidate-and-archive-closure-checks"></a>
 
 When an inventory governs eligibility, absence or removal, or a built artefact exists or staging is requested, apply the [candidate and archive checks](../reference/validation-details.md#candidate-and-archive-closure-checks) for the supported consumer and delivery route. Use them before claiming inventory completeness, package closure or archive readiness. For an advertised capability change, also use the [conditional catalogue, router and user-guidance check](../reference/validation-details.md#reconcile-advertised-plugin-surfaces) where those surfaces exist.

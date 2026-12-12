@@ -53,6 +53,12 @@ For an optional execution step, apply the same single-change design using the [c
 
 Before a judged or cost comparison, define assessor access, calibration, blinding, order, counting and limitations using the [applicable design guidance](../reference/evaluation-recovery-details.md#judging-visibility-and-cost-accounting). These techniques apply to the decision and owning contract.
 
+### Fresh-eye review without losing the requirements
+
+For a separately assessed visual task, give the reviewer the actual requirements, applicable exceptions, candidate output and evidence needed to judge them. A shortened brief is suitable only if it preserves every acceptance-relevant constraint. Withhold the builder's rationale, self-assessment and proposed verdict until the reviewer records initial findings; then retain the subsequent response or adjudication separately. Record remaining identity cues and unavailable evidence rather than claiming complete blinding.
+
+This selectively adapts [StageShow's fresh-eye review](../reference/governance.md#2-november-stageshow-review-and-amendment). It is intended to limit anchoring without hiding what the user asked for. Teaching examples remain separate from claimed held-out cases under the rules above. A fresh-eye acceptance review does not by itself establish calibrated judging, comparative improvement or release approval.
+
 ## Dated example: a ceiling is not measured improvement <a href="#dated-example-a-ceiling-is-not-measured-improvement" id="dated-example-a-ceiling-is-not-measured-improvement"></a>
 
 The [retained ceiling example](../reference/evaluation-recovery-details.md#dated-example-a-ceiling-is-not-measured-improvement) illustrates bounded regression evidence without measured improvement.
