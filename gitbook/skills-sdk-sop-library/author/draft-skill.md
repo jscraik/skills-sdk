@@ -1,0 +1,65 @@
+# SOP-01: Define and draft a skill
+
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+
+**Form:** How-to
+
+## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
+
+Produce a reviewable skill draft for one recognisable job. This route ends before installation, publication, external execution or behavioural evaluation.
+
+## Before you start <a href="#before-you-start" id="before-you-start"></a>
+
+Have the requested outcome, supplied sources and authorised writing scope. Identify the target host if known. Unknown host details leave conformance unverified but need not stop general drafting. For an existing plugin, use SOP-02.
+
+## Apply the principles to the draft <a href="#apply-the-principles-to-the-draft" id="apply-the-principles-to-the-draft"></a>
+
+Use the [principles](../reference/active-rules.md) to state the outcome, applicable constraints, permitted exceptions and how to recognise success. These are drafting aids, not required headings. Cite the authority for mandatory requirements. Specify a method or sequence where a contract, architectural boundary, safety control or demonstrated failure requires it. Otherwise leave the approach open.
+
+Give the agent room to question assumptions, investigate a failure and try another authorised approach. A different method still has to meet the original acceptance criteria. For example, require the original caller to receive a useful error and identify who records it. Leave the placement of guards and handlers to the implementer unless the project specifies it.
+
+When writing instructions, separate selection cues from what happens after selection. State the reader, relevant facts, constraints and observable result. Prescribe an order where changing it would break the task or its safeguards. Leave other implementation choices open.
+
+## Procedure <a href="#procedure" id="procedure"></a>
+
+1. **Define the job.** Identify the reader or user, inputs, useful output and excluded work. For an illustrative release-notes skill: draft from supplied changes, preserve deadlines and migration warnings, mark missing facts and leave source files unchanged. If the brief could mean different jobs, the [problem-framing example](../reference/authoring-details.md#distinguish-the-problem-before-naming-the-skill) may help. **Result:** a bounded brief; clarify only consequential gaps.
+2. **Choose the body shape.** Use ordered decisions for a process, scoped facts for a reference, or another form suited to the task. Where ambiguous, state whether the skill supplies reference guidance, performs a procedure, composes existing capabilities or routes a request. A router must distinguish recommending a next step from dispatching authorised work; a reference need not invent a process. Use the [contrasting instruction bodies](../reference/authoring-details.md#choose-a-body-shape-from-the-job) when a concrete example would help. **Result:** an outline that serves the job without imposing universal headings.
+3. **Write selection metadata.** Name the skill and describe when it applies, distinguishing genuine near misses. Keep working instructions in the body. Authorship metadata is optional unless the selected contract requires it; when using portable Agent Skills `metadata`, use string values. For the example, `prepare-release-notes` identifies the task. **Result:** a clear selection boundary. Check actual target requirements later; no format or selection claim follows from wording alone.
+4. **Write decisions and exceptions together.** When a release date is missing, mark it missing. Attribute a supplied test result to its log; do not imply a rerun. Preserve deadlines, warnings, negations and limits. When decisions become a summary, specification or ticket, retain material constraints, their source and unresolved assumptions; distinguish an input document from an executable work order. **Result:** instructions that handle the supplied evidence without inventing facts.
+5. **Add useful resources.** Give each supporting file a role and loading condition. Load a migration-format reference when a breaking change is present. Separate required bundled resources from external prerequisites such as a host tool or sibling skill, and distinguish optional material. Required shared guidance must remain reachable on every applicable path. Name any supported fallback; an unavailable prerequisite blocks the capability that needs it, not independent drafting. **Result:** located dependencies and explicit unresolved pointers, without unnecessary runtime requirements.
+6. **Review the actual draft.** Compare coverage, exact identifiers, conditions and scope against the brief. Apply the structure checks in SOP-03 only when relevant and authorised. Allow a justified no-change result; do not require invented refactors, glossary edits or ADRs to make an output look complete. **Result:** located findings and honest check statuses.
+7. **Return the draft and gaps.** State what was produced and checked. If accurate, an illustrative closeout is: “Draft prepared from supplied changes; release date remains unresolved. No publication performed.” **Result:** a usable draft with a bounded claim of completion.
+
+## Preserve meaning through final assembly <a href="#preserve-meaning-through-final-assembly" id="preserve-meaning-through-final-assembly"></a>
+
+Compare the final candidate with the brief and source after style or presentation changes. Preserve material facts, conditions, uncertainty, attribution and exact technical strings. Keep required references reachable on applicable paths. Keep maintenance fixtures, hidden criteria and prior outputs outside ordinary runtime loading. Reuse unchanged guidance only when already read completely and still available in context. Unchanged can be valid; do not shorten to a quota.
+
+For affected assets, technical-source captures, adapted guidance or attribution decisions, use the [assembly and attribution details](../reference/authoring-details.md#preserve-meaning-through-final-assembly). Recheck dependent assets when their depicted claims change.
+
+## Scripts and dependencies where the job needs them <a href="#scripts-and-dependencies-where-the-job-needs-them" id="scripts-and-dependencies-where-the-job-needs-them"></a>
+
+For a script, state its purpose, runtime/input contract, outputs, exit expectations, dependencies and useful failure diagnostics. For consequential effects, distinguish completed, partial and failed outcomes; preserve unrelated data and the primary result through cleanup. Follow the [script, dependency and recovery details](../reference/authoring-details.md#scripts-and-dependencies-where-the-job-needs-them) when designing or checking those paths. Planned checks remain unexecuted until run within valid authority; installation and execution each need applicable authorisation.
+
+## Add developer metadata to Jamie-authored skills <a href="#add-developer-metadata-to-jamie-authored-skills" id="add-developer-metadata-to-jamie-authored-skills"></a>
+
+For Jamie’s distributions, identify the creator and current maintainer in a supported location, using Jamie Scott Craik only for the role he holds; brAInwav may identify the publisher or brand. Preserve original attribution for adaptations. Apply [Jamie’s developer metadata profile](../reference/templates.md#jamies-developer-metadata-profile) to skills Jamie originates. Put the expected author, business email, website and the skill’s approved category in the string-valued `metadata` mapping. Preserve original credits for adapted material. For a completed Jamie-authored skill package, run the [developer metadata check](check-package.md#check-developer-metadata-for-jamie-owned-packages) before the package handoff, including for a skill bundled inside a plugin. A discussion-only draft may be returned with incomplete metadata and package checks explicitly unresolved. Record an applicable unavailable check as blocked, and an unattempted check as not run with its reason. That draft handoff does not clear the metadata requirement or establish a validated package.
+
+When the draft is ready for structural validation, follow [Check your skill or plugin](../start/check-skill-or-plugin.md#check-the-package-structure).
+
+### Prepare disclosure evidence before handoff <a href="#prepare-disclosure-evidence-before-handoff" id="prepare-disclosure-evidence-before-handoff"></a>
+
+For a Jamie-authored skill, apply the design portion of the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) to the final draft: identify the entrypoint contract, resource loading conditions, task routes and preserved constraints. Perform permitted read-only review and prepare the applicable mechanical checks and representative task-probe plan for the next authorised stage. Do not execute behavioural probes within this drafting SOP. Record them as **not run — outside authoring scope**, with the later acceptance route identified. The draft can be ready for handoff while full adoption or release acceptance remains incomplete. Keep maintenance check records outside ordinary runtime loading rather than copying the SOP into the skill.
+
+## Completion evidence <a href="#completion-evidence" id="completion-evidence"></a>
+
+Retain the draft identity, source comparison, required-resource checks, applicable per-skill disclosure outcome and unresolved facts. This teaching example has not been executed as a skill.
+
+## Recovery and stop points <a href="#recovery-and-stop-points" id="recovery-and-stop-points"></a>
+
+If a source fact is missing, retain the uncertainty and continue unaffected work. If the host contract is unknown, withhold conformance claims. If a draft already serves the brief, unchanged is a valid outcome.
+
+## Related guidance <a href="#related-guidance" id="related-guidance"></a>
+
+[Principles and requirements](../reference/active-rules.md): R1/R2/R4/R7/R8/R9/R12/R10/R13/R14/R15/R17/R20/R22/R23/R28/R30/R36/R42/R46. [SOP-02](update-plugin.md) covers existing packages; [SOP-03](check-package.md) covers checks.
+
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Owner and approving reviewer are not yet assigned; this draft does not create those roles. The [ownership/decision matrix](../reference/decision-authority.md) also records the unassigned evidence keeper and consequential decision authorities.

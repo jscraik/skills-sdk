@@ -1,0 +1,70 @@
+# SOP-09: Diagnose a failed stage
+
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+
+**Form:** How-to
+
+## Purpose and scope
+
+Locate the observed failure before changing instructions, permissions or tooling. Use static investigation and proportionate verification within the authorised task; apply the execution prerequisites to checks that need them.
+
+## Before you start
+
+Have the exact symptom, candidate identity, relevant host/configuration and available evidence. Preserve the last reliable state. Do not treat an error message as a confirmed root cause.
+
+If a package check blocks, use [Fix a blocked SDK validation](../start/fix-blocked-validation.md) to identify the failure and rerun the check.
+
+## Procedure
+
+1. **Classify the symptom.** For a missing catalogue entry, inspect discovery, eligibility and list limits. For wrong selection, inspect the prompt, description and near misses. For incomplete guidance, inspect delivered content and required reads.
+2. **Inspect action and result.** Compare delivered instructions, constraints and artefact. For tool failure, inspect inputs, errors, dependencies, permissions and side effects. In composed workflows, compare producer output and identity with what the consumer received, including skipped prerequisites and stale inputs. Separate observations from inferred causes.
+3. **Inspect misleading checks.** Examine checker assumptions and coverage. Distinguish candidate violations, parser/dependency failures, unsupported checks and heuristic warnings. Inspect saved artefacts and performed checks before accepting completion; an unresolved mandatory gate blocks only its dependent action.
+4. **Choose the smallest diagnostic.** Prefer safe source/configuration comparison and continue static diagnosis when reproduction is unavailable. Retain hypotheses as hypotheses. Executable checks need current authority and verified isolation; behavioural cases need their evaluation grant.
+5. **Repair the owning defect when authorised.** Preserve unrelated work and guards. Record the changed candidate identity and stale dependent evidence. Use the [correction procedure](../reference/evaluation-recovery-details.md#improve-from-observed-results) before changing guidance or a checker.
+6. **Recheck affected claims and close.** Preserve [run and repair lineage](run-evaluation.md#preserve-first-runs-and-repair-lineage). A reduced fixture closes only its exercised scope; apply the [original-task rules](diagnose.md#return-from-the-reproducer-to-the-original-task) before claiming recovery. Retain unknowns, consequential omissions and the specific next evidence needed.
+
+Locate the first divergence between the expected and observed paths. Check the instruction, model response, execution loop, environment and evaluator separately where relevant. Use the [runtime checks](../reference/release-runtime-details.md#trace-a-runtime-decision) to distinguish lost output from incomplete work. Preserve competing explanations when evidence is insufficient.
+
+## Improve from observed results
+
+When guidance or a checker needs correction, follow the [failure-to-adoption procedure](../reference/evaluation-recovery-details.md#improve-from-observed-results); repeated failure alone does not establish a cause. Inspect existing checks before adding another rule.
+
+For maintained verification, follow the [per-property restoration and sync rules](../reference/evaluation-recovery-details.md#maintained-verification-and-restoration). Restoration removes the deliberate control mutation. Retain genuine baseline failures; advance a successful-sync marker only after that property's agreed scope passes.
+
+## Return from the reproducer to the original task
+
+Before claiming the original task repaired, return to its unchanged input and requested scope through an authorised supported route, unless the user changes that scope. If it cannot be rerun, report only the narrower repair and leave full-task verification blocked or not run.
+
+Follow the [fixture and original-task rules](../reference/evaluation-recovery-details.md#original-task-and-diagnostic-fixtures) before reducing inputs, choosing an alternative profile or normalising a visual comparison. Record every omission or substitution and both original and derived identities; a fixture pass does not establish complete-repository support.
+
+### Dated example: Isometric Atlas 0.14.0 to 0.15.0
+
+See the [retained Atlas recovery example](../reference/evaluation-recovery-details.md#dated-example-isometric-atlas-0.14.0-to-0.15.0) for reduced-scope diagnosis, a distinct large-project route and a harness-only visual correction.
+
+### Recover from a Stage 1 or Stage 2 blocker
+
+For these SDK routes, use the [attempt, deadline, handoff and fresh-capture recovery steps](../reference/evaluation-recovery-details.md#recover-from-a-stage-1-or-stage-2-blocker) before retrying. After a submission exception, inspect queued work before releasing its reservation.
+
+### Dated example: 7 December 2026 validator and formal-check qualification
+
+See the [retained PR Shepherd and StageOneCaller qualification](../reference/evaluation-recovery-details.md#dated-example-7-december-2026-validator-and-formal-check-qualification), including the unresolved lifetime counterexample and the bounded synthetic-fixture results.
+
+## Communicate the finding and preserve lifecycle decisions
+
+Size updates to the operator's decision: report supported progress, actual blockers and material uncertainty without redundant narration. Where useful, identify which guidance changed the proposed correction, but verify the decision rather than treating a citation as proof of influence. These are R38/R39 application points, not a mandatory influence ledger.
+
+After a change affecting a released artefact, hand version, monitoring-trigger, deprecation or retirement questions to [SOP-10](manage-lifecycle.md). Repeated failures do not appoint an owner or authorise monitoring or evaluation outside the existing task scope.
+
+## Completion evidence
+
+Record symptom, actual versus expected state, evidence, confirmed or possible cause, action taken and remaining gap. A warm/fresh difference needs host/context details; one successful session does not establish portability.
+
+## Recovery and stop points
+
+Do not blindly retry failed executable checks, reinstall, widen permissions or switch environments. Reconcile uncertain state first. If no supported repair exists, retain the observed defect and ask for the missing decision or capability. Continue independent authorised work.
+
+## Related guidance
+
+[Principles and requirements](../reference/active-rules.md): R5/R19/R23/R32/R33/R38/R39/R42/R45/R46/R48/R49. [SOP-02](../author/update-plugin.md); [SOP-03](../author/check-package.md).
+
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Owner and approving reviewer are not yet assigned; this draft does not create those roles. The [ownership/decision matrix](../reference/decision-authority.md) also records the unassigned evidence keeper and consequential decision authorities.

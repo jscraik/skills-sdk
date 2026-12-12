@@ -1,0 +1,72 @@
+# SOP-03: Check structure and delivery
+
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+
+**Form:** How-to
+
+## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
+
+Establish exactly which package, reference, disclosure and delivery checks are supported and completed. Keep structure, disclosure design, whole-plugin acceptance and observed host delivery separate.
+
+## Before you start <a href="#before-you-start" id="before-you-start"></a>
+
+Have the candidate identity, selected package/host contract and required-resource list. Before running any validator, script or hook, satisfy the [safe-execution boundary](../reference/status-evidence.md) and reuse valid task authority within its scope. No portable validator command is assumed here.
+
+For your candidate, follow [Check your skill or plugin](../start/check-skill-or-plugin.md) and its setup prerequisites. [Run your first SDK validation](../start/first-validation.md) provides a worked introduction for readers new to SDK validation.
+
+## Procedure <a href="#procedure" id="procedure"></a>
+
+1. **Identify applicable requirements.** Determine package type, intended operation and host/version. Name the selected conformance profile and distinguish mandatory requirements from advisory heuristics using the existing contract register. **Result:** a scoped checklist; unknown contracts leave only the corresponding claim blocked.
+2. **Inspect files statically.** Check names, frontmatter, manifests, required references, dependency declarations and nested paths against that contract. Separate required bundled resources, external prerequisites and optional guidance. Inspect archive members and link destinations for escape or unexpected origins. **Result:** located structure findings without executing subject code.
+3. **Assess the checker.** Verify its owner, version, inputs, coverage and side effects. Inspect which field types, paths and dependencies it actually checks. An allowed-key check does not establish value-type conformance; reference-text parsing does not establish dependency closure. Distinguish an independently trusted structural checker from candidate-controlled code. **Result:** an authorised safe check or an explicit execution blocker.
+4. **Run only permitted checks.** In the verified environment, record the exact command or action, time, exit/result and candidate binding, including the selected profile and relevant check inputs. Complete the applicable developer metadata check below alongside structural validation. **Result:** actual outcomes limited to the checker contract; per-skill passes do not establish whole-plugin acceptance.
+5. **Check delivery only when authorised.** Inspect the selected body and all required guidance actually delivered to the target host. Separate initial catalogue visibility, explicit invocation and later context/delegation delivery. **Result:** bounded delivery evidence; if the check cannot proceed, record its actual not-run or blocked status and the specific missing prerequisite.
+6. **Review meaning separately.** Compare the candidate with source constraints and intended output, including consistency between descriptions, UI metadata, instructions, references and current operator guidance. Verify claimed authorship, adaptation and revision-specific review against the actual source and evidence; populated credit fields do not establish truth. Preserve material exceptions, source scope and meaningful code boundaries in summaries and captured examples. **Result:** semantic findings are not hidden behind a structural pass or confused with observed runtime behaviour.
+
+When instructions come from several sources, compare the authorised, observable combination of entry point, selected references, project guidance, tool descriptions and injected reminders. Check for conflicting directions, misleading tool contracts and missing conditions. Record unavailable layers. A source inventory alone cannot establish what the host delivered. Use the [runtime checks](../reference/release-runtime-details.md#trace-a-runtime-decision) for claims about execution.
+
+## Check the checker for the decision it supports <a href="#check-the-checker-for-the-decision-it-supports" id="check-the-checker-for-the-decision-it-supports"></a>
+
+Before relying on a consequential checker result, follow the [checker controls](../reference/validation-details.md#check-the-checker-for-the-decision-it-supports), including invalid and legitimate inputs, result types, required/advisory outcomes and actual gate enforcement.
+
+### Exceptions, counting and analysis boundaries <a href="#exceptions-counting-and-analysis-boundaries" id="exceptions-counting-and-analysis-boundaries"></a>
+
+When exceptions, counts or combined results affect the verdict, apply the [analysis and aggregation rules](../reference/validation-details.md#exceptions-counting-and-analysis-boundaries) to the selected task and destination.
+
+### Dated example: No AI Slop 0.1.3 <a href="#dated-example-no-ai-slop-0.1.3" id="dated-example-no-ai-slop-0.1.3"></a>
+
+The [retained example](../reference/validation-details.md#dated-example-no-ai-slop-013) illustrates checker controls and their evidence limits.
+
+### Dated example: Hemingway response-checker boundaries <a href="#dated-example-hemingway-response-checker-boundaries" id="dated-example-hemingway-response-checker-boundaries"></a>
+
+Use the [retained example](../reference/validation-details.md#dated-example-hemingway-response-checker-boundaries) when reviewing numerical extraction or passage-boundary checks.
+
+### Check disclosure for every applicable skill <a href="#check-disclosure-for-every-applicable-skill" id="check-disclosure-for-every-applicable-skill"></a>
+
+For Jamie-authored skills and Jamie-owned plugins using this profile, apply the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) to the final candidate and complete included-skill inventory. Run only the mechanical checks and reviews authorised for this assessment. Route behavioural probes to the applicable authorised evaluation/task-verification stage; this structural/delivery SOP does not itself grant execution authority. Keep mechanical results, independent review and task evidence distinct from package-schema validation. Missing, failed or stale evidence required for full adoption or release prevents that acceptance, even if every file and link exists. A bounded structural-review handoff may complete with the downstream probes recorded as not run. The consuming full-acceptance wrapper or admission route must preserve unresolved required outcomes; its invocation needs evidence.
+
+## Candidate and archive closure checks <a href="#candidate-and-archive-closure-checks" id="candidate-and-archive-closure-checks"></a>
+
+When an inventory governs eligibility, absence or removal, or a built artefact exists or staging is requested, apply the [candidate and archive checks](../reference/validation-details.md#candidate-and-archive-closure-checks) for the supported consumer and delivery route. Use them before claiming inventory completeness, package closure or archive readiness. For an advertised capability change, also use the [conditional catalogue, router and user-guidance check](../reference/validation-details.md#reconcile-advertised-plugin-surfaces) where those surfaces exist.
+
+### Read standalone SDK validation and build results <a href="#read-standalone-sdk-validation-and-build-results" id="read-standalone-sdk-validation-and-build-results"></a>
+
+When interpreting an SDK result, use the [CLI result guidance](../reference/validation-details.md#read-standalone-sdk-validation-and-build-results) to distinguish usage errors, typed blockers and build receipts.
+
+### Check developer metadata for Jamie-owned packages <a href="#check-developer-metadata-for-jamie-owned-packages" id="check-developer-metadata-for-jamie-owned-packages"></a>
+
+For applicable Jamie-owned packages, run the [developer metadata check](../reference/validation-details.md#check-developer-metadata-for-jamie-owned-packages) against the final candidate and independently agreed profile/category; preserve upstream authorship and record an unavailable check as blocked.
+
+## Completion evidence <a href="#completion-evidence" id="completion-evidence"></a>
+
+Record structure, composition, reference resolution, disclosure design, semantic review, observed host delivery and task behaviour as distinct checks, with their own current scope and evidence. Complete explicit-entrypoint delivery does not establish automatic selection, useful behaviour or comparative benefit. Count assertions separately from cases, contexts and file comparisons. Required-resource presence and complete text delivery do not prove comprehension.
+
+## Recovery and stop points <a href="#recovery-and-stop-points" id="recovery-and-stop-points"></a>
+
+If a validator fails, inspect the error, input and possible side effects before any retry. Correct only justified defects in scope. Missing dependencies or isolation block execution, not static inspection. Return to SOP-02 after an authorised candidate change.
+
+## Related guidance <a href="#related-guidance" id="related-guidance"></a>
+
+[Principles and requirements](../reference/active-rules.md): R19/R20/R21/R22/R23/R45/R46/R53. [SOP-04](review-risks.md) covers execution/distribution risks.
+
+Use the [check record](../reference/templates.md), [status/evidence legend](../reference/status-evidence.md) and [authority record](../reference/decision-authority.md), which retains the unassigned roles and consequential decision authorities.
