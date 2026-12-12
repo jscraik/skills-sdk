@@ -46,6 +46,7 @@ from skills_sdk.models.observed_calibration import (
     _audit_copied_members,
 )
 from skills_sdk.models.package import PackageCandidateIdentity
+from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 def _assert_copied_plan_rejected(plan: ObservedCalibrationPlan) -> None:
@@ -132,14 +133,15 @@ def _assert_offline_outcome(receipt: dict[str, object], accepted: bool) -> None:
 
 
 def test_numeric_calibration_rejects_non_none_cleanup_and_recovers(tmp_path: Path) -> None:
-    """A swallowed cleanup failure must not qualify held-out judgments."""
     plan, executions, events = _batch(tmp_path)
     first = executions[0]
-    invalid = InvalidCleanupJudge(first.definition, first.request, first.judge.score, events)
+    judge = first.judge
+    assert isinstance(judge, NumericJudge)
+    invalid = InvalidCleanupJudge(first.definition, first.request, judge.score, events)
     broken = (replace(first, judge=invalid), *executions[1:])
 
     rejected = asyncio.run(execute_scorer_calibration(plan, broken))
-    assert rejected.status == "blocked"
+    assert rejected.status == "blocked" and rejected.blocker is not None
     assert rejected.blocker.code == "calibration_execution_incomplete"
     assert rejected.judge_invocation_count == 1
     assert rejected.results == ()
@@ -164,11 +166,14 @@ def test_incomplete_batch_rejects_before_dispatch_and_recovers(tmp_path: Path) -
 
 def test_false_positive_blocks_after_actual_execution_then_recovers(tmp_path: Path) -> None:
     plan, executions, events = _batch(tmp_path)
-    executions[1].judge.score = 0.9
+    judge = executions[1].judge
+    assert isinstance(judge, NumericJudge)
+    judge.score = 0.9
     rejected = asyncio.run(execute_scorer_calibration(plan, executions))
+    assert rejected.blocker is not None
     assert rejected.status == "blocked" and rejected.blocker.code == "calibration_policy_failed"
     assert rejected.judge_execution_performed and events.count("numeric_judge") == 2
-    executions[1].judge.score = 0.1
+    judge.score = 0.1
     assert asyncio.run(execute_scorer_calibration(plan, executions)).status == "pass"
 
 
@@ -270,12 +275,15 @@ def test_policy_failure_requires_complete_failed_policy_and_recovers(tmp_path: P
     incomplete = asyncio.run(execute_scorer_calibration(plan, executions[:1]))
     _assert_incomplete_policy_failure_rejected(incomplete)
 
-    executions[1].judge.score = 0.9
+    judge = executions[1].judge
+    assert isinstance(judge, NumericJudge)
+    judge.score = 0.9
     failed = asyncio.run(execute_scorer_calibration(plan, executions))
+    assert failed.blocker is not None
     assert failed.blocker.code == "calibration_policy_failed"
     assert ObservedCalibrationReceipt.model_validate(failed) == failed
     SchemaRegistry().validate("observed-calibration.v1", failed.model_dump(mode="json"))
-    executions[1].judge.score = 0.1
+    judge.score = 0.1
     assert asyncio.run(execute_scorer_calibration(plan, executions)).status == "pass"
 
 
@@ -307,7 +315,7 @@ def test_final_trial_failure_retains_complete_invocation_count(tmp_path: Path) -
 def test_copied_blocker_cannot_bypass_private_data_boundary(tmp_path: Path, update: dict[str, object]) -> None:
     plan, executions, _ = _batch(tmp_path)
     blocked = asyncio.run(execute_scorer_calibration(plan, executions[:1]))
-    forged_blocker = blocked.blocker.model_copy(update=update)
+    forged_blocker = _fixture_present(blocked.blocker).model_copy(update=update)
     for envelope in (
         blocked.model_copy(update={"blocker": forged_blocker}),
         {**blocked.model_dump(mode="json"), "blocker": forged_blocker},
@@ -387,7 +395,7 @@ def test_noncanonical_plan_judge_rejects_before_serialization_and_recovers(tmp_p
     with pytest.raises(ValidationError):
         ObservedCalibrationPlan.model_validate(supplied)
     rejected = asyncio.run(execute_scorer_calibration(supplied, executions))
-    assert rejected.blocker.code == "invalid_calibration_input" and rejected.plan is None
+    assert _fixture_present(rejected.blocker).code == "invalid_calibration_input" and rejected.plan is None
     assert calls == [] and events == []
     assert asyncio.run(execute_scorer_calibration(plan, executions)).status == "pass"
 

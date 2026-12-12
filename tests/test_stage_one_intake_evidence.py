@@ -39,10 +39,12 @@ from skills_sdk.intake.stage_one_contracts import (
     StageOneSelection,
     StageOneSkillHandoff,
 )
+from skills_sdk.models.intake import SkillPackageIntakeReceipt
 from skills_sdk.models.inventory import RightsStatus
 from skills_sdk.models.package import IntakeDecisionStatus
 from skills_sdk.models.plugin_quality import PluginQualityRequest
 from skills_sdk.validation import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
 def _modify(view: StageOneEvidenceView, index: int, **updates: object) -> StageOneEvidenceView:
@@ -145,10 +147,11 @@ def test_gate_f_resumes_after_verified_successor_and_preserves_previous_owner(tm
     result = stage_one_intake(request, verifier=_Verifier(_verified_transfer))
     assert isinstance(result, StageOneReady) and isinstance(result.handoff, StageOneSkillHandoff)
     assert result.handoff.request.intake.checks.owner_unchanged is True
-    assert result.evidence.subjects[0].decision.prior_owner == "prior"
+    assert _fixture_present(result.evidence.subjects[0].decision).prior_owner == "prior"
     selected = result.handoff
     complete = asyncio.run(check_local_quality(selected.root, selected.request, assessment=selected.assessment))
-    assert complete.stages[0].receipt.decision.decision is IntakeDecisionStatus.ADMIT
+    intake = _fixture_instance(complete.stages[0].receipt, SkillPackageIntakeReceipt)
+    assert _fixture_present(intake.decision).decision is IntakeDecisionStatus.ADMIT
 
 
 @pytest.mark.parametrize(

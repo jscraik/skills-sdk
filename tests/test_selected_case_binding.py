@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Never
 
 import pytest
 import yaml
@@ -21,7 +22,8 @@ from skills_sdk.evaluation.selected_case import _canonical_input_payload, execut
 from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
-from skills_sdk.providers import TextProviderAdapter
+from skills_sdk.providers import JsonValue, TextProviderAdapter
+from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 
 @dataclass(frozen=True)
@@ -42,8 +44,10 @@ class _BindingFixture:
         request: ProviderExecutionRequest | None = None,
     ) -> EvaluationReceiptV2:
         submitted = self.request if request is None else request
-        input_payload = self.prompt if payload is None else payload
-        inputs = SelectedCaseExecutionInput(input_payload, _safety_for(self.definition, submitted))
+        input_payload = dict(self.prompt) if payload is None else payload
+        inputs = _invoke_untyped_fixture(
+            SelectedCaseExecutionInput, input_payload, _safety_for(self.definition, submitted)
+        )
         return asyncio.run(execute_selected_case(self.definition, submitted, inputs, adapter, evidence))
 
 
@@ -69,7 +73,7 @@ def _weakened_definition(definition: SelectedCaseDefinition) -> SelectedCaseDefi
 
 
 def _assert_definition_rejected(case: _BindingFixture, forged: SelectedCaseDefinition) -> None:
-    inputs = SelectedCaseExecutionInput(case.prompt, _safety_for(case.definition, case.request))
+    inputs = SelectedCaseExecutionInput(dict(case.prompt), _safety_for(case.definition, case.request))
     with pytest.raises(ContractError, match="invalid_selected_case_definition"):
         asyncio.run(execute_selected_case(forged, case.request, inputs, None, None))
 
@@ -97,7 +101,7 @@ class _TrackedAdapter:
         self.descriptor = _adapter(request, "reviewed").descriptor
         self.called = False
 
-    async def complete(self, request: object, input_payload: object) -> None:
+    async def complete(self, request: object, input_payload: object) -> Never:
         self.called = True
         raise AssertionError("provider must not be called for missing judge result")
 
@@ -114,7 +118,7 @@ class _TrackedList(list[str]):
 
 
 class _ExpandingMapping(dict[str, object]):
-    def items(self) -> object:
+    def items(self) -> Never:
         raise AssertionError("overridden items must not be called")
 
 
@@ -213,16 +217,23 @@ def test_loaded_definition_rechecks_package_source_at_execution(tmp_path: Path) 
         case.execute()
 
 
+class _DeceptiveMode(str):
+    def __eq__(self, other: object) -> bool:
+        return other == "release" or str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
 def test_mode_string_subclass_cannot_select_release_only_case_as_smoke(tmp_path: Path) -> None:
-    class DeceptiveMode(str):
-        def __eq__(self, other: object) -> bool:
-            return other == "release" or str.__eq__(self, other)
-
-        __hash__ = str.__hash__
-
     package = _skill(tmp_path / "simplify")
     with pytest.raises(ContractError, match="selected_case_mode_mismatch"):
-        load_selected_case(package, source_revision=REVISION, case_id="edge-empty-diff", mode=DeceptiveMode("smoke"))
+        _invoke_untyped_fixture(
+            load_selected_case,
+            package,
+            source_revision=REVISION,
+            case_id="edge-empty-diff",
+            mode=_DeceptiveMode("smoke"),
+        )
 
     selected = load_selected_case(package, source_revision=REVISION, case_id="edge-empty-diff", mode="release")
     assert selected._mode == "release"
@@ -333,7 +344,7 @@ def test_canonical_input_rejects_duplicate_string_keys(nested: bool) -> None:
 
         __hash__ = str.__hash__
 
-    payload = {DistinctKey("prompt"): "first", DistinctKey("prompt"): "second"}
+    payload: dict[str, JsonValue] = {DistinctKey("prompt"): "first", DistinctKey("prompt"): "second"}
     assert len(payload) == 2
     with pytest.raises(ContractError, match="invalid_provider_input"):
         _canonical_input_payload({"nested": [payload]} if nested else payload)
@@ -344,7 +355,7 @@ def test_canonical_input_preserves_unique_string_keys_and_values() -> None:
         def __str__(self) -> str:
             return "overridden"
 
-    payload = {HostString("z"): [HostString("value"), 1, True, None], HostString("a"): {"b": 2.5}}
+    payload: dict[str, JsonValue] = {HostString("z"): [HostString("value"), 1, True, None], HostString("a"): {"b": 2.5}}
     normalized = _canonical_input_payload(payload)
     assert normalized == {"a": {"b": 2.5}, "z": ["value", 1, True, None]}
     assert isinstance(normalized, dict)

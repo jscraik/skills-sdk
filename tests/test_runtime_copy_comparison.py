@@ -12,6 +12,7 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models import RuntimeCopyComparison
 from skills_sdk.models.lifecycle import InstallPlan, RuntimeFile, RuntimeLock
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 REVISION = "a" * 40
 
@@ -145,7 +146,7 @@ def test_runtime_lock_rejects_forged_file_inventory_across_model_and_registry() 
 
     _reject_model_and_registry(RuntimeLock, "runtime-lock.v1", payload, "candidate digest must match runtime files")
     plan_payload = _planned_payload()
-    plan_payload["proposed_entry"]["files"][0]["sha256"] = "f" * 64
+    _fixture_mapping(_fixture_list(_fixture_mapping(plan_payload["proposed_entry"])["files"])[0])["sha256"] = "f" * 64
     _bind_plan_id(plan_payload)
     _reject_model_and_registry(
         InstallPlan, "install-plan.v1", plan_payload, "candidate digest must match runtime files"

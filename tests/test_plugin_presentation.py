@@ -20,6 +20,7 @@ from skills_sdk.models.plugin_presentation import PluginPresentationCheck, Plugi
 from skills_sdk.validation import plugin_presentation as service
 from skills_sdk.validation.plugin_package import validate_plugin_package
 from skills_sdk.validation.plugin_presentation import check_plugin_presentation
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 REVISION = "1" * 40
 PRIVATE_COPY = "Synthetic PRIVATE-COPY-DO-NOT-ECHO description."
@@ -176,10 +177,11 @@ def test_request_binding_rejection_and_recovery(
     root, _ = _fixture(tmp_path)
     valid = _request(root)
     forged = copy.deepcopy(valid)
-    field = forged
+    field: object = forged
     for key in path[:-1]:
-        field = field[key]
-    field[path[-1]] = replacement
+        field = _fixture_list(field)[key] if isinstance(key, int) else _fixture_mapping(field)[key]
+    assert isinstance(path[-1], str)
+    _fixture_mapping(field)[path[-1]] = replacement
     _assert_blocked_request(root, forged, REVISION)
     _pass(root, valid)
 

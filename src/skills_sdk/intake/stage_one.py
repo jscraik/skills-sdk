@@ -358,7 +358,8 @@ def _plugin_assessments(
     if type(loaded) is not dict or set(loaded) != {child.path for child in quality.children}:
         raise ValueError("exactly one supplied assessment is required per captured child")
     bounded_json_size(loaded, PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES)
-    items = tuple((child.path, _assessment(loaded[child.path], child.request.candidate)) for child in quality.children)
+    bundle = cast(dict[str, object], loaded)
+    items = tuple((child.path, _assessment(bundle[child.path], child.request.candidate)) for child in quality.children)
     bounded_json_size(dict(items), PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES)
     return items
 

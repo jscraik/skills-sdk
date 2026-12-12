@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
+from installed_observed_calibration_smoke import _fixture_list
 from pydantic import ValidationError
 
 import skills_sdk
@@ -54,9 +55,12 @@ def _reject_duplicate_claims(registry: SchemaRegistry, malformed: dict[str, obje
     try:
         ScenarioCoveragePlan.model_validate(malformed)
     except ValidationError:
-        pass
-    else:
-        raise AssertionError("duplicate claims passed installed model validation")
+        _reject_duplicate_claims_in_registry(registry, malformed)
+        return
+    raise AssertionError("duplicate claims passed installed model validation")
+
+
+def _reject_duplicate_claims_in_registry(registry: SchemaRegistry, malformed: dict[str, object]) -> None:
     try:
         registry.validate(PLAN_SCHEMA, malformed)
     except ContractError:
@@ -123,7 +127,7 @@ def _check_installed_routes(root: Path, plan: dict[str, object]) -> None:
     plan_path = root.parent / "plan.json"
     for change, expected in (
         ({"mappings": []}, "blocked"),
-        ({"claims": plan["claims"] * 2}, "blocked"),
+        ({"claims": _fixture_list(plan["claims"]) * 2}, "blocked"),
         ({"mappings": [_mapping("case-1")]}, "blocked"),
         ({"mappings": [_mapping(" case-0 ")]}, "pass"),
         ({"mappings": [_mapping("case-0")]}, "pass"),

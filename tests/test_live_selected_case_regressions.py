@@ -46,7 +46,7 @@ class _Case:
     def invoke(
         self, *, provider: _Provider | None = None, judge: _Judge | None = None
     ) -> Coroutine[object, object, EvaluationReceiptV2]:
-        inputs = SelectedCaseExecutionInput(self.payload, _safety_for(self.definition, self.request))
+        inputs = SelectedCaseExecutionInput(dict(self.payload), _safety_for(self.definition, self.request))
         return execute_selected_case_with_judge(
             self.definition,
             self.request,
@@ -108,15 +108,20 @@ class _HookJudge(_Judge):
 
 
 class _SyncFailureJudge(_HookJudge):
+    def __init__(self, identity: ProviderIdentityV2, events: list[str], hook: str) -> None:
+        super().__init__(identity, events, hook)
+        object.__setattr__(self, "judge", self._judge)
+        object.__setattr__(self, "cleanup", self._cleanup)
+
     @inspect.markcoroutinefunction
-    def judge(self, inputs: SelectedCaseJudgeInput) -> Awaitable[object]:
+    def _judge(self, inputs: SelectedCaseJudgeInput) -> Coroutine[object, object, object]:
         if self.hook == "judge":
             self.events.append("judge")
             raise OSError("private judge setup failure")
         return super().judge(inputs)
 
     @inspect.markcoroutinefunction
-    def cleanup(self) -> Awaitable[None]:
+    def _cleanup(self) -> Coroutine[object, object, None]:
         if self.hook == "cleanup":
             self.events.append("judge_cleanup")
             raise OSError("private cleanup setup failure")

@@ -115,6 +115,7 @@ def _replace_binding(value: Any, path: tuple[str | int, ...], replacement: objec
         return replacement
     member, *tail = path
     if isinstance(value, BaseModel):
+        assert isinstance(member, str)
         updated = _replace_binding(getattr(value, member), tuple(tail), replacement)
         return value.model_copy(update={member: updated})
     updated = _replace_binding(value[member], tuple(tail), replacement)
@@ -123,6 +124,7 @@ def _replace_binding(value: Any, path: tuple[str | int, ...], replacement: objec
 
 def _replace_member(value: Any, member: str | int, updated: object) -> Any:
     if isinstance(value, tuple):
+        assert isinstance(member, int)
         items = list(value)
         items[member] = updated
         return tuple(items)

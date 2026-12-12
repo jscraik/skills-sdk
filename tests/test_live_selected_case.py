@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -24,7 +25,7 @@ from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionBlocker, ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
-from skills_sdk.providers import ProviderAdapterComplete, ProviderAdapterFailure
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete, ProviderAdapterFailure
 
 
 class _Provider:
@@ -144,7 +145,7 @@ def test_request_serializer_failure_is_typed_before_dispatch(tmp_path: Path) -> 
 def test_input_string_subclass_is_canonicalized_before_dispatch(tmp_path: Path) -> None:
     definition, payload, request, events = _setup(tmp_path)
 
-    host_payload = {"prompt": _HostString(payload["prompt"])}
+    host_payload: dict[str, JsonValue] = {"prompt": _HostString(payload["prompt"])}
     receipt = _run_case(definition, host_payload, request, _Provider(request, events), _Judge(request.provider, events))
     assert receipt.status == "pass"
     assert events == ["provider", "provider_cleanup", "judge", "judge_cleanup"]
@@ -329,7 +330,7 @@ class _MutatingProvider(_Provider):
     async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
         self.events.append("provider")
         object.__setattr__(request.provider, "adapter_id", object())
-        return ProviderAdapterComplete(text=self.text)
+        return ProviderAdapterComplete(text=self.text, evidence_refs=())
 
 
 def _blocked_request(request: ProviderExecutionRequest) -> ProviderExecutionRequest:
@@ -341,12 +342,12 @@ def _blocked_request(request: ProviderExecutionRequest) -> ProviderExecutionRequ
 
 def _run_case(
     definition: SelectedCaseDefinition,
-    payload: dict[str, str],
+    payload: Mapping[str, JsonValue],
     request: ProviderExecutionRequest,
     provider: Any,
     judge: Any,
 ) -> EvaluationReceiptV2:
-    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(payload), _safety_for(definition, request))
     return asyncio.run(execute_selected_case_with_judge(definition, request, inputs, provider, judge))
 
 
@@ -361,12 +362,24 @@ class _UncalledJudge:
         raise AssertionError("must not be called")
 
 
-class _WrongJudgeSignature(_UncalledJudge):
+class _WrongJudgeSignature:
+    def __init__(self, identity: ProviderIdentityV2) -> None:
+        self.identity = identity
+
+    async def cleanup(self) -> None:
+        raise AssertionError("must not be called")
+
     async def judge(self) -> object:
         raise AssertionError("must not be called")
 
 
-class _WrongCleanupSignature(_UncalledJudge):
+class _WrongCleanupSignature:
+    def __init__(self, identity: ProviderIdentityV2) -> None:
+        self.identity = identity
+
+    async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
+        raise AssertionError("must not be called")
+
     async def cleanup(self, state: object) -> None:
         raise AssertionError("must not be called")
 

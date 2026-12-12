@@ -74,7 +74,7 @@ def _forge_receipt(
     if representation == "copy":
         return original.model_copy(update=updates)
     if representation == "construct":
-        return type(original).model_construct(**{**original.__dict__, **updates})
+        return type(original).model_construct(None, **{**original.__dict__, **updates})
     return payload
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from skills_sdk.cli.main import main
 from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.validation import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_present, _fixture_text
 
 REVISION = "1" * 40
 
@@ -51,12 +53,14 @@ def _fixture_manifest() -> dict[str, object]:
 def _fixture_request(capture: PluginPackageValidation) -> dict[str, object]:
     """Serialize the synthetic evidence for this exact plugin capture."""
     image = next(item for item in capture.files if item.path == "assets/icon.svg")
+    assert capture.candidate is not None
     candidate = capture.candidate.model_dump(mode="json")
+    assert capture.manifest is not None
     return {
         "candidate": candidate,
         "mode_manifest_sha256": capture.mode_manifest_sha256,
         "image_approvals": [_image_approval(candidate, image.path, image.sha256)],
-        "copy_approval": _copy_approval(candidate, capture.manifest.openai_settings_sha256),
+        "copy_approval": _copy_approval(candidate, _fixture_present(capture.manifest.openai_settings_sha256)),
     }
 
 
@@ -114,11 +118,11 @@ def test_actual_cli_accept_reject_recover(tmp_path: Path, capsys: pytest.Capture
     result = json.loads(capsys.readouterr().out)
     assert result["schema_version"] == "plugin-presentation-check/v1" and result["status"] == "pass"
     assert not result["release_ready"] and not result["host_display_observed"]
-    request["copy_approval"]["accurate"] = False
+    _fixture_mapping(request["copy_approval"])["accurate"] = False
     path.write_text(json.dumps(request), encoding="utf-8")
     assert main(command) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "blocked"
-    request["copy_approval"]["accurate"] = True
+    _fixture_mapping(request["copy_approval"])["accurate"] = True
     path.write_text(json.dumps(request), encoding="utf-8")
     assert main(command) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "pass"
@@ -166,7 +170,7 @@ def _assert_drift_recovery(
     assert main(command) == 2
     blocked = json.loads(capsys.readouterr().out)
     assert blocked["findings"][0]["code"] == "plugin_presentation_binding_mismatch"
-    assert blocked["candidate"] == capture.candidate.model_dump(mode="json")
+    assert blocked["candidate"] == _fixture_present(capture.candidate).model_dump(mode="json")
     path.write_text(json.dumps(_renew_approval(retained, capture)), encoding="utf-8")
     assert main(command) == 0
     recovered = json.loads(capsys.readouterr().out)
@@ -176,6 +180,7 @@ def _assert_drift_recovery(
 def _renew_approval(retained: dict[str, object], capture: PluginPackageValidation) -> dict[str, object]:
     """Bind existing synthetic approvals to the new capture and matching image digests."""
     renewed = json.loads(json.dumps(retained))
+    assert capture.candidate is not None
     candidate = capture.candidate.model_dump(mode="json")
     renewed["candidate"] = candidate
     renewed["mode_manifest_sha256"] = capture.mode_manifest_sha256
@@ -192,7 +197,8 @@ def test_padded_request_identity_is_typed_and_recovers(
 ) -> None:
     root, path, request = _fixture(tmp_path)
     canonical = path.read_bytes()
-    request["candidate"][field] = " " + request["candidate"][field] + " "
+    candidate = _fixture_mapping(request["candidate"])
+    candidate[field] = " " + _fixture_text(candidate[field]) + " "
     path.write_text(json.dumps(request), encoding="utf-8")
     assert main(_command(root, path)) == 2
     result = json.loads(capsys.readouterr().out)
@@ -234,15 +240,25 @@ def _invalidate_external_request(path: Path, kind: str) -> None:
         path.symlink_to(original.name)
 
 
-def test_help_needs_no_optional_decoder(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def _without_optional_images(monkeypatch: pytest.MonkeyPatch) -> None:
     original = builtins.__import__
 
-    def unavailable(name: str, *args: object, **kwargs: object) -> object:
+    def unavailable(
+        name: str,
+        globals: dict[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> object:
         if name == "PIL" or name.startswith("PIL."):
             raise ImportError("optional images extra unavailable")
-        return original(name, *args, **kwargs)
+        return original(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", unavailable)
+
+
+def test_help_needs_no_optional_decoder(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _without_optional_images(monkeypatch)
     for command in (["--help"], ["check-plugin-presentation", "--help"]):
         with pytest.raises(SystemExit) as stopped:
             main(command)

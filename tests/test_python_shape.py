@@ -30,7 +30,7 @@ def test_repository_standards_cli_accepts_current_tree() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize(("lines", "status"), [(150, 0), (149, 1)])
+@pytest.mark.parametrize(("lines", "status"), [(1, 0), (500, 0), (501, 1)])
 @pytest.mark.parametrize("relative", ["src/sample.py", "sample.py", "tools/sample.py"])
 def test_repository_standards_cli_enforces_file_size(tmp_path: Path, lines: int, status: int, relative: str) -> None:
     _initialize_standards_fixture(tmp_path)
@@ -42,11 +42,80 @@ def test_repository_standards_cli_enforces_file_size(tmp_path: Path, lines: int,
     assert (f"{relative}:1: module-size:" in result.stdout) == bool(status)
 
 
+def test_standards_cli_rejects_sdk_facade_and_accepts_repair(tmp_path: Path) -> None:
+    _initialize_standards_fixture(tmp_path)
+    relative = "src/skills_sdk/validation/fixture.py"
+    source = tmp_path / relative
+    source.parent.mkdir(parents=True)
+    source.write_text("from .. import build_skill_package\n", encoding="utf-8")
+    rejected = _run_standards_cli("--root", str(tmp_path))
+    assert rejected.returncode == 1, rejected.stdout + rejected.stderr
+    assert f"{relative}:1: dependency-direction:" in rejected.stdout
+
+    source.write_text("from skills_sdk.core.errors import ContractError\n", encoding="utf-8")
+    repaired = _run_standards_cli("--root", str(tmp_path))
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+
+
 def _initialize_standards_fixture(root: Path) -> None:
+    _write_instruction_fixture(root)
     for filename in ("pyproject.toml", ".mise.toml", "uv.lock", ".gitignore"):
         shutil.copyfile(REPOSITORY_ROOT / filename, root / filename)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     subprocess.run(["git", "init", "--quiet"], cwd=root, env=environment, check=True)
+
+
+def _write_instruction_fixture(root: Path) -> None:
+    owners = ("ALGORITHM.md", "ARCHITECTURE.md", "CODESTYLE.md", "CONTRIBUTING.md", "GLOSSARY.md")
+    routes = (*owners, "LICENSE", "README.md", "SECURITY.md", ".gitignore")
+    for name in routes:
+        (root / name).write_text("Fixture\n", encoding="utf-8")
+    conduct = "https://github.com/jscraik/.github/blob/main/CODE_OF_CONDUCT.md"
+    links = "".join(f"Read [{name}]({name}).\n" for name in (*routes, conduct))
+    (root / "AGENTS.md").write_text(links, encoding="utf-8")
+    for folder, parent in (("docs", ".."), ("scripts", ".."), ("src/skills_sdk", "../..")):
+        (root / folder).mkdir(parents=True)
+        (root / folder / "AGENTS.md").write_text(f"Follow [parent]({parent}/AGENTS.md).\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("relative", ["AGENTS.md", "docs/AGENTS.md", "scripts/AGENTS.md", "src/skills_sdk/AGENTS.md"])
+def test_required_guides_and_inherited_directories(tmp_path: Path, relative: str) -> None:
+    _initialize_standards_fixture(tmp_path)
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    guide = tmp_path / relative
+    saved = guide.read_text(encoding="utf-8")
+    guide.unlink()
+    result = _run_standards_cli("--root", str(tmp_path))
+    assert result.returncode == 1
+    assert f"{relative}:1: missing-instructions:" in result.stdout
+    guide.write_text(saved, encoding="utf-8")
+    repaired = _run_standards_cli("--root", str(tmp_path))
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+
+
+@pytest.mark.parametrize(
+    ("relative", "target", "wrong"),
+    [
+        ("AGENTS.md", "ALGORITHM.md", "README.md"),
+        ("AGENTS.md", "https://github.com/jscraik/.github/blob/main/CODE_OF_CONDUCT.md", "LICENSE"),
+        ("scripts/AGENTS.md", "../AGENTS.md", "../docs/AGENTS.md"),
+        ("src/skills_sdk/AGENTS.md", "../../AGENTS.md", "../../scripts/AGENTS.md"),
+    ],
+)
+def test_required_routes_ignore_examples_and_reject_wrong_owners(
+    tmp_path: Path, relative: str, target: str, wrong: str
+) -> None:
+    _initialize_standards_fixture(tmp_path)
+    guide = tmp_path / relative
+    saved = guide.read_text(encoding="utf-8")
+    broken = saved.replace(f"({target})", f"({wrong})") + f"`[example]({target})`\n<!-- [hidden]({target}) -->\n"
+    guide.write_text(broken, encoding="utf-8")
+    result = _run_standards_cli("--root", str(tmp_path))
+    assert result.returncode == 1
+    assert f"{relative}:1: missing-route: link to {target}" in result.stdout
+    guide.write_text(saved, encoding="utf-8")
+    repaired = _run_standards_cli("--root", str(tmp_path))
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
 
 
 def test_repository_standards_cli_ignores_local_python_cache(tmp_path: Path) -> None:
@@ -58,7 +127,7 @@ def test_repository_standards_cli_ignores_local_python_cache(tmp_path: Path) -> 
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize(("line_count", "passes"), [(149, False), (150, True), (500, True), (501, False)])
+@pytest.mark.parametrize(("line_count", "passes"), [(0, True), (149, True), (500, True), (501, False)])
 def test_python_module_size_bounds(tmp_path: Path, line_count: int, passes: bool) -> None:
     source = tmp_path / "sample.py"
     source.write_text("# fixture\n" * line_count, encoding="utf-8")
@@ -66,26 +135,29 @@ def test_python_module_size_bounds(tmp_path: Path, line_count: int, passes: bool
     assert [finding.code for finding in _python_findings(tmp_path, source)] == ([] if passes else ["module-size"])
 
 
-@pytest.mark.parametrize(
-    ("name", "content", "passes"),
-    [
-        ("__init__.py", '"""Package marker."""\n', True),
-        ("exports.py", 'from pathlib import Path\n__all__ = ["Path"]\n', True),
-        ("exports.py", '"""Forward Path."""\nfrom pathlib import Path\n__all__ = ("Path",)\n', True),
-        ("__init__.py", "value = 1\n", False),
-        ("exports.py", "from pathlib import Path\n__all__ = make_exports()\n", False),
-        ("exports.py", 'from pathlib import Path\n__all__: list[str] = ["Path"]\n', False),
-        ("exports.py", "from pathlib import Path\n__all__ = []\n", False),
-        ("exports.py", 'from pathlib import Path\n__all__ = ["Path", "Path"]\n', False),
-        ("exports.py", 'from pathlib import Path\n__all__ = ["Unbound"]\n', False),
-        ("exports.py", 'from pathlib import Path\n__all__ = ["Path"]\n' + "\n" * 499, False),
-    ],
-)
-def test_python_short_module_exceptions(tmp_path: Path, name: str, content: str, passes: bool) -> None:
-    source = tmp_path / name
-    source.write_text(content, encoding="utf-8")
+def test_non_newline_unicode_characters_do_not_inflate_file_size(tmp_path: Path) -> None:
+    source = tmp_path / "sample.py"
+    source.write_text("# fixture" + "\u2028" * 500, encoding="utf-8")
 
-    assert [finding.code for finding in _python_findings(tmp_path, source)] == ([] if passes else ["module-size"])
+    assert _python_findings(tmp_path, source) == []
+
+
+@pytest.mark.parametrize(("branches", "expected"), [(4, []), (5, ["function-complexity"])])
+def test_lambda_complexity_bound(tmp_path: Path, branches: int, expected: list[str]) -> None:
+    source = tmp_path / "sample.py"
+    conditions = " and ".join(["value"] * (branches + 1))
+    source.write_text(f"predicate = lambda value: {conditions}\n", encoding="utf-8")
+
+    assert [finding.code for finding in _python_findings(tmp_path, source)] == expected
+
+
+@pytest.mark.parametrize(("lines", "expected"), [(15, []), (16, ["function-size"])])
+def test_lambda_size_bound(tmp_path: Path, lines: int, expected: list[str]) -> None:
+    source = tmp_path / "sample.py"
+    expression = "predicate = lambda value: (\n" + "\n" * (lines - 2) + "    value)\n"
+    source.write_text(expression, encoding="utf-8")
+
+    assert [finding.code for finding in _python_findings(tmp_path, source)] == expected
 
 
 @pytest.mark.parametrize("signature", ["def public", "def _private", "async def _private"])
@@ -93,7 +165,7 @@ def test_python_short_module_exceptions(tmp_path: Path, name: str, content: str,
 def test_python_function_size_bound(tmp_path: Path, signature: str, lines: int, passes: bool) -> None:
     source = tmp_path / "sample.py"
     content = f"{signature}() -> None:\n" + "    pass\n" * (lines - 1)
-    source.write_text(content + "\n" * (150 - lines), encoding="utf-8")
+    source.write_text(content, encoding="utf-8")
 
     assert [finding.code for finding in _python_findings(tmp_path, source)] == ([] if passes else ["function-size"])
 
@@ -103,7 +175,7 @@ def test_python_nesting_depth_bound(tmp_path: Path, depth: int, passes: bool) ->
     source = tmp_path / "sample.py"
     blocks = ["    " * level + "if value:\n" for level in range(1, depth + 1)]
     content = "def nested(value: bool) -> None:\n" + "".join(blocks) + "    " * (depth + 1) + "pass\n"
-    source.write_text(content + "\n" * (148 - depth), encoding="utf-8")
+    source.write_text(content, encoding="utf-8")
 
     assert [finding.code for finding in _python_findings(tmp_path, source)] == ([] if passes else ["function-depth"])
 
@@ -118,7 +190,7 @@ def test_python_complexity_bound(tmp_path: Path, extra_condition: str, passes: b
         "    elif value is True:\n        return 3\n"
         "    return 4\n"
     )
-    source.write_text(content + "\n" * 140, encoding="utf-8")
+    source.write_text(content, encoding="utf-8")
 
     codes = [finding.code for finding in _python_findings(tmp_path, source)]
     assert codes == ([] if passes else ["function-complexity"])
@@ -131,7 +203,7 @@ def test_suppression_comment_is_rejected_without_baseline_exceptions(tmp_path: P
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("suppression", 1), ("module-size", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("suppression", 1)]
 
 
 @pytest.mark.parametrize(
@@ -166,7 +238,7 @@ def test_mypy_file_level_suppression_is_rejected(tmp_path: Path, directive: str)
 
     findings = _python_findings(tmp_path, source)
 
-    assert [(finding.code, finding.line) for finding in findings] == [("suppression", 1), ("module-size", 1)]
+    assert [(finding.code, finding.line) for finding in findings] == [("suppression", 1)]
 
 
 def test_tuple_containing_broad_exception_is_rejected(tmp_path: Path) -> None:
@@ -226,3 +298,34 @@ def test_malformed_indentation_is_a_typed_tokenize_finding(tmp_path: Path) -> No
     findings = _python_findings(tmp_path, source)
 
     assert any(finding.code == "tokenize" for finding in findings)
+
+
+@pytest.mark.parametrize(
+    ("signature", "expected"),
+    [
+        ("a: int, b: int, /, c: int, *, d: int, e: int", []),
+        ("a: int, b: int, /, c: int, *, d: int, e: int, f: int", ["public-parameters"]),
+        ("a: int, /, *values: int, **options: str", []),
+        ("a: int, /, *values, **options", ["public-typing", "public-typing"]),
+    ],
+)
+def test_python_shape_counts_and_checks_all_parameter_kinds(
+    tmp_path: Path, signature: str, expected: list[str]
+) -> None:
+    source = tmp_path / "shape.py"
+    source.write_text(f"def run({signature}) -> None:\n    pass\n" + "\n" * 148, encoding="utf-8")
+    assert [finding.code for finding in _python_findings(tmp_path, source)] == expected
+
+
+def test_standards_cli_rejects_empty_handler_and_accepts_repair(tmp_path: Path) -> None:
+    _initialize_standards_fixture(tmp_path)
+    source = tmp_path / "probe.py"
+    prefix = "try:\n    int('invalid')\nexcept ValueError:\n"
+    source.write_text(prefix + "    # A comment does not handle the exception.\n    pass\n", encoding="utf-8")
+    rejected = _run_standards_cli("--root", str(tmp_path))
+    assert rejected.returncode == 1
+    assert "probe.py:3: empty-except:" in rejected.stdout
+
+    source.write_text(prefix + "    raise\n", encoding="utf-8")
+    repaired = _run_standards_cli("--root", str(tmp_path))
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr

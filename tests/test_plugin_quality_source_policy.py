@@ -19,6 +19,7 @@ from skills_sdk.models.plugin_presentation import PluginPresentationCheck
 from skills_sdk.models.plugin_quality import PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.validation.plugin_package import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 
 @pytest.mark.parametrize("defect", ["revision", "require_version", "require_description"])
@@ -26,6 +27,7 @@ def test_root_mismatch_retains_selected_invocation(tmp_path: Path, defect: str) 
     """Foreign invocation parameters cannot masquerade as source-root mismatch."""
     root, request, passed = _passed(tmp_path)
     (root / "assets" / "late.txt").write_text("changed source")
+    assert passed.initial_capture is not None
     legitimate = validate_plugin_package(root, source_revision=REVISION, policy=passed.initial_capture.policy)
     _assert_valid_result(_root_mismatch(request, legitimate))
     capture = _capture_different_invocation(root, defect)
@@ -100,7 +102,7 @@ class _ManifestIdentityDrift:
         self.capture = service.validate_plugin_package
         self.calls = 0
 
-    def observe(self, path: Path, *, source_revision: str, policy: object) -> object:
+    def observe(self, path: Path, *, source_revision: str, policy: PluginValidationPolicy | None) -> object:
         self.calls += 1
         if self.calls == 2:
             manifest = json.loads(self.original)
@@ -115,9 +117,14 @@ class _ManifestIdentityDrift:
 
 def _assert_unbound_source_changed(result: PluginQualityResult, calls: int) -> None:
     """Keep earlier stage proof without exposing a renamed source's candidate."""
+    assert result.blocker is not None
     assert calls == 2 and result.blocker.code == "plugin_quality_source_changed"
+    assert result.final_capture is not None
     assert result.final_capture.status == "blocked" and result.final_capture.candidate is None
+    assert result.final_capture is not None
+    assert result.initial_capture is not None
     assert result.final_capture.policy == result.initial_capture.policy
+    assert result.presentation is not None
     assert result.children and result.presentation.status == "pass"
     SchemaRegistry().validate("plugin-quality.v1", result.model_dump(mode="json"))
     assert result.release_ready is result.execution_authorized is result.mutation_performed is False
@@ -156,7 +163,7 @@ def test_bare_digest_and_blocker_code_padding_is_rejected(tmp_path: Path, field:
     raw = passed.model_dump(mode="json")
     target = _padding_target(raw, field)
     valid = _assert_valid_result(raw)
-    target[field] += " "
+    target[field] = _fixture_text(target[field]) + " "
     with pytest.raises(ContractError):
         SchemaRegistry().validate("plugin-quality.v1", raw)
     for supplied in (raw, valid.model_copy(update=raw)):
@@ -167,14 +174,14 @@ def test_bare_digest_and_blocker_code_padding_is_rejected(tmp_path: Path, field:
 def _padding_target(raw: dict[str, object], field: str) -> dict[str, object]:
     """Locate a retained digest or supply a legitimate public blocker code."""
     if field == "sha256":
-        return next(
-            stage["receipt"]["assessment"]["evidence"][0]
-            for stage in raw["children"][0]["stages"]
-            if stage["name"] == "content-review"
-        )
+        child = _fixture_mapping(_fixture_list(raw["children"])[0])
+        stages = map(_fixture_mapping, _fixture_list(child["stages"]))
+        receipt = _fixture_mapping(next(stage["receipt"] for stage in stages if stage["name"] == "content-review"))
+        assessment = _fixture_mapping(receipt["assessment"])
+        return _fixture_mapping(_fixture_list(assessment["evidence"])[0])
     raw.update(status="blocked", presentation=None, final_capture=None)
     raw["blocker"] = {"code": "plugin_quality_presentation_missing", "message": "Missing supplied evidence."}
-    return raw["blocker"]
+    return _fixture_mapping(raw["blocker"])
 
 
 @pytest.mark.parametrize("kind", ["presentation", "child"])
@@ -199,11 +206,12 @@ def _forge_presentation_revision(raw: dict[str, object]) -> None:
 
 def _forge_child_revision(raw: dict[str, object]) -> None:
     """Bind an individually valid blocked child receipt from a foreign revision."""
-    child = raw["children"][0]
+    child = _fixture_mapping(_fixture_list(raw["children"])[0])
     child.update(status="blocked", blocked_stage="candidate_changed", final_capture=None)
     child["blocker"] = {"code": "quality_candidate_changed", "message": "Changed."}
-    child["stages"] = child["stages"][:2]
-    stage = child["stages"][-1]
+    stages = _fixture_list(child["stages"])[:2]
+    child["stages"] = stages
+    stage = _fixture_mapping(stages[-1])
     assert stage["name"] == "validate"
     stage["receipt"] = _foreign_revision(stage["receipt"])
     LocalCheckResultV2.model_validate(child)

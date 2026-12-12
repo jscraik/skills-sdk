@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from matched_execution_fixtures import MatchedProvider
 from pydantic import ValidationError
+from test_matched_calibration import DimensionJudge
 from test_matched_execution import _matched
 from test_matched_feedback import _failure
 from test_matched_handoff import _OWNER, _failed_cloud_execution, _journey
@@ -25,6 +27,7 @@ from skills_sdk.evaluation.matched_handoff import prepare_matched_cloud_handoff
 from skills_sdk.models import matched_execution
 from skills_sdk.models.matched_feedback import MatchedRegressionReceipt, _failed_case_ids
 from skills_sdk.models.matched_handoff import MatchedCloudHandoff
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 _PUBLIC_SERVICES = (
     "assess_matched_pair",
@@ -77,6 +80,7 @@ def _cloud_contracts(root: Path) -> tuple[Any, ...]:
     cloud = asyncio.run(evaluation.execute_matched_cloud(handoff, calibrations, batch))
     failed = _failed_cloud_execution(handoff, calibrations, batch)
     feedback = asyncio.run(evaluation.execute_matched_cloud_regression(failed, _OWNER, plan, calibrations, batch))
+    assert feedback.handoff is not None
     assert feedback.status == "closed" and feedback.handoff.local == local
     assert models.MatchedCloudRegressionReceipt.model_validate_json(feedback.model_dump_json()) == feedback
     return local, handoff, cloud, feedback
@@ -84,7 +88,7 @@ def _cloud_contracts(root: Path) -> tuple[Any, ...]:
 
 def _local_feedback(root: Path) -> MatchedRegressionReceipt:
     failed, plan, calibrations, batch, _ = _failure(root)
-    batch[0].candidate.provider.text = "behavior preserved"
+    _fixture_instance(batch[0].candidate.provider, MatchedProvider).text = "behavior preserved"
     return asyncio.run(evaluation.execute_matched_regression(failed, _OWNER, plan, calibrations, batch))
 
 
@@ -145,7 +149,7 @@ def _fresh_feedback_batch(batch: tuple[MatchedCaseExecution, ...], text: str) ->
     )
     candidate = frames[-1].candidate
     for provider in (candidate.provider, *(trial.provider for trial in candidate.additional_trials)):
-        provider.text = text
+        _fixture_instance(provider, MatchedProvider).text = text
     return frames
 
 
@@ -168,7 +172,7 @@ def test_handoff_roundtrip_avoids_pair_assessments_and_retains_ingress_checks(
     assert handoff.status == "ready" and len(local.pairs) >= 20
     _forbid_public_assessments(monkeypatch)
     assert MatchedCloudHandoff.model_validate_json(handoff.model_dump_json()) == handoff
-    forged = local.plan.model_copy(update={"unverified_clearance": True})
+    forged = _fixture_present(local.plan).model_copy(update={"unverified_clearance": True})
     changed = handoff.model_copy(update={"local": local.model_copy(update={"plan": forged})})
     with pytest.raises(ValidationError, match="unknown fields"):
         MatchedCloudHandoff.model_validate(changed)
@@ -185,7 +189,7 @@ def test_lightweight_regression_matches_public_assessment(
     plan, calibrations, batch, _ = _matched(tmp_path)
     candidate = batch[-1].candidate
     for judge in (candidate.judge, *(trial.judge for trial in candidate.additional_trials)):
-        judge.score = score
+        _fixture_instance(judge, DimensionJudge).score = score
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, batch))
     _assert_public_comparisons(receipt, candidate, decision, regression)
     _forbid_public_assessments(monkeypatch)
@@ -235,6 +239,7 @@ def _assert_feedback_stays_open(failed: Any, plan: Any, calibrations: Any, batch
 
 
 def _assert_closed_feedback(closed: MatchedRegressionReceipt, case_id: str) -> None:
+    assert closed.rerun is not None
     assert closed.status == "closed" and not closed.rerun.requires_regression
     assert all(pair.candidate_evaluation.status == "pass" for pair in closed.rerun.pairs if pair.case_id == case_id)
     assert MatchedRegressionReceipt.model_validate_json(closed.model_dump_json()) == closed

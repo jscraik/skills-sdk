@@ -8,6 +8,9 @@ import json
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import cast
+
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 import skills_sdk
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -20,8 +23,10 @@ from skills_sdk.evaluation import (
 )
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.models import NativeCalibrationPlan, NativeCalibrationReceipt
+from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers import JsonValue
 from skills_sdk.providers.codex_judge import CodexCalibrationJudgeAdapter, CodexJudgeAdapter, CodexJudgeSettings
 
 type RetainResult = Callable[[str, bytes], Awaitable[None]]
@@ -41,12 +46,15 @@ def prepare(root: Path) -> None:
 
 def _serialize_row(root: Path, index: int, item: CalibrationProbeExecution) -> dict[str, object]:
     """Bind captured inputs to one synthetic judge executable under the fixture root."""
+    safety = item.inputs.safety_evidence
+    text = _fixture_text(getattr(item.provider, "text", None))
+    assert isinstance(safety, PreExecutionSafetyEvidence)
     return {
         "request": item.request.model_dump(mode="json"),
         "payload": item.inputs.payload,
-        "safety": item.inputs.safety_evidence.model_dump(mode="json"),
+        "safety": safety.model_dump(mode="json"),
         "descriptor": item.provider.descriptor.model_dump(mode="json"),
-        "text": item.provider.text,
+        "text": text,
         "executable": str(root / f"judge{index}" / "codex-fixture"),
     }
 
@@ -56,7 +64,8 @@ def _executions(root: Path, data: dict[str, object], retained: list[str]) -> tup
     plan = NativeCalibrationPlan.model_validate(data["plan"])
     settings = _judge_settings(plan)
     retain = _retention_observer(retained)
-    return tuple(_execution_frame(root / "simplify", row, settings, retain) for row in data["rows"])
+    rows = map(_fixture_mapping, _fixture_list(data["rows"]))
+    return tuple(_execution_frame(root / "simplify", row, settings, retain) for row in rows)
 
 
 def _judge_settings(plan: NativeCalibrationPlan) -> CodexJudgeSettings:
@@ -88,11 +97,11 @@ def _execution_frame(
     request = ProviderExecutionRequest.model_validate(row["request"])
     selected = _selected_case(source, request)
     provider = _supplied_provider(row)
-    judge = _controlled_judge(Path(row["executable"]), settings, retain)
+    judge = _controlled_judge(Path(_fixture_text(row["executable"])), settings, retain)
     return CalibrationProbeExecution(
         selected,
         request,
-        SelectedCaseExecutionInput(row["payload"], row["safety"]),
+        SelectedCaseExecutionInput(cast(JsonValue, row["payload"]), row["safety"]),
         provider,
         judge,
     )
@@ -112,7 +121,7 @@ def _supplied_provider(row: dict[str, object]) -> SuppliedTextProviderAdapter:
     """Return controlled text and evidence through the installed public adapter."""
     return SuppliedTextProviderAdapter(
         TextProviderAdapterDescriptor.model_validate(row["descriptor"]),
-        row["text"],
+        _fixture_text(row["text"]),
         ("evidence/provider-result.json",),
     )
 

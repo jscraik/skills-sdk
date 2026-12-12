@@ -26,7 +26,8 @@ from skills_sdk.evaluation.local_review_admission import (
     LocalReviewPolicy,
     execute_reviewed_matched_lane,
 )
-from skills_sdk.evaluation.matched_admission import MatchedCaseExecution
+from skills_sdk.evaluation.matched_admission import MatchedCaseExecution, MatchedVariantExecution
+from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.plugin import PluginPackageValidation
@@ -74,7 +75,7 @@ _EVENT_DEFECTS = {
 @dataclass
 class _ObservedLane:
     plan: MatchedComparisonPlan
-    calibrations: tuple[object, ...]
+    calibrations: tuple[object, object]
     batch: tuple[MatchedCaseExecution, ...]
     events: list[str]
     accesses: list[str] = field(default_factory=list)
@@ -83,7 +84,7 @@ class _ObservedLane:
         self, policy: LocalReviewPolicy | None, host: _Host, *, incoming: object = None
     ) -> MatchedExecutionReceipt:
         plan = self.plan if incoming is None else incoming
-        authority = LocalReviewAuthority(policy, host)
+        authority = _authority_with_policy(policy, host)
         return asyncio.run(
             execute_reviewed_matched_lane(
                 plan, "local", self.calibrations, _observe(self.batch, self.accesses), authority=authority
@@ -118,6 +119,7 @@ def _assert_later_calibration_gate(
     lane: _ObservedLane, policy: LocalReviewPolicy, host: _Host, *, incoming: object = None
 ) -> None:
     receipt = lane.execute(policy, host, incoming=incoming)
+    assert receipt.blocker is not None
     assert receipt.status == "blocked" and receipt.blocker.code == "invalid_matched_execution"
     assert host.consumptions == 1
     lane.assert_no_access()
@@ -132,6 +134,7 @@ def _review_origin(number: int, completed_at: int) -> bytes:
 def _review_expectation(
     capture: PluginPackageValidation, number: int, completed_at: int, raw: bytes
 ) -> LocalReviewExpectation:
+    assert capture.candidate is not None and capture.mode_manifest_sha256 is not None
     return LocalReviewExpectation(
         capture.candidate,
         canonical_json_sha256([item.model_dump(mode="json") for item in capture.files]),
@@ -235,8 +238,9 @@ class _RefusingHost(_Host):
     def __init__(self, directory: Path, origins: dict[str, bytes], response: object) -> None:
         super().__init__(directory, origins)
         self.response = response
+        object.__setattr__(self, "consume", self._respond)
 
-    def consume(self, operation_id: str, policy_sha256: str) -> object:
+    def _respond(self, operation_id: str, policy_sha256: str) -> object:
         return self.response
 
 
@@ -249,19 +253,21 @@ def test_large_captures_preserve_plan_ingress_and_later_gates(tmp_path: Path, mo
         assert MatchedComparisonPlan.model_validate(incoming).digest == plan.digest
         directory = tmp_path / f"host-{index}"
         directory.mkdir()
-        lane = _ObservedLane(plan, (), batch, events)
+        lane = _ObservedLane(plan, (None, None), batch, events)
         policy, host = _authority(plan, batch, directory)
         _assert_later_calibration_gate(lane, policy, host, incoming=incoming)
 
 
-def _authority(plan: object, batch: tuple, directory: Path) -> tuple[LocalReviewPolicy, _Host]:
+def _authority(
+    plan: MatchedComparisonPlan, batch: tuple[MatchedCaseExecution, ...], directory: Path
+) -> tuple[LocalReviewPolicy, _Host]:
     reviews = []
     origins = {}
     now = time.time()
     completed_at = int(now) - 1
     for number, frame in enumerate((batch[0].baseline, batch[0].candidate)):
         raw = _review_origin(number, completed_at)
-        review = _review_expectation(frame.plugin_context.validation, number, completed_at, raw)
+        review = _review_expectation(_captured_context(frame).validation, number, completed_at, raw)
         origins[review.thread_id] = raw
         reviews.append(review)
     policy = LocalReviewPolicy("synthetic-operation", plan.digest, now, now + 600, tuple(reviews))
@@ -286,8 +292,8 @@ class _Access:
         return getattr(self.target, name)
 
 
-def _observe(batch: tuple, accesses: list[str]) -> tuple:
-    def wrap(frame: object) -> object:
+def _observe(batch: tuple[MatchedCaseExecution, ...], accesses: list[str]) -> tuple[MatchedCaseExecution, ...]:
+    def wrap(frame: MatchedVariantExecution) -> MatchedVariantExecution:
         return replace(frame, provider=_Access(frame.provider, accesses), judge=_Access(frame.judge, accesses))
 
     return tuple(MatchedCaseExecution(wrap(pair.baseline), wrap(pair.candidate)) for pair in batch)
@@ -363,7 +369,7 @@ def test_real_executor_runs_then_restarted_host_refuses_consumed_operation(tmp_p
 def test_host_side_effect_source_drift_and_uncertain_consumption_fail_closed(tmp_path: Path) -> None:
     lane = _ObservedLane(*_matched(tmp_path / "source"))
     policy, host = _authority(lane.plan, lane.batch, tmp_path)
-    target = lane.batch[-1].candidate.plugin_context.root / "shared.md"
+    target = _captured_context(lane.batch[-1].candidate).root / "shared.md"
     original = target.read_bytes()
     drifting = _ResolutionDriftHost(tmp_path, host.origins, target)
     lane.assert_rejected(policy, drifting, "local_review_source_changed")
@@ -379,7 +385,7 @@ def test_review_age_boundary_preserves_later_calibration_gate(
     batch_fixture: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: float, accepted: bool
 ) -> None:
     plan, _, batch, events = batch_fixture
-    lane = _ObservedLane(plan, (), batch, events)
+    lane = _ObservedLane(plan, (None, None), batch, events)
     policy, host = _authority(plan, batch, tmp_path)
     now = float(policy.reviews[0].completed_at) + age
     policy = replace(policy, retrieved_at=now - 1, deadline=now + 599)
@@ -394,7 +400,7 @@ def test_review_age_boundary_preserves_later_calibration_gate(
 def test_source_drift_after_successful_consumption_blocks_execution(tmp_path: Path) -> None:
     lane = _ObservedLane(*_matched(tmp_path / "source"))
     policy, host = _authority(lane.plan, lane.batch, tmp_path)
-    target = lane.batch[-1].candidate.plugin_context.root / "shared.md"
+    target = _captured_context(lane.batch[-1].candidate).root / "shared.md"
     drifting = _ConsumptionDriftHost(tmp_path, host.origins, target)
 
     lane.assert_rejected(policy, drifting, "local_review_source_changed")
@@ -433,3 +439,18 @@ def test_consumption_requires_exact_true(batch_fixture: tuple, tmp_path: Path, r
     refusing = _RefusingHost(tmp_path, host.origins, response)
 
     lane.assert_rejected(policy, refusing, "local_review_consumption_rejected")
+
+
+def _captured_context(frame: MatchedVariantExecution) -> PluginExecutionContext:
+    context = frame.plugin_context
+    assert context is not None
+    return context
+
+
+def _authority_with_policy(policy: LocalReviewPolicy | None, host: _Host) -> LocalReviewAuthority:
+    if policy is not None:
+        return LocalReviewAuthority(policy, host)
+    malformed = object.__new__(LocalReviewAuthority)
+    object.__setattr__(malformed, "policy", None)
+    object.__setattr__(malformed, "host", host)
+    return malformed

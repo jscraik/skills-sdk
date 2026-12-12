@@ -13,6 +13,7 @@ from skills_sdk.core.receipts import Receipt, parse_receipt
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.packaging import PackageReceiptV2
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "package-receipts"
 
@@ -58,12 +59,12 @@ _ISSUE_FINDING = {
     "message": "declared operation requires review",
     "evidence_ids": ["review-report"],
 }
-_ISSUE_BLOCKER = {
+_ISSUE_BLOCKER: dict[str, object] = {
     "code": "issue_found",
     "message": "package safety issue found",
     "evidence_refs": ["evidence/safety-review.json"],
 }
-_INSUFFICIENT_BLOCKER = {
+_INSUFFICIENT_BLOCKER: dict[str, object] = {
     "code": "metadata_insufficient",
     "message": "metadata cannot establish a review result",
     "evidence_refs": [],
@@ -72,7 +73,7 @@ _INSUFFICIENT_BLOCKER = {
 
 def _payload(status: str = "reviewed_no_issue") -> dict[str, object]:
     """Create isolated evidence and attach the proof required by the selected state."""
-    payload = deepcopy(_BASE_RECEIPT)
+    payload: dict[str, object] = deepcopy(dict(_BASE_RECEIPT))
     payload["status"] = status
     if status in {"not_reviewed", "metadata_insufficient"}:
         payload["evidence"] = []
@@ -286,7 +287,7 @@ def test_safety_receipt_rejects_mismatched_upstream_package_receipt_binding(fiel
     if field == "input_receipt_id":
         payload[field] = "other-package-receipt"
     elif field == "candidate":
-        payload[field] = {**payload[field], "content_sha256": "b" * 64}
+        payload[field] = {**_fixture_mapping(payload[field]), "content_sha256": "b" * 64}
     else:
         payload[field] = "b" * 64
 
@@ -416,11 +417,12 @@ def test_generic_parser_preserves_safety_state_and_immutable_payload(status: str
     receipt = parse_receipt(payload)
     payload["status"] = "not_reviewed"
 
-    assert receipt.status == generic_status
-    assert receipt.artifact_status == status
+    assert (receipt.status, receipt.artifact_status) == (generic_status, status)
     assert receipt.candidate is not None
     assert receipt.candidate.package_id == "synthetic-skill"
-    assert receipt.evidence == tuple(item["ref"] for item in original["evidence"] if isinstance(item, dict))
+    assert receipt.evidence == tuple(
+        item["ref"] for item in _fixture_list(original["evidence"]) if isinstance(item, dict)
+    )
     assert receipt.payload["status"] == status
     if status == "not_reviewed":
         _assert_not_reviewed_blocker(receipt)

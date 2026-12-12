@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from test_matched_calibration import DimensionJudge
 from test_matched_comparison import _judgment, _plan
 from test_matched_execution import _matched
 
@@ -16,7 +17,9 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import execute_matched_lane, prepare_matched_cloud_handoff
 from skills_sdk.models import MatchedCalibrationReceipt, MatchedExecutionReceipt, MatchedVariantJudgment
 from skills_sdk.models.matched_calibration import _dimension_digest
+from skills_sdk.models.matched_comparison import MatchedComparisonRubric
 from skills_sdk.models.matched_execution import _require_selected_result
+from tests.installed_observed_calibration_smoke import _fixture_instance
 
 
 def test_variant_input_digests_reject_tampering_and_recover(tmp_path: Path) -> None:
@@ -98,7 +101,8 @@ def test_selected_result_metadata_and_semantic_membership_recover(tmp_path: Path
     _assert_undeclared_semantic_rejected(receipt)
     declaration = plan.model_dump(mode="json")
     declaration["case_bindings"][0]["semantic_signal_ids"] = []
-    _assert_preflight_rejects(declaration, calibrations, batch, batch[0].baseline.judge.events)
+    judge = _fixture_instance(batch[0].baseline.judge, DimensionJudge)
+    _assert_preflight_rejects(declaration, calibrations, batch, judge.events)
     _assert_distinct_judge_binding(receipt)
     assert MatchedExecutionReceipt.model_validate(receipt).status == "completed"
 
@@ -132,11 +136,12 @@ def _assert_undeclared_semantic_rejected(receipt: MatchedExecutionReceipt) -> No
     raw = receipt.model_dump(mode="json")
     judgment = raw["pairs"][0]["candidate"]
     judgment["evidence"]["satisfied_assertion_ids"] = ["undeclared"]
+    assert receipt.plan is not None
     _bind_judgment_digest(receipt.plan.rubric, judgment)
     _assert_execution_rejected(raw, match="undeclared semantic")
 
 
-def _bind_judgment_digest(rubric: object, judgment: dict) -> None:
+def _bind_judgment_digest(rubric: MatchedComparisonRubric, judgment: dict) -> None:
     digest = _dimension_digest(rubric, MatchedVariantJudgment.model_validate(judgment))
     evidence = judgment["evidence"]
     evidence["judge_result_sha256"] = digest
@@ -211,5 +216,6 @@ def _lower_trial_confidence(receipt: MatchedExecutionReceipt) -> dict:
         for variant in ("baseline", "candidate"):
             judgment = pair[variant]
             judgment["confidence"] = "low"
+            assert receipt.plan is not None
             _bind_judgment_digest(receipt.plan.rubric, judgment)
     return raw

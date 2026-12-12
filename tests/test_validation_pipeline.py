@@ -14,14 +14,52 @@ import pytest
 import yaml
 from test_validation_performance import ROOT, _accept_main, _commit_fixture, _fixture_environment, _git, _repository
 
+from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_text
+
+
+def test_quality_covers_all_local_hooks_once() -> None:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
+    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+    script = (ROOT / "scripts/validate-repository.sh").read_text()
+    assert set(hooks) == {"staged-whitespace", "skills-sdk-python", "sdk-codestyle"}
+    assert "run_timed hooks mise exec -- prek run --all-files staged-whitespace skills-sdk-python" in script
+    assert hooks["sdk-codestyle"]["entry"] == "bash scripts/validate-codestyle.sh"
+    assert script.count("run_timed codestyle bash scripts/validate-codestyle.sh") == 1
+    assert hooks["staged-whitespace"]["entry"] == "git diff --cached --check"
+    for name in ("staged-whitespace", "sdk-codestyle"):
+        assert hooks[name]["always_run"] is True
+        assert hooks[name]["pass_filenames"] is False
+        assert hooks[name]["stages"] == ["pre-commit"]
+
 
 def test_phase_reports_failure_without_running_later_phases(tmp_path: Path) -> None:
     tools = _failing_mise(tmp_path)
     environment = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
     result = _run(["bash", "scripts/validate-repository.sh"], ROOT, environment)
     assert result.returncode == 7
-    assert "finish schemas status=7 elapsed_seconds=" in result.stdout
+    assert "finish locked-sync status=7 elapsed_seconds=" in result.stdout
+    assert "start hooks" not in result.stdout
     assert "start tests" not in result.stdout and "start installed" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("argument", "step"),
+    [
+        ("CPython", "interpreter"),
+        ("ty@1.4.0 check --python .venv", "ty"),
+        ("pytest --collect-only", "collection"),
+        ("tests/test_python_shape.py tests/test_ci_supply_chain.py", "baseline-tests"),
+        ("pip-audit@2.10.1", "dependency-audit"),
+    ],
+)
+def test_baseline_propagates_tool_failure(tmp_path: Path, argument: str, step: str) -> None:
+    tool = tmp_path / "mise"
+    tool.write_text('#!/bin/sh\ncase "$*" in *"$FAIL_ON"*) exit 9;; esac\n')
+    tool.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "FAIL_ON": argument}
+    result = _run(["bash", "scripts/validate-repository.sh", "baseline"], ROOT, env)
+    assert result.returncode == 9, result.stdout + result.stderr
+    assert f"finish {step} status=9 " in result.stdout.splitlines()[-1]
 
 
 def _failing_mise(root: Path) -> Path:
@@ -95,15 +133,16 @@ def test_hosted_docs_classification_uses_trusted_base_and_pushes_run_full() -> N
     jobs = yaml.safe_load(workflow)["jobs"]
     assert jobs["tests"]["resource_class"] == "large"
     docs_step = _docs_contract_step(jobs["prepare"]["steps"])
-    assert 'if [[ "$SDK_CI_SCOPE" == docs ]]' in docs_step["command"]
+    assert 'if [[ "$SDK_CI_SCOPE" == docs ]]' in docs_step
     contract = (ROOT / "scripts/circleci_pr_contract.sh").read_text()
     assert 'git show "$BASE_SHA:scripts/validation_scope.py"' in contract
     assert "scope=full" in contract
     _assert_full_validation_phases(workflow)
 
 
-def _docs_contract_step(steps: list[object]) -> dict[str, str]:
-    return next(step["run"] for step in steps if _is_docs_contract_step(step))
+def _docs_contract_step(steps: list[object]) -> str:
+    selected = next(_fixture_mapping(step)["run"] for step in steps if _is_docs_contract_step(step))
+    return _fixture_text(_fixture_mapping(selected)["command"])
 
 
 def _is_docs_contract_step(step: object) -> bool:
@@ -112,7 +151,7 @@ def _is_docs_contract_step(step: object) -> bool:
 
 def _assert_full_validation_phases(workflow: str) -> None:
     assert 'if [[ "$SDK_CI_SCOPE" != docs ]]' in workflow
-    for phase in ("quality", "tests", "build", "installed", "diff"):
+    for phase in ("quality", "baseline", "tests", "build", "installed", "diff"):
         assert f"bash scripts/validate-repository.sh {phase}" in workflow
     assert "bash scripts/validate-repository.sh docs-tests" in workflow
     wrapper = (ROOT / "scripts/validate-repository.sh").read_text()

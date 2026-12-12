@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -17,6 +17,7 @@ from skills_sdk.evaluation import matched_plugin_context as service
 from skills_sdk.evaluation.matched_plugin_context import PluginExecutionContext, prepare_matched_plugin_context
 from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, load_selected_case
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
+from skills_sdk.providers.types import JsonValue
 from skills_sdk.validation.plugin_package import validate_plugin_package
 
 REVISION = "1" * 40
@@ -56,7 +57,7 @@ def _write_child(child: Path, name: str) -> None:
     (child / "references" / "evals.yaml").write_text(yaml.safe_dump(case_set), encoding="utf-8")
 
 
-def _prepared(root: Path, selected: tuple[str, ...]) -> tuple[object, PluginExecutionContext]:
+def _prepared(root: Path, selected: tuple[str, ...]) -> tuple[SelectedCaseDefinition, PluginExecutionContext]:
     """Load the driver case and construct retained whole-plugin context."""
     validation = validate_plugin_package(root, source_revision=REVISION)
     assert validation.status == "pass"
@@ -77,11 +78,11 @@ def test_single_and_multiple_child_contexts_bind_complete_plugin(tmp_path: Path)
     root = _plugin(tmp_path, ("alpha", "beta"))
     definition, context = _prepared(root, ("skills/alpha", "skills/beta"))
     payload = prepare_matched_plugin_context(definition, context)
-    plugin = payload["plugin_context"]
-    assert plugin["candidate"] == context.validation.candidate.model_dump(mode="json")
+    plugin = _plugin_payload(payload)
+    assert plugin["candidate"] == _candidate_payload(context)
     assert plugin["mode_manifest_sha256"] == context.validation.mode_manifest_sha256
-    assert [item["path"] for item in plugin["selected_skills"]] == ["skills/alpha", "skills/beta"]
-    assert [item["path"] for item in plugin["documents"]] == [
+    assert [item["path"] for item in _payload_entries(plugin["selected_skills"])] == ["skills/alpha", "skills/beta"]
+    assert [item["path"] for item in _payload_entries(plugin["documents"])] == [
         "skills/alpha/SKILL.md",
         "skills/beta/SKILL.md",
         "references/shared.md",
@@ -107,7 +108,7 @@ def _assert_recaptured_reference(root: Path, original: PluginExecutionContext) -
     """Require fresh identity and readable selected text without the unrelated binary."""
     definition, repaired = _prepared(root, ("skills/alpha",))
     assert repaired.validation.candidate != original.validation.candidate
-    documents = prepare_matched_plugin_context(definition, repaired)["plugin_context"]["documents"]
+    documents = _payload_entries(_plugin_payload(prepare_matched_plugin_context(definition, repaired))["documents"])
     assert documents[-1]["text"] == "Corrected public guidance.\n"
     assert "binary.bin" not in [item["path"] for item in documents]
 
@@ -131,7 +132,7 @@ def test_unselected_child_references_block_and_selected_shared_recover(tmp_path:
 def _assert_selected_guidance(definition: SelectedCaseDefinition, context: PluginExecutionContext) -> None:
     """Verify a narrow context includes only the declared child and shared documents."""
     safe = replace(context, reference_paths=("references/shared.md", "skills/alpha/references/guide.md"))
-    documents = prepare_matched_plugin_context(definition, safe)["plugin_context"]["documents"]
+    documents = _payload_entries(_plugin_payload(prepare_matched_plugin_context(definition, safe))["documents"])
     assert [item["path"] for item in documents] == [
         "skills/alpha/SKILL.md",
         "references/shared.md",
@@ -165,11 +166,11 @@ def test_source_drift_is_rejected_and_corrected_input_recovers(tmp_path: Path, m
     target = root / ("references/shared.md" if mutation == "shared" else "skills/alpha/SKILL.md")
     with _temporary_source_change(target, mutation), pytest.raises(ContractError):
         prepare_matched_plugin_context(definition, context)
-    assert prepare_matched_plugin_context(definition, context)["prompt"] == "Review the plugin."
+    assert _json_object(prepare_matched_plugin_context(definition, context))["prompt"] == "Review the plugin."
 
 
 @contextmanager
-def _temporary_source_change(target: Path, mutation: str) -> Iterator[None]:
+def _temporary_source_change(target: Path, mutation: str) -> Generator[None]:
     """Temporarily change the captured file's mode or contents."""
     with ExitStack() as restore:
         if mutation == "mode":
@@ -208,7 +209,7 @@ def test_noncanonical_selection_returns_typed_blocker_and_recovers(tmp_path: Pat
     definition, context = _prepared(root, ("skills/alpha",))
     with pytest.raises(ContractError, match="invalid_matched_plugin_context"):
         prepare_matched_plugin_context(definition, replace(context, **{field: value}))
-    assert prepare_matched_plugin_context(definition, context)["prompt"] == "Review the plugin."
+    assert _json_object(prepare_matched_plugin_context(definition, context))["prompt"] == "Review the plugin."
 
 
 def test_symlink_reference_is_rejected_without_mutation(tmp_path: Path) -> None:
@@ -231,7 +232,7 @@ def test_source_change_after_document_read_is_rejected(tmp_path: Path, monkeypat
     definition, context = _prepared(root, ("skills/alpha",))
     original = service._documents
 
-    def changed_after_read(value: PluginExecutionContext) -> list[object]:
+    def changed_after_read(value: PluginExecutionContext) -> list[JsonValue]:
         """Mutate a shared file only after the helper has captured its document bytes."""
         documents = original(value)
         (root / "references" / "shared.md").write_text("changed after read\n", encoding="utf-8")
@@ -261,4 +262,24 @@ def test_selection_is_sorted_unique_and_includes_driver(tmp_path: Path) -> None:
     for selected in (("skills/beta", "skills/alpha"), ("skills/alpha", "skills/alpha"), ("skills/beta",)):
         with pytest.raises(ContractError):
             prepare_matched_plugin_context(definition, replace(context, selected_skill_paths=selected))
-    assert prepare_matched_plugin_context(definition, context)["plugin_context"]["driver_skill_path"] == "skills/alpha"
+    assert _plugin_payload(prepare_matched_plugin_context(definition, context))["driver_skill_path"] == "skills/alpha"
+
+
+def _json_object(value: JsonValue) -> dict[str, JsonValue]:
+    assert isinstance(value, dict)
+    return value
+
+
+def _plugin_payload(value: JsonValue) -> dict[str, JsonValue]:
+    return _json_object(_json_object(value)["plugin_context"])
+
+
+def _payload_entries(value: JsonValue) -> list[dict[str, JsonValue]]:
+    assert isinstance(value, list)
+    return [_json_object(item) for item in value]
+
+
+def _candidate_payload(context: PluginExecutionContext) -> dict[str, JsonValue]:
+    candidate = context.validation.candidate
+    assert candidate is not None
+    return candidate.model_dump(mode="json")

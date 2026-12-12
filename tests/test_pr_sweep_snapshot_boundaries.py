@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import pytest
 
@@ -59,16 +60,20 @@ def test_snapshot_blocks_ignored_inventory_changed_only_during_copy(
     _assert_inspection_blocked(repo)
 
 
+class _CopyOptions(TypedDict, total=False):
+    should_skip: _pr_sweep_snapshot.SnapshotSkip | None
+
+
 def _copy_with_changed_ignore(ignore: Path, before: str, during: str):
     copy_tree = _pr_sweep_snapshot.copy_snapshot_tree
 
-    def copy(src: Path, dst: Path, *args: object, **kwargs: object) -> None:
+    def copy(src: Path, dst: Path, budget: _pr_sweep_snapshot.SnapshotBudget, **kwargs: Unpack[_CopyOptions]) -> None:
         if src != ignore.parent:
-            copy_tree(src, dst, *args, **kwargs)
+            copy_tree(src, dst, budget, **kwargs)
             return
         ignore.write_text(during, encoding="utf-8")
         try:
-            copy_tree(src, dst, *args, **kwargs)
+            copy_tree(src, dst, budget, **kwargs)
         finally:
             ignore.write_text(before, encoding="utf-8")
 
@@ -156,17 +161,23 @@ def test_snapshot_blocks_system_attributes(tmp_path: Path, monkeypatch: pytest.M
     repo = _repo(tmp_path)
     attributes = tmp_path / "system-attributes"
     attributes.write_text("* text\n", encoding="utf-8")
-    original_run_git = _pr_sweep_git._run_git
-
-    def system_attributes_path(root: Path, *args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if args == ("var", "GIT_ATTR_SYSTEM"):
-            return subprocess.CompletedProcess(args, 0, str(attributes) + "\n", "")
-        return original_run_git(root, *args, **kwargs)
-
-    monkeypatch.setattr(_pr_sweep_git, "_run_git", system_attributes_path)
+    monkeypatch.setattr(_pr_sweep_git, "_run_git", _git_with_system_attributes(attributes))
     result = pr_sweep_validation.validate_pr_sweep_dirty_closeout(repo, require_clean=True)
     assert result.status == "blocked"
     assert result.findings[0].code == "ambient_git_config"
+
+
+def _git_with_system_attributes(attributes: Path):
+    original_run_git = _pr_sweep_git._run_git
+
+    def system_attributes_path(
+        root: Path, *args: str, input_text: str | None = None, force_worktree: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        if args == ("var", "GIT_ATTR_SYSTEM"):
+            return subprocess.CompletedProcess(args, 0, str(attributes) + "\n", "")
+        return original_run_git(root, *args, input_text=input_text, force_worktree=force_worktree)
+
+    return system_attributes_path
 
 
 def test_snapshot_blocks_external_object_alternates(tmp_path: Path) -> None:

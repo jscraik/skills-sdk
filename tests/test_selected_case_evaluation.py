@@ -173,7 +173,7 @@ def _run_supplied_output(
 ) -> tuple[EvaluationReceiptV2, ProviderExecutionRequest]:
     payload = _case_prompt(definition)
     request = _prepared_request(definition, payload)
-    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(payload), _safety_for(definition, request))
     adapter = _adapter(request, output)
     evidence = _evidence(definition, request, output)
     return asyncio.run(execute_selected_case(definition, request, inputs, adapter, evidence)), request
@@ -448,7 +448,7 @@ def test_forged_selected_case_cannot_exceed_deterministic_pattern_bytes(tmp_path
         deterministic_assertions=((definition.semantic_assertions[-1][0], "contains", "x" * 16_385),),
     )
 
-    inputs = SelectedCaseExecutionInput(input_payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(input_payload), _safety_for(definition, request))
     with pytest.raises(ContractError, match="invalid_selected_case_definition"):
         asyncio.run(execute_selected_case(forged, request, inputs, None, None))
 

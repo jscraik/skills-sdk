@@ -20,10 +20,17 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import quality_workflow as workflow
 from skills_sdk.evaluation.content_review import ContentReviewInput
 from skills_sdk.evaluation.quality_workflow import check_local_quality
+from skills_sdk.models import (
+    ContentReviewExecutionResult,
+    ContentReviewResult,
+    ScenarioCoverageResult,
+    SkillPackageIntakeReceipt,
+)
 from skills_sdk.models.packaging import PackageManifestFile
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2, LocalCheckResultV2
 from skills_sdk.models.safety import PackageSafetyReviewer
 from skills_sdk.validation import validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping, _fixture_present
 
 
 def _request(root: Path, intent: str = "create") -> dict[str, object]:
@@ -67,12 +74,12 @@ def test_update_requires_same_package_baseline_and_accepts_noop(tmp_path: Path) 
     payload = _request(tmp_path, "update")
     with pytest.raises(ValidationError, match="update baseline"):
         LocalCheckRequestV2.model_validate(payload)
-    candidate = dict(payload["candidate"])
+    candidate = dict(_fixture_mapping(payload["candidate"]))
     unchanged = LocalCheckRequestV2.model_validate({**payload, "update_baseline": candidate})
     assert unchanged.update_baseline == unchanged.candidate
     baseline = {**candidate, "source_revision": "2" * 40}
     request = LocalCheckRequestV2.model_validate({**payload, "update_baseline": baseline})
-    assert request.update_baseline.source_revision == "2" * 40
+    assert _fixture_present(request.update_baseline).source_revision == "2" * 40
     with pytest.raises(ValidationError, match="same package"):
         LocalCheckRequestV2.model_validate({**payload, "update_baseline": {**baseline, "package_id": "other"}})
     with pytest.raises(ValidationError, match="only update"):
@@ -83,9 +90,9 @@ def test_update_requires_same_package_baseline_and_accepts_noop(tmp_path: Path) 
 def test_request_rejects_cross_candidate_context(tmp_path: Path, field: str) -> None:
     """Reject candidate, intake, or coverage bindings with contradictory revisions."""
     payload = _request(tmp_path)
-    changed = dict(payload[field])
+    changed = dict(_fixture_mapping(payload[field]))
     if field == "coverage_plan":
-        changed["candidate"] = {**changed["candidate"], "source_revision": "2" * 40}
+        changed["candidate"] = {**_fixture_mapping(changed["candidate"]), "source_revision": "2" * 40}
     else:
         changed["source_revision"] = "2" * 40
     with pytest.raises(ValidationError):
@@ -213,10 +220,12 @@ def _stage_order(has_baseline: bool) -> list[str]:
 
 
 def _assert_nonexecuting_capture(result: LocalCheckResultV2) -> None:
+    assert result.request is not None
+    assert result.final_capture is not None
     assert result.final_capture.candidate == result.request.candidate
     assert result.evaluation_executed is False
     assert result.promotion_authorized is False
-    assert result.stages[-1].receipt.semantic_review_executed is False
+    assert _fixture_instance(result.stages[-1].receipt, ContentReviewResult).semantic_review_executed is False
     LocalCheckResultV2.model_validate_json(result.model_dump_json())
 
 
@@ -239,7 +248,7 @@ def test_quality_workflow_observes_required_baseline(tmp_path: Path) -> None:
     payload["update_baseline"] = payload["candidate"]
     missing = asyncio.run(check_local_quality(package, payload))
     assert missing.blocked_stage == "baseline" and missing.stages == ()
-    payload["update_baseline"] = {**payload["candidate"], "content_sha256": "0" * 64}
+    payload["update_baseline"] = {**_fixture_mapping(payload["candidate"]), "content_sha256": "0" * 64}
     stale = asyncio.run(check_local_quality(package, payload, baseline_root=package))
     assert stale.blocked_stage == "candidate_changed" and len(stale.stages) == 1
     payload["update_baseline"] = payload["candidate"]
@@ -270,12 +279,13 @@ def test_quality_policy_and_owned_coverage_gaps_stop_before_content(tmp_path: Pa
     selected = {**payload, "policy": {"required_files": ["agents/openai.yaml"]}}
     blocked = asyncio.run(check_local_quality(package, selected))
     assert blocked.blocked_stage == "intake" and len(blocked.stages) == 1
-    assert blocked.stages[0].receipt.validation.findings[0].code == "required_file_missing"
-    plan = _uncovered_claim(payload["coverage_plan"])
+    intake = _fixture_instance(blocked.stages[0].receipt, SkillPackageIntakeReceipt)
+    assert intake.validation.findings[0].code == "required_file_missing"
+    plan = _uncovered_claim(_fixture_mapping(payload["coverage_plan"]))
     gaps = asyncio.run(check_local_quality(package, {**payload, "coverage_plan": plan}))
     assert gaps.blocked_stage == "scenario-coverage" and len(gaps.stages) == 3
-    assert gaps.stages[-1].receipt.status == "pass"
-    assert gaps.stages[-1].receipt.coverage_complete is False
+    coverage = _fixture_instance(gaps.stages[-1].receipt, ScenarioCoverageResult)
+    assert coverage.status == "pass" and coverage.coverage_complete is False
     assert _run_supplied_quality(package, payload).status == "local_checks_passed"
 
 
@@ -306,6 +316,8 @@ def test_quality_final_capture_detects_post_review_source_drift(
 def _assert_candidate_capture_drift(changed: LocalCheckResultV2) -> None:
     assert changed.blocked_stage == "final-capture"
     assert all(stage.passed() for stage in changed.stages)
+    assert changed.request is not None
+    assert changed.final_capture is not None
     assert changed.final_capture.candidate != changed.request.candidate
 
 
@@ -344,7 +356,7 @@ def test_quality_observed_lane_requires_and_records_callback(tmp_path: Path) -> 
     adapter = QualityFixtureReviewer(_assessment(package))
     observed = asyncio.run(check_local_quality(package, payload, adapter=adapter))
     assert observed.status == "local_checks_passed", observed.model_dump_json()
-    assert observed.stages[-1].receipt.adapter_invoked is True
+    assert _fixture_instance(observed.stages[-1].receipt, ContentReviewExecutionResult).adapter_invoked is True
     assert observed.evaluation_executed is False
     contradicted = asyncio.run(check_local_quality(package, payload, adapter=adapter, assessment={}))
     assert contradicted.blocked_stage == "content-review" and len(contradicted.stages) == 5
@@ -359,8 +371,10 @@ def test_update_final_capture_detects_baseline_drift(tmp_path: Path, monkeypatch
         patch.setattr(workflow, "assess_content_review", _changing_review(mutate))
         changed = _run_supplied_quality(package, payload, baseline=baseline)
     assert changed.blocked_stage == "final-capture"
+    assert changed.request is not None
+    assert changed.final_capture is not None
     assert changed.final_capture.candidate == changed.request.candidate
-    assert changed.baseline_final_capture.candidate != changed.request.update_baseline
+    assert _fixture_present(changed.baseline_final_capture).candidate != changed.request.update_baseline
     entrypoint.write_bytes((package / "SKILL.md").read_bytes())
     assert _run_supplied_quality(package, payload, baseline=baseline).status == "local_checks_passed"
 

@@ -52,14 +52,14 @@ class _StreamOnlyAdapter(_SelectedModeAdapter):
 def test_selected_complete_mode_does_not_require_stream_member() -> None:
     request = _provider_request(None)
     base = FakeAdapter(request)
-    assert _run(request, None, cast(object, _CompleteOnlyAdapter(base))).complete_text == "answer"
+    assert _run(request, None, _CompleteOnlyAdapter(base)).complete_text == "answer"
     assert base.cleanup_calls == 1
 
 
 def test_selected_stream_mode_does_not_require_complete_member() -> None:
     request = _provider_request(None)
     base = FakeAdapter(request, mode="stream")
-    assert _run(request, None, cast(object, _StreamOnlyAdapter(base))).public_result.status == "completed"
+    assert _run(request, None, _StreamOnlyAdapter(base)).public_result.status == "completed"
     assert base.cleanup_calls == 1
 
 

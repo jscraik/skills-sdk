@@ -17,14 +17,14 @@ from scripts.repository_python_standards import Finding, _iter_files, _relative
 
 REQUIRED_IGNORES = (".venv/", ".pytest_cache/", ".ruff_cache/", "__pycache__/", "dist/", "build/")
 PINNED_TOOLS = {
-    "uv": "0.13.13",
-    "ruff": "0.17.6",
+    "uv": "0.13.15",
+    "ruff": "0.17.7",
     "pytest": "9.2.0",
-    "pytest_xdist": "3.8.0",
+    "pytest_xdist": "3.9.0",
     "mypy": "2.4.1",
     "types_jsonschema": "4.26.0.20261006",
-    "types_pyyaml": "6.0.12.20261122",
-    "uv_build": "0.13.13",
+    "types_pyyaml": "6.0.12.20261206",
+    "uv_build": "0.13.15",
     "vale": "3.29.0",
 }
 MISE_ACTION = "jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c"
@@ -34,7 +34,7 @@ PR_TEMPLATE_VALIDATOR = ".github/scripts/validate_pr_template_body.py"
 PR_TEMPLATE_BOOTSTRAP_BASE = "564c5df731897f082410b9a643f518c5e301820a"
 REQUIRED_MYPY_FILES = (
     "scripts/check_repository_standards.py",
-    "tests/test_repository_standards.py",
+    "tests/test_python_shape.py",
     "tests/test_repository_config_standards.py",
     "tests/test_repository_dependency_boundaries.py",
     "tests/test_repository_prose_standards.py",
@@ -107,9 +107,9 @@ def _tool_pin_findings(pyproject: dict[str, Any], mise: dict[str, Any], lock: di
     findings: list[Finding] = []
     if mise["tools"].get("ruff") != observed["ruff"]:
         findings.append(Finding(".mise.toml", 1, "tool-pin", "Ruff must match the exact project dependency"))
-    if mise["tools"].get("python") != "3.12" or pyproject["project"]["requires-python"] != ">=3.12,<3.13":
+    if mise["tools"].get("python") != "3.12.16" or pyproject["project"]["requires-python"] != ">=3.12,<3.13":
         findings.append(
-            Finding("pyproject.toml", 1, "python-version", "Python 3.12 must be exact at repository boundaries")
+            Finding(".mise.toml", 1, "python-version", "Pin Python 3.12.16 for development and support 3.12 in the SDK")
         )
     findings.extend(_version_findings(observed, lock))
     return findings
@@ -117,7 +117,7 @@ def _tool_pin_findings(pyproject: dict[str, Any], mise: dict[str, Any], lock: di
 
 def _tool_versions(pyproject: dict[str, Any], mise_tools: dict[str, Any]) -> dict[str, str | None]:
     development = pyproject["dependency-groups"]["dev"]
-    observed = {
+    observed: dict[str, str | None] = {
         tool.replace("-", "_"): _dependency_version(development, tool)
         for tool in ("ruff", "pytest", "pytest-xdist", "mypy", "types-jsonschema", "types-pyyaml")
     }

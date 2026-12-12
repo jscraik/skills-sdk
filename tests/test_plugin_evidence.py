@@ -15,6 +15,7 @@ from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation,
 from skills_sdk.validation import candidate_evidence as evidence_service
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
 from skills_sdk.validation.plugin_package import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 
 REVISION = "1" * 40
 
@@ -80,7 +81,7 @@ def test_structural_projection_tamper_needs_source_rejection(tmp_path: Path, fie
     assert envelope.candidate == good.candidate
     rejected = verify_plugin_package_validation(root, raw, source_revision=REVISION)
     assert _code(rejected) == "plugin_evidence_mismatch"
-    copied = good.model_copy(update={"manifest": good.manifest.model_copy(update={field: value})})
+    copied = good.model_copy(update={"manifest": _fixture_present(good.manifest).model_copy(update={field: value})})
     assert _code(verify_plugin_package_validation(root, copied, source_revision=REVISION)) == "plugin_evidence_mismatch"
     assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
     assert "never echo these selected values" not in rejected.model_dump_json()
@@ -88,7 +89,8 @@ def test_structural_projection_tamper_needs_source_rejection(tmp_path: Path, fie
 
 def test_invalid_raw_and_nested_copied_inputs_fail_before_source(tmp_path: Path) -> None:
     root, good = _fixture(tmp_path)
-    malformed = good.model_copy(update={"manifest": good.manifest.model_copy(update={"undeclared": True})})
+    manifest = _fixture_present(good.manifest).model_copy(update={"undeclared": True})
+    malformed = good.model_copy(update={"manifest": manifest})
     for invalid in ({}, malformed, good.model_copy(update={"release_ready": True})):
         assert (
             _code(verify_plugin_package_validation(root, invalid, source_revision=REVISION))
@@ -97,10 +99,14 @@ def test_invalid_raw_and_nested_copied_inputs_fail_before_source(tmp_path: Path)
     raw = good.model_dump(mode="json")
     raw["manifest"]["name"] = "different-name"
     assert _code(verify_plugin_package_validation(root, raw, source_revision=REVISION)) == "plugin_evidence_invalid"
+    _assert_cyclic_evidence_rejected(root)
+    assert verify_plugin_package_validation(root, good.model_dump(mode="json"), source_revision=REVISION) == good
+
+
+def _assert_cyclic_evidence_rejected(root: Path) -> None:
     cyclic: dict[str, object] = {}
     cyclic["cycle"] = cyclic
     assert _code(verify_plugin_package_validation(root, cyclic, source_revision=REVISION)) == "plugin_evidence_invalid"
-    assert verify_plugin_package_validation(root, good.model_dump(mode="json"), source_revision=REVISION) == good
 
 
 @pytest.mark.parametrize("policy", POLICIES)
@@ -145,15 +151,15 @@ def _assert_no_authority(result: PluginPackageValidation) -> None:
 def test_invalid_policy_fails_before_source_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: object
 ) -> None:
-    """Reject malformed or copied policies before any source validation call."""
     root, good = _fixture(tmp_path)
 
     def source_access(*args: object, **kwargs: object) -> PluginPackageValidation:
-        """Fail if invalid policy reaches the source reader."""
         raise AssertionError("invalid caller policy reached source validation")
 
     monkeypatch.setattr(evidence_service, "validate_plugin_package", source_access)
-    rejected = verify_plugin_package_validation(root, good, source_revision=REVISION, policy=policy)
+    rejected = _invoke_untyped_fixture(
+        verify_plugin_package_validation, root, good, source_revision=REVISION, policy=policy
+    )
     assert _code(rejected) == "plugin_input_invalid"
     assert rejected.policy == PluginValidationPolicy()
     assert not rejected.execution_authorized and not rejected.release_ready and not rejected.mutation_performed
@@ -203,6 +209,7 @@ def test_selection_and_unused_overlay_bound_without_echo(tmp_path: Path, inline:
         (root / ".codex-plugin" / "plugin.json").write_text("malformed unused fallback", encoding="utf-8")
     good = validate_plugin_package(root, source_revision=REVISION)
     assert good.status == "pass"
+    assert good.manifest is not None
     assert good.manifest.openai_settings_source == ("inline" if isinstance(inline, dict) else "compatibility")
     assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good
     assert "malformed unused fallback" not in good.model_dump_json()

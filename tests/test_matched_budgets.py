@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal
 
 import pytest
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation import matched_execution as service
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
+from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from tests.test_matched_execution import _matched
 
 
@@ -89,7 +91,7 @@ def test_elapsed_budget_before_first_callback_preserves_zero_attempts(
 
 
 @contextmanager
-def _slow_callback(adapter: object, method: str, clock: Clock) -> Iterator[None]:
+def _slow_callback(adapter: object, method: str, clock: Clock) -> Generator[None]:
     original = getattr(adapter, method)
 
     async def slow(*args: object, **kwargs: object) -> object:
@@ -124,7 +126,7 @@ def test_slow_provider_stops_before_judge_and_still_cleans_up(tmp_path: Path, mo
     assert asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch)).status == "completed"
 
 
-def _assert_callback_deadline(result: object) -> None:
+def _assert_callback_deadline(result: MatchedExecutionReceipt) -> None:
     assert result.status == "blocked" and result.blocker is not None
     assert result.blocker.code == "matched_time_budget_exhausted" and not result.pairs
 
@@ -158,7 +160,7 @@ def test_runtime_counter_codes_only_increment_actual_delegate_calls() -> None:
     _assert_attempt_ceiling(budget, "judge")
 
 
-def _assert_attempt_ceiling(budget: object, lane: str) -> None:
+def _assert_attempt_ceiling(budget: service._RuntimeBudget, lane: Literal["provider", "judge"]) -> None:
     budget.begin(lane)
     with pytest.raises(ContractError, match=f"matched_{lane}_budget_exhausted"):
         budget.begin(lane)
@@ -172,6 +174,7 @@ def test_final_cleanup_deadline_is_typed_blocker_and_recovers(tmp_path: Path, mo
     judge = batch[-1].candidate.additional_trials[-1].judge
     with _slow_callback(judge, "cleanup", clock):
         result = asyncio.run(service.execute_matched_lane(plan, "local", calibrations, batch))
+        assert result.blocker is not None
         assert result.status == "blocked" and result.blocker.code == "matched_time_budget_exhausted"
         assert result.elapsed_seconds == 2.0 and len(result.pairs) == 19
         assert result.provider_invocation_count == result.judge_invocation_count == 40

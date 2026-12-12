@@ -118,7 +118,7 @@ def test_pull_request_template_scopes_mise_to_the_checkout() -> None:
     assert "Run the checkout-scoped commands below from the repository checkout root" in cli
     assert (
         'MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen '
-        "pytest tests/test_repository_standards.py -q"
+        "pytest tests/test_python_shape.py -q"
     ) in template
 
 

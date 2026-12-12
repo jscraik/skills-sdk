@@ -114,6 +114,7 @@ def test_manifest_field_types_match_packaged_schema(tmp_path: Path, size: object
     result = verify_package_archive(path, expected_package_receipt=_receipt(manifest))
     assert result.status == ("pass" if valid else "blocked")
     if not valid:
+        assert result.blocker is not None
         assert result.blocker.code == "archive_manifest_invalid"
 
 

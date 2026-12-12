@@ -108,19 +108,26 @@ def _standalone_fixture(tmp_path: Path) -> Path:
 
 
 def _patch_standalone_open_trap(patch: pytest.MonkeyPatch) -> list[str]:
-    """Trap only entrypoint opens and retain safe directory access."""
-    real_open = skill_package.os.open
     opened: list[str] = []
-
-    def open_spy(path: str | bytes | int, flags: int, *args: object, **kwargs: object) -> int:
-        if path == "SKILL.md":
-            opened.append(path)
-            raise AssertionError("known nonregular source reached the file opener")
-        return real_open(path, flags, *args, **kwargs)
-
+    open_spy = _standalone_open_spy(opened)
     patch.setattr(skill_package.os, "open", open_spy)
     patch.setattr(skill_package.os, "supports_dir_fd", {*skill_package.os.supports_dir_fd, open_spy})
     return opened
+
+
+type _OpenPath = str | bytes | os.PathLike[str] | os.PathLike[bytes]
+
+
+def _standalone_open_spy(opened: list[str]):
+    real_open = skill_package.os.open
+
+    def open_spy(path: _OpenPath, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if isinstance(path, str) and path == "SKILL.md":
+            opened.append(path)
+            raise AssertionError("known nonregular source reached the file opener")
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    return open_spy
 
 
 @pytest.mark.parametrize("phase", ["first", "later"])
@@ -251,17 +258,17 @@ class _FinalManifestProbe:
         self.original_stat = plugin_capture.os.stat
         self.original_open = plugin_capture.os.open
 
-    def stat(self, path: str, *args: object, **kwargs: object) -> object:
+    def stat(self, path: str | int, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> object:
         if path == "plugin.json":
             self.leaf_stats += 1
             if self.leaf_stats > 1:
                 return SimpleNamespace(st_mode=self.file_type | 0o600)
-        return self.original_stat(path, *args, **kwargs)
+        return self.original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
-    def open(self, path: str, flags: int, *args: object, **kwargs: object) -> int:
+    def open(self, path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
         if path == "plugin.json":
             self.leaf_opens += 1
-        return self.original_open(path, flags, *args, **kwargs)
+        return self.original_open(path, flags, mode, dir_fd=dir_fd)
 
     def install(self, patch: pytest.MonkeyPatch) -> None:
         spy = self.open

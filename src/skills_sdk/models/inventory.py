@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from types import UnionType
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, WithJsonSchema, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    GetPydanticSchema,
+    StringConstraints,
+    WithJsonSchema,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import core_schema
 
 from skills_sdk.core.paths import require_portable_relative_path
+
+_PackageInventoryRecordVersions = Literal["package-inventory/v1", "package-inventory/v2"]
 
 PackageId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
 GitRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -24,6 +36,16 @@ PortablePath = Annotated[
         }
     ),
 ]
+
+
+def _literal_field(value: str) -> GetPydanticSchema:
+    """Preserve a model-specific literal schema within a shared static union."""
+    return GetPydanticSchema(lambda _, __: core_schema.literal_schema([value]))
+
+
+def _model_field(model: type[object] | UnionType) -> GetPydanticSchema:
+    """Use the version-specific model when building a nested field schema."""
+    return GetPydanticSchema(lambda _, handler: handler(model))
 
 
 class _ContractModel(BaseModel):
@@ -189,10 +211,25 @@ class MantraAssessment(_ContractModel):
         )
 
 
+class ValueDecisionV2(StrEnum):
+    """Value decision including an explicit unresolved review state."""
+
+    NEEDS_REVIEW = "needs_review"
+    RETAIN = "retain"
+    MERGE = "merge"
+    REPLACE = "replace"
+    RETIRE = "retire"
+
+
+_ValueDecision = ValueDecision | ValueDecisionV2
+
+
 class PackageInventoryRecord(_ContractModel):
     """One read-only inventory record for a retained skill or plugin."""
 
-    schema_version: Literal["package-inventory/v1"] = "package-inventory/v1"
+    schema_version: Annotated[_PackageInventoryRecordVersions, _literal_field("package-inventory/v1")] = (
+        "package-inventory/v1"
+    )
     package_id: PackageId
     display_name: NonEmptyText | None = None
     package_type: PackageType
@@ -205,7 +242,7 @@ class PackageInventoryRecord(_ContractModel):
     context_cost: NonEmptyText
     overlap_with_existing: tuple[NonEmptyText, ...] = ()
     recommended_mechanism: RecommendedMechanism
-    value_decision: ValueDecision
+    value_decision: Annotated[_ValueDecision, _model_field(ValueDecision)]
     mantra: MantraAssessment
     source: SourceProvenance | None = None
     rights: RightsStatus | None = None
@@ -302,21 +339,13 @@ class PackageInventory(_ContractModel):
         return self
 
 
-class ValueDecisionV2(StrEnum):
-    """Value decision including an explicit unresolved review state."""
-
-    NEEDS_REVIEW = "needs_review"
-    RETAIN = "retain"
-    MERGE = "merge"
-    REPLACE = "replace"
-    RETIRE = "retire"
-
-
 class PackageInventoryRecordV2(PackageInventoryRecord):
     """Version-two inventory record with typed pending value review."""
 
-    schema_version: Literal["package-inventory/v2"] = "package-inventory/v2"
-    value_decision: ValueDecisionV2
+    schema_version: Annotated[_PackageInventoryRecordVersions, _literal_field("package-inventory/v2")] = (
+        "package-inventory/v2"
+    )
+    value_decision: Annotated[_ValueDecision, _model_field(ValueDecisionV2)]
 
     @model_validator(mode="after")
     def pending_value_review_is_blocked(self) -> PackageInventoryRecordV2:

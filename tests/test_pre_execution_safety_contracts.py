@@ -22,6 +22,7 @@ from skills_sdk.models.risk import SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
 from skills_sdk.packaging import build_skill_package
 from skills_sdk.validation.security_screening import screen_package_security
+from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_present
 from tests.test_provider_execution_contracts import _request
 
 NOW = datetime(2026, 10, 8, 9, 0, tzinfo=UTC)
@@ -115,6 +116,7 @@ def _bound() -> tuple[ProviderExecutionRequest, PreExecutionSafetyEvidence]:
     evidence = synthetic_safety_evidence(upstream, screening, NOW)
     safety = evidence.safety_receipt
     payload = _request()
+    assert upstream.candidate is not None
     payload.update(
         candidate=upstream.candidate.model_dump(mode="json"),
         package_safety_receipt_id=safety.receipt_id,
@@ -222,7 +224,7 @@ def test_rationale_valid_neighbours_accept_at_every_boundary(rationale: str) -> 
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
     raw = _changed_checklist_payload(rationale)
     validator.validate(raw)
-    normalized = CapabilitySafetyReview.model_validate(raw["checklist"][0]).rationale
+    normalized = CapabilitySafetyReview.model_validate(_fixture_list(raw["checklist"])[0]).rationale
     payload = _changed_checklist_payload(normalized)
     request, _ = _bound()
     PreExecutionSafetyEvidence.model_validate(payload)
@@ -278,10 +280,10 @@ def _fixture_package_receipt() -> PackageReceiptV2:
 
 def _fixture_screening(upstream: PackageReceiptV2) -> SecurityScreeningResult:
     return SecurityScreeningResult(
-        candidate=upstream.candidate,
+        candidate=_fixture_present(upstream.candidate),
         sensor_ids=("sdk-static-signature-v1",),
         status="pass",
-        scanned_paths=tuple(item.path for item in upstream.manifest.files),
+        scanned_paths=tuple(item.path for item in _fixture_present(upstream.manifest).files),
     )
 
 

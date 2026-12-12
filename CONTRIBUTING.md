@@ -15,12 +15,30 @@
    [create readiness gate](#pull-request-receipts).
 6. Check [the merge requirements](#before-merge) for the exact candidate.
 
-Use the repository's pinned tools:
+Follow the [verification guide](CODESTYLE.md#verification-for-maintainers-and-agents)
+for ordinary setup. Use its shared Python baseline when assessing adoption.
+
+## Local pre-commit checks
+
+Before installing hooks, run `git config --get core.hooksPath` and inspect
+the path returned by `git rev-parse --git-path hooks/pre-commit`. Where
+supported, use `git hook list pre-commit` to find hooks registered in Git
+configuration too. Preserve existing hooks and managed hook paths.
+
+In an unmanaged checkout with no existing hooks, use the repository's
+pinned prek from the checkout root.
 
 ```bash
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- prek install
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- prek run --all-files
 ```
+
+After installation, stage the intended files and run `git hook run pre-commit`
+to verify the Git integration. The whitespace check examines only staged
+changes, even with `--all-files`. The Python hook lints selected Python files.
+The codestyle hook runs `bash scripts/validate-codestyle.sh` across the checkout.
+Correct failures and stage the repairs before committing. Hosted validation
+and review still apply.
 
 ## Validation and delivery
 

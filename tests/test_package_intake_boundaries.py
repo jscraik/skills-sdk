@@ -16,10 +16,12 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import MAX_JSON_NESTING_DEPTH, SchemaRegistry
 from skills_sdk.intake import intake_skill_package
 from skills_sdk.models.intake import SkillPackageIntakeContext, SkillPackageIntakeReceipt
+from skills_sdk.models.inventory import SourceProvenance
 from skills_sdk.models.package import IntakeChecks, IntakeDecisionStatus
 from skills_sdk.models.packaging import PackageManifestFile
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation import SkillValidationPolicy, validate_skill_package
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
 @pytest.mark.parametrize("attack", ("order", "dependencies", "decision"))
@@ -232,6 +234,7 @@ def test_prevalidated_shared_checks_preserve_their_current_values() -> None:
     checks = IntakeChecks.model_validate({"identity": 1, "provenance": "yes", "rights": True, "owner_unchanged": False})
     receipt = intake_skill_package(FIXTURE_ROOT, _context(checks=checks))
     assert receipt.context.checks == checks
+    assert receipt.decision is not None
     assert receipt.decision.decision is IntakeDecisionStatus.NEEDS_OWNER_DECISION
     SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
 
@@ -260,7 +263,8 @@ def test_intake_repository_preserves_portable_slug(locator: str) -> None:
     payload = _context().model_dump(mode="json")
     payload["source_repository"] = locator
     receipt = intake_skill_package(FIXTURE_ROOT, SkillPackageIntakeContext.model_validate(payload))
-    assert receipt.source.provenance.repository == locator
+    assert receipt.source is not None
+    assert _fixture_instance(receipt.source.provenance, SourceProvenance).repository == locator
     SchemaRegistry().validate("skill-package-intake.v1", receipt.model_dump(mode="json"))
 
 
@@ -290,7 +294,7 @@ def test_forged_context_is_rejected_before_source_inspection(
     forged = (
         context.model_copy(update={field: value})
         if construction == "copy"
-        else SkillPackageIntakeContext.model_construct(**{**context.__dict__, field: value})
+        else SkillPackageIntakeContext.model_construct(None, **{**context.__dict__, field: value})
     )
     _forbid_inspection(monkeypatch, "invalid context")
     with pytest.raises(ValidationError):
@@ -351,20 +355,25 @@ def _assert_intake_boundaries_reject(payload: Any, raw: dict[str, Any]) -> None:
 
 
 def _invalid_typed_receipt_field(receipt: SkillPackageIntakeReceipt, field: str) -> dict[str, Any]:
-    payload = dict(receipt)
     if field == "blocker":
-        update = {"evidence_refs": ("/example/private/evidence",)}
-        payload[field] = receipt.blocker.model_copy(update=update)
-        finding = receipt.validation.findings[0].model_copy(update=update)
-        payload["validation"] = receipt.validation.model_copy(update={"findings": (finding,)})
-        return payload
+        return _invalid_intake_blocker(receipt)
+    payload = dict(receipt)
     payload[field] = payload[field].model_copy(update={"schema_version": "invalid"})
     if field == "candidate":
         payload["validation"] = receipt.validation.model_copy(update={"candidate": payload[field]})
-        payload["decision"] = receipt.decision.model_copy(update={"candidate": payload[field]})
+        payload["decision"] = _fixture_present(receipt.decision).model_copy(update={"candidate": payload[field]})
     elif field == "source":
-        payload["normalized_package"] = receipt.normalized_package.model_copy(update={"source": payload[field]})
+        normalized = _fixture_present(receipt.normalized_package)
+        payload["normalized_package"] = normalized.model_copy(update={"source": payload[field]})
     return payload
+
+
+def _invalid_intake_blocker(receipt: SkillPackageIntakeReceipt) -> dict[str, Any]:
+    update = {"evidence_refs": ("/example/private/evidence",)}
+    blocker = _fixture_present(receipt.blocker).model_copy(update=update)
+    finding = receipt.validation.findings[0].model_copy(update=update)
+    validation = receipt.validation.model_copy(update={"findings": (finding,)})
+    return dict(receipt, blocker=blocker, validation=validation)
 
 
 def _assert_locator_rejected_at_boundaries(context: SkillPackageIntakeContext, locator: str) -> None:

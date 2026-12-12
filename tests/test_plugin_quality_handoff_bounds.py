@@ -22,8 +22,15 @@ from skills_sdk.evaluation import plugin_quality as service
 from skills_sdk.models import plugin_quality as models
 from skills_sdk.models import quality_workflow
 from skills_sdk.models.content_review import CONTENT_REVIEW_ASSESSMENT_MAX_BYTES, ContentReviewAssessment
+from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2
+from skills_sdk.validation.plugin_package import PluginValidationPolicy
+from tests.installed_observed_calibration_smoke import (
+    _fixture_list,
+    _fixture_mapping,
+    _fixture_present,
+)
 
 _FORK_SCRIPT = """
 import asyncio, os, select, signal, threading
@@ -79,6 +86,7 @@ def _retained_assessments(passed: PluginQualityResult) -> dict[str, object]:
 
 def _reject_recursive_materialisation(monkeypatch: pytest.MonkeyPatch) -> None:
     original = LocalCheckRequestV2.inputs_are_revalidated
+    assert callable(original)
 
     def forbidden(value: object) -> object:
         if isinstance(value, dict) and value.get("status") == "blocked":
@@ -125,6 +133,7 @@ async def _cancel_task(task: asyncio.Task[PluginQualityResult]) -> None:
 
 async def _assert_overflow(root: Path, request: dict[str, Any]) -> None:
     overflow = await service.check_plugin_quality(root, request)
+    assert overflow.blocker is not None
     assert overflow.blocker.code == "plugin_quality_capacity_exceeded"
 
 
@@ -145,10 +154,12 @@ def _pause_capture(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, th
     entered, release = threading.Event(), threading.Event()
     capture = service.validate_plugin_package
 
-    def waiting_capture(*args: object, **kwargs: object) -> object:
+    def waiting_capture(
+        plugin_root: Path, *, source_revision: str, policy: PluginValidationPolicy | None = None
+    ) -> PluginPackageValidation:
         entered.set()
         assert release.wait(2), "filesystem capture blocked the caller event loop"
-        return capture(*args, **kwargs)
+        return capture(plugin_root, source_revision=source_revision, policy=policy)
 
     monkeypatch.setattr(service, "validate_plugin_package", waiting_capture)
     return entered, release
@@ -204,10 +215,10 @@ async def _cancel_paused_worker(
 def _reject_oversized_child_traversal(monkeypatch: pytest.MonkeyPatch) -> None:
     original = quality_workflow._intake_evidence_data
 
-    def normalize(value: object, *args: object, **kwargs: object) -> object:
+    def normalize(value: object, active: set[int] | None = None, depth: int = 0) -> object:
         if isinstance(value, dict) and len(value.get("children", ())) > 128:
             raise AssertionError("oversized child list reached recursive materialisation")
-        return original(value, *args, **kwargs)
+        return original(value, active, depth)
 
     monkeypatch.setattr(quality_workflow, "_intake_evidence_data", normalize)
 
@@ -250,7 +261,7 @@ def test_request_default_expansion_is_bounded(tmp_path: Path, monkeypatch: pytes
     assert normalized_size > raw_size
     monkeypatch.setattr(models, "PLUGIN_QUALITY_REQUEST_MAX_BYTES", raw_size)
     result = asyncio.run(service.check_plugin_quality(root, request))
-    assert result.blocker.code == "plugin_quality_request_invalid" and result.request is None
+    assert _fixture_present(result.blocker).code == "plugin_quality_request_invalid" and result.request is None
     monkeypatch.setattr(models, "PLUGIN_QUALITY_REQUEST_MAX_BYTES", normalized_size)
     assert models.PluginQualityRequest.model_validate(request) == typed
     assert models.PluginQualityRequest.model_validate(typed) == typed
@@ -269,7 +280,7 @@ def test_raw_budget_precedes_materialisation(tmp_path: Path, monkeypatch: pytest
             presentation_request=oversized if route_name == "presentation" else presentation,
         )
     )
-    assert result.blocker.code == "plugin_quality_request_invalid"
+    assert _fixture_present(result.blocker).code == "plugin_quality_request_invalid"
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX fork boundary")
@@ -300,7 +311,7 @@ def test_concurrent_admission_is_bounded_until_cancelled_workers_finish(
 def test_contract_sized_many_record_assessment_returns_a_result(tmp_path: Path) -> None:
     """An under-eight-MiB review cannot crash composition at a scalar-count limit."""
     root, request, assessments, presentation = _plugin(tmp_path)
-    assessment = next(iter(assessments.values()))
+    assessment = _fixture_mapping(next(iter(assessments.values())))
     _extend_assessment_evidence(assessment)
     normalized = ContentReviewAssessment.model_validate(assessment)
     assert len(normalized.model_dump_json().encode()) < CONTENT_REVIEW_ASSESSMENT_MAX_BYTES
@@ -342,9 +353,9 @@ def test_excess_assessment_keys_stop_before_materialization(tmp_path: Path, monk
         raise AssertionError("excess keys were copied before count rejection")
 
     monkeypatch.setattr(service, "set", materialize_keys, raising=False)
-    supplied = {"unrequested-one": {}, "unrequested-two": {}}
+    supplied: dict[str, object] = {"unrequested-one": {}, "unrequested-two": {}}
     result = asyncio.run(service.check_plugin_quality(root, request, assessments=supplied))
-    assert result.blocker.code == "plugin_quality_assessments_invalid"
+    assert _fixture_present(result.blocker).code == "plugin_quality_assessments_invalid"
     assert not result.children and result.presentation is None
     assert "unrequested-one" not in result.model_dump_json()
 
@@ -354,9 +365,9 @@ def test_excess_child_count_stops_before_traversal(tmp_path: Path, monkeypatch: 
     root, request, _assessments, _presentation = _plugin(tmp_path)
     selected = PluginQualityRequest.model_validate(request)
     _reject_oversized_child_traversal(monkeypatch)
-    request["children"] *= 129
+    request["children"] = _fixture_list(request["children"]) * 129
 
     result = asyncio.run(service.check_plugin_quality(root, request))
-    assert result.blocker.code == "plugin_quality_request_invalid"
+    assert _fixture_present(result.blocker).code == "plugin_quality_request_invalid"
     assert result.request is None
     _assert_oversized_child_payloads_rejected(result, selected, request)

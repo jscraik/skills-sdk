@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,7 +63,7 @@ def _open_child_directory(parent: int, name: str, *, create: bool) -> int:
 
 
 @contextmanager
-def _owned_child_parent(root: int, path: str) -> Iterator[tuple[int, str]]:
+def _owned_child_parent(root: int, path: str) -> Generator[tuple[int, str]]:
     parent = os.dup(root)
     try:
         parts = path.split("/")

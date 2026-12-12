@@ -20,10 +20,12 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import check_plugin_quality
 from skills_sdk.evaluation import plugin_quality as service_module
 from skills_sdk.models import plugin_quality as model
+from skills_sdk.models.content_review import ContentReviewResult
 from skills_sdk.models.plugin_quality import (
     PluginQualityResult,
     bounded_json_size,
 )
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present, _invoke_untyped_fixture
 
 
 def test_cli_accepts_blocks_and_recovers_with_json_evidence(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -58,6 +60,7 @@ def test_assessments_for_unrequested_children_are_rejected(tmp_path: Path) -> No
     root, request, assessments, presentation = _plugin(tmp_path)
     foreign = {**assessments, "skills/unrequested": next(iter(assessments.values()))}
     result = asyncio.run(check_plugin_quality(root, request, assessments=foreign, presentation_request=presentation))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_assessments_invalid"
     assert result.children == ()
     recovered = asyncio.run(
@@ -95,6 +98,7 @@ def test_aggregate_assessment_budget_counts_the_enclosing_mapping(
 
 
 def _assert_invalid_assessments(result: PluginQualityResult) -> None:
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_assessments_invalid"
     assert result.children == ()
 
@@ -120,8 +124,12 @@ def test_cyclic_and_non_dict_assessments_are_rejected(tmp_path: Path) -> None:
     cycle: dict[str, object] = {}
     cycle["self"] = cycle
     for bad in (MappingProxyType(assessments), {key: cycle}):
-        result = asyncio.run(check_plugin_quality(root, request, assessments=bad, presentation_request=presentation))
-        assert result.blocker.code == "plugin_quality_assessments_invalid"
+        result = asyncio.run(
+            _invoke_untyped_fixture(
+                check_plugin_quality, root, request, assessments=bad, presentation_request=presentation
+            )
+        )
+        assert _fixture_present(result.blocker).code == "plugin_quality_assessments_invalid"
 
 
 @pytest.mark.parametrize("value", [{"text": '\u0000\n"\\é' * 1000}, [12345678901234567890, -1.25e100, True, None], {}])
@@ -162,7 +170,6 @@ def _cli_assessment_arguments(root: Path) -> Namespace:
 def test_retained_assessment_aggregate_is_reapplied_to_supplied_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A lowered budget rejects forged pass and partial envelopes, with exact recovery."""
     _, _, passed = _passed(tmp_path)
     size = bounded_json_size(_retained_assessments(passed), 10**9)
     raw = passed.model_dump(mode="json")
@@ -172,14 +179,17 @@ def test_retained_assessment_aggregate_is_reapplied_to_supplied_results(
     _assert_over_budget_results_rejected(passed, raw, partial)
     monkeypatch.setattr(model, "PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES", size)
     assert PluginQualityResult.model_validate(raw) == passed
-    assert PluginQualityResult.model_validate(partial).blocker.code == "plugin_quality_presentation_missing"
+    blocker = _fixture_present(PluginQualityResult.model_validate(partial).blocker)
+    assert blocker.code == "plugin_quality_presentation_missing"
     SchemaRegistry().validate("plugin-quality.v1", raw)
 
 
 def _retained_assessments(passed: PluginQualityResult) -> dict[str, Any]:
     return {
-        child.path: stage.receipt.assessment.model_dump(mode="json")
-        for child, result in zip(passed.request.children, passed.children, strict=True)
+        child.path: _fixture_present(_fixture_instance(stage.receipt, ContentReviewResult).assessment).model_dump(
+            mode="json"
+        )
+        for child, result in zip(_fixture_present(passed.request).children, passed.children, strict=True)
         for stage in result.stages
         if stage.name == "content-review"
     }

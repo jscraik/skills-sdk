@@ -21,6 +21,7 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import check_plugin_quality
 from skills_sdk.evaluation import plugin_quality as service_module
+from skills_sdk.models.content_review import ContentReviewResult
 from skills_sdk.models.plugin import PluginPackageValidation, PluginValidationPolicy
 from skills_sdk.models.plugin_quality import (
     PluginQualityResult,
@@ -28,6 +29,7 @@ from skills_sdk.models.plugin_quality import (
 )
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.validation.plugin_package import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 REVISION = "1" * 40
 
@@ -39,6 +41,7 @@ def _capture(root: Path, *, revision: str = REVISION) -> PluginPackageValidation
 
 
 def _bind_request(request: dict[str, Any], capture: PluginPackageValidation) -> None:
+    assert capture.candidate is not None
     request.update(
         candidate=capture.candidate.model_dump(mode="json"),
         mode_manifest_sha256=capture.mode_manifest_sha256,
@@ -104,6 +107,7 @@ def test_plugin_quality_accepts_missing_approval_blocks_and_corrected_input_reco
     """All child checks alone cannot clear whole-plugin presentation or release."""
     fixture = _PluginFixture.create(tmp_path)
     blocked = fixture.check(presentation=False)
+    assert blocked.blocker is not None
     assert blocked.blocker.code == "plugin_quality_presentation_missing"
     assert blocked.children[0].status == "local_checks_passed"
     passed = fixture.check()
@@ -119,6 +123,7 @@ def test_root_drift_or_uncovered_components_stop_before_child_checks(tmp_path: P
     fixture = _PluginFixture.create(tmp_path)
     _change_plugin_source(fixture, defect)
     result = fixture.check()
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_root_mismatch"
     assert result.children == ()
 
@@ -132,7 +137,9 @@ def test_quality_rejects_wrong_child_pins_with_matching_root(tmp_path: Path, def
     assert result.blocker is not None and result.blocker.code == "plugin_quality_root_mismatch"
     capture = _capture(fixture.root)
     assert (capture.status, result.initial_capture) == ("pass", capture)
+    assert result.request is not None
     assert result.request.candidate == capture.candidate
+    assert result.request is not None
     assert result.request.mode_manifest_sha256 == capture.mode_manifest_sha256
     assert (result.children, result.presentation, result.final_capture) == ((), None, None)
 
@@ -159,6 +166,7 @@ def test_child_blocker_retains_actual_stage_and_rejects_false_success(tmp_path: 
     """Missing review stops at content review without a presentation success claim."""
     root, request, _assessments, presentation = _plugin(tmp_path)
     result = asyncio.run(check_plugin_quality(root, request, presentation_request=presentation))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_child_blocked"
     assert result.children[0].blocked_stage == "content-review"
     assert result.presentation is None
@@ -205,6 +213,7 @@ def test_source_drift_before_initial_capture_is_rejected_and_restoration_recover
     root, request, assessments, presentation = _plugin(tmp_path)
     (root / "assets" / "extra.txt").write_text("late")
     stale = asyncio.run(check_plugin_quality(root, request, assessments=assessments, presentation_request=presentation))
+    assert stale.blocker is not None
     assert stale.blocker.code == "plugin_quality_root_mismatch"
     assert stale.children == ()
     (root / "assets" / "extra.txt").unlink()
@@ -221,6 +230,7 @@ def test_change_at_final_capture_is_rejected_and_restoration_recovers(
     with monkeypatch.context() as patch:
         calls = _change_at_recapture(patch, changed)
         result = fixture.check()
+    assert result.blocker is not None
     assert len(calls) == 2 and result.blocker.code == "plugin_quality_source_changed"
     assert result.initial_capture != result.final_capture
     assert result.release_ready is result.execution_authorized is False
@@ -237,18 +247,19 @@ def _passed(tmp_path: Path) -> tuple[Path, dict[str, object], PluginQualityResul
 
 
 def test_service_blocks_approvals_that_omit_a_declared_image_and_recovers(tmp_path: Path) -> None:
-    """The fresh service derives declared images from captured settings."""
     fixture = _PluginFixture.create(tmp_path)
     _declare_dark_logo(fixture)
     assert len(fixture.presentation["image_approvals"]) == 1
     blocked = fixture.check()
-    assert blocked.blocker.code == "plugin_quality_presentation_blocked"
+    assert blocked.blocker is not None and blocked.blocker.code == "plugin_quality_presentation_blocked"
+    assert blocked.presentation is not None
     assert blocked.presentation.status == "blocked" and blocked.presentation.images == ()
     assert str(fixture.root) not in blocked.model_dump_json()
     _approve_dark_logo(fixture)
     passed = fixture.check()
     assert passed.status == "local_checks_passed"
-    assert {image.path for image in passed.presentation.images} == {"assets/icon.png", "assets/dark.png"}
+    images = _fixture_present(passed.presentation).images
+    assert {image.path for image in images} == {"assets/icon.png", "assets/dark.png"}
 
 
 def _assert_required_passing_evidence(payload: dict[str, Any]) -> None:
@@ -286,7 +297,7 @@ def _add_extra_child(fixture: _PluginFixture) -> None:
     capture = _capture(root)
     assert capture.status == "pass"
     extra_request = json.loads(json.dumps(request["children"][0]["request"]))
-    candidate = capture.skills[1].validation.candidate.model_dump(mode="json")
+    candidate = _fixture_present(capture.skills[1].validation.candidate).model_dump(mode="json")
     extra_request["candidate"] = extra_request["coverage_plan"]["candidate"] = candidate
     request["children"].append({"path": "skills/zz-extra", "request": extra_request})
     _bind_request(request, capture)
@@ -307,7 +318,9 @@ def _observe_child_checks(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
 def _assert_retained_prefix_budget(result: PluginQualityResult, path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from skills_sdk.models import plugin_quality as model
 
-    assessment = result.children[0].stages[-1].receipt.assessment.model_dump(mode="json")
+    assessment = _fixture_present(
+        _fixture_instance(result.children[0].stages[-1].receipt, ContentReviewResult).assessment
+    ).model_dump(mode="json")
     size = bounded_json_size({path: assessment}, 10**9)
     monkeypatch.setattr(model, "PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES", size - 1)
     with pytest.raises(ValidationError, match="aggregate"):

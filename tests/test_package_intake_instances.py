@@ -20,6 +20,7 @@ from skills_sdk.models.package import (
     PackageCandidateIdentity,
     PackageOwner,
 )
+from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from tests.test_package_intake import FIXTURE_ROOT, _context
 
 
@@ -39,11 +40,14 @@ def test_top_level_typed_intake_instances_are_revalidated() -> None:
 
 
 def _intake_with_forged_repository(receipt: SkillPackageIntakeReceipt) -> SkillPackageIntakeReceipt:
-    context = receipt.context.model_copy(
+    context = _fixture_instance(receipt.context, SkillPackageIntakeContext).model_copy(
         update={"source_repository": "https://example-user:FAKE_TOKEN@example.invalid/repo"}
     )
+    assert receipt.source is not None
     provenance = receipt.source.provenance.model_copy(update={"repository": context.source_repository})
+    assert receipt.source is not None
     source = receipt.source.model_copy(update={"provenance": provenance})
+    assert receipt.normalized_package is not None
     normalized = receipt.normalized_package.model_copy(update={"source": source})
     return receipt.model_copy(update={"context": context, "source": source, "normalized_package": normalized})
 
@@ -80,21 +84,21 @@ def test_decision_helper_revalidates_typed_checks(field: str, value: object, con
     checks = (
         original.model_copy(update={field: value})
         if construction == "copy"
-        else IntakeChecks.model_construct(**{**dict(original), field: value})
+        else IntakeChecks.model_construct(None, **{**dict(original), field: value})
     )
     with pytest.raises(ValidationError):
-        build_intake_decision(receipt.candidate, checks)
+        build_intake_decision(_fixture_present(receipt.candidate), checks)
 
 
 @pytest.mark.parametrize("field", ["package_id", "source_revision", "content_sha256"])
 @pytest.mark.parametrize("construction", ["copy", "construct"])
 def test_decision_helper_revalidates_typed_candidate(field: str, construction: str) -> None:
     receipt = intake_skill_package(FIXTURE_ROOT, _context())
-    original = receipt.candidate
+    original = _fixture_present(receipt.candidate)
     candidate = (
         original.model_copy(update={field: "INVALID"})
         if construction == "copy"
-        else PackageCandidateIdentity.model_construct(**{**dict(original), field: "INVALID"})
+        else PackageCandidateIdentity.model_construct(None, **{**dict(original), field: "INVALID"})
     )
     with pytest.raises(ValidationError):
         build_intake_decision(candidate, receipt.context.checks)
@@ -104,7 +108,7 @@ def test_decision_helper_revalidates_typed_candidate(field: str, construction: s
 def test_decision_helper_preserves_valid_typed_neighbors(owner_unchanged: bool) -> None:
     receipt = intake_skill_package(FIXTURE_ROOT, _context())
     checks = receipt.context.checks.model_copy(update={"owner_unchanged": owner_unchanged})
-    decision = build_intake_decision(receipt.candidate, checks)
+    decision = build_intake_decision(_fixture_present(receipt.candidate), checks)
     assert decision.decision is (
         IntakeDecisionStatus.ADMIT if owner_unchanged else IntakeDecisionStatus.NEEDS_OWNER_DECISION
     )
@@ -191,6 +195,7 @@ def _assert_owner_receipt_rejected(
     payload = receipt.model_dump(mode="json")
     payload["context"]["owner"] = deepcopy(owner)
     payload["normalized_package"]["owner"] = deepcopy(owner)
+    assert receipt.normalized_package is not None
     normalized = receipt.normalized_package.model_copy(update={"owner": context.owner})
     forged = receipt.model_copy(update={"context": context, "normalized_package": normalized})
     with pytest.raises(ValidationError):
@@ -228,6 +233,7 @@ def test_public_owner_metadata_neighbors_remain_valid(field: str, value: str) ->
     context = SkillPackageIntakeContext.model_validate(payload)
     receipt = intake_skill_package(FIXTURE_ROOT, context)
     assert receipt.status == "normalized"
+    assert receipt.normalized_package is not None
     actual = receipt.normalized_package.owner.model_dump(mode="json")
     assert (actual["rights"]["license"] if field == "license" else actual[field]) == value
     for name, model in [("skill-package-intake-context.v1", context), ("skill-package-intake.v1", receipt)]:

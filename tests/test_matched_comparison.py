@@ -18,6 +18,7 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation.matched_comparison import assess_matched_pair
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedPairAssessment, MatchedVariantJudgment
 from skills_sdk.validation import validate_plugin_package
+from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_present, _invoke_untyped_fixture
 
 
 @lru_cache(maxsize=1)
@@ -202,6 +203,7 @@ def test_changed_evidence_blocks_and_corrected_input_recovers(change: str) -> No
     if change == "confidence":
         assert rejected.status == "assessed" and rejected.decision == "inconclusive"
     else:
+        assert rejected.blocker is not None
         assert rejected.status == "blocked" and rejected.blocker.code == "invalid_matched_judgments"
     assert assess_matched_pair(plan, "local", left, right).decision == "candidate"
 
@@ -232,7 +234,7 @@ def test_unsafe_dimension_paths_reject(path: str) -> None:
 def test_unknown_lane_is_typed_blocker_and_recovers() -> None:
     plan = _plan()
     left, right = _judgment(plan, "baseline", 2.5), _judgment(plan, "candidate", 4.0)
-    rejected = assess_matched_pair(plan, "unexpected", left, right)
+    rejected = _invoke_untyped_fixture(assess_matched_pair, plan, "unexpected", left, right)
     assert rejected.status == "blocked" and rejected.lane is None
     assert assess_matched_pair(plan, "local", left, right).status == "assessed"
 
@@ -334,6 +336,8 @@ def test_per_case_receipt_ids_are_retained_and_bound() -> None:
     right["evidence"]["scenario_set_id"] = "candidate-case-0-release"
     result = assess_matched_pair(plan, "local", left, right)
     assert result.status == "assessed" and result.decision == "candidate"
+    assert result.baseline is not None
+    assert result.candidate is not None
     assert result.baseline.evidence.scenario_set_id != result.candidate.evidence.scenario_set_id
 
 
@@ -417,7 +421,9 @@ def _scope_with_baseline_only_reference() -> dict[str, Any]:
         captured = validate_plugin_package(root / "baseline", source_revision="1" * 40)
         assert captured.status == "pass"
         scope["baseline"] = captured.model_dump(mode="json")
-        scope["baseline_coverage"]["candidate"] = captured.candidate.model_dump(mode="json")
+        _fixture_mapping(scope["baseline_coverage"])["candidate"] = _fixture_present(captured.candidate).model_dump(
+            mode="json"
+        )
     return scope
 
 

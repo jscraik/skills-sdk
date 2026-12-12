@@ -19,6 +19,7 @@ from codex_judge_lifecycle_fixtures import (
     _assess,
     _cancel_exchange,
     _cancel_running,
+    _delay_call,
     _exercise_stalled_creation,
     _failing_exchange_adapter,
     _invalid_events,
@@ -53,13 +54,7 @@ def test_process_creation_wait_obeys_timeout_and_caller_cancellation(
 
 def test_process_creation_consumes_the_shared_exchange_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Creation time cannot be added on top of the configured pipe budget."""
-    original = asyncio.create_subprocess_exec
-
-    async def delayed(*args: object, **kwargs: object) -> asyncio.subprocess.Process:
-        await asyncio.sleep(0.15)
-        return await original(*args, **kwargs)
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _delay_call(asyncio.create_subprocess_exec, 0.15))
     with pytest.raises(ContractError) as raised:
         asyncio.run(_run((sys.executable, "-c", "import time;time.sleep(0.2);print('done')"), tmp_path, b"", 0.25))
     assert raised.value.code == "codex_judge_timeout"

@@ -92,7 +92,7 @@ def test_primary_process_failure_survives_cleanup_failure(tmp_path: Path, monkey
 def test_cleanup_deadline_returns_a_typed_blocker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A cleanup deadline must not leak a raw timeout across the adapter boundary."""
 
-    async def expired(awaitable: object, timeout: float) -> object:
+    async def expired(awaitable: asyncio.Future[object], timeout: float) -> object:
         assert timeout == 5
         awaitable.cancel()
         await asyncio.gather(awaitable, return_exceptions=True)
@@ -218,3 +218,10 @@ def test_early_exit_preserves_safe_diagnostic_without_leaking_stderr(tmp_path: P
     assert diagnostic.category == "app_server_initialization"
     assert diagnostic.stderr_bytes > 0 and len(diagnostic.stderr_sha256) == 64
     assert "secret-token" not in repr(error.details) and "fixture-sensitive-value" not in repr(error.details)
+
+
+def test_early_stdin_close_keeps_successful_child_output(tmp_path: Path) -> None:
+    script = "import os, sys; os.close(0); sys.stdout.write('complete')"
+    output = asyncio.run(_run((sys.executable, "-c", script), tmp_path, b"x" * (1024 * 1024), 5))
+
+    assert output == b"complete"

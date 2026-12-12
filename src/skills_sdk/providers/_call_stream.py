@@ -120,7 +120,8 @@ async def _run_complete(
 
 def _complete_terminal(result: ProviderAdapterComplete) -> _Terminal:
     output_sha256 = _text_digest(result.text)
-    events = [{"kind": "complete", "sequence": 0, "bytes": len(_utf8_bytes(result.text)), "sha256": output_sha256}]
+    size = len(_utf8_bytes(result.text))
+    events: list[dict[str, object]] = [{"kind": "complete", "sequence": 0, "bytes": size, "sha256": output_sha256}]
     return _Terminal(
         status="completed",
         text=result.text,

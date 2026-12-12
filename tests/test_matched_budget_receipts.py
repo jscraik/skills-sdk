@@ -14,6 +14,7 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import execute_matched_lane
 from skills_sdk.models import MatchedExecutionReceipt
 from skills_sdk.models.matched_calibration import _dimension_digest
+from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +49,7 @@ def _receipt_form(raw: dict[str, object], good: MatchedExecutionReceipt, form: s
     if form == "copy":
         return good.model_copy(update=raw)
     if form == "construct":
-        return MatchedExecutionReceipt.model_construct(**raw)
+        return MatchedExecutionReceipt.model_construct(None, **raw)
     return raw
 
 
@@ -166,6 +167,7 @@ def test_elapsed_blocker_boundary_retains_valid_prefix(completed: MatchedExecuti
 
 def test_selection_minimum_cannot_exceed_lane_trials(completed: MatchedExecutionReceipt) -> None:
     """A receipt cannot retrofit a selection minimum its frozen lane could never meet."""
+    assert completed.summary is not None
     assert completed.summary.decision == "candidate"
     assert "summary" not in completed.model_dump(mode="json")
     raw = completed.model_dump(mode="json")
@@ -179,9 +181,9 @@ def test_selection_minimum_cannot_exceed_lane_trials(completed: MatchedExecution
 
 def _assert_summary_is_derived(completed: MatchedExecutionReceipt) -> None:
     raw = completed.model_dump(mode="json")
-    raw["summary"] = completed.summary.model_dump(mode="json")
+    raw["summary"] = _fixture_present(completed.summary).model_dump(mode="json")
     _rejected(raw, completed, "raw")
-    assert MatchedExecutionReceipt.model_validate(completed).summary.decision == "candidate"
+    assert _fixture_present(MatchedExecutionReceipt.model_validate(completed).summary).decision == "candidate"
 
 
 def test_selection_unstable_trials_are_inconclusive_and_recover(completed: MatchedExecutionReceipt) -> None:
@@ -189,9 +191,10 @@ def test_selection_unstable_trials_are_inconclusive_and_recover(completed: Match
     raw = completed.model_dump(mode="json")
     raw["pairs"][0]["candidate"] = _unstable_candidate(completed)
     unstable = MatchedExecutionReceipt.model_validate(raw)
+    assert unstable.summary is not None
     assert unstable.summary.decision == "inconclusive"
     SchemaRegistry().validate("matched-execution.v1", raw)
-    assert MatchedExecutionReceipt.model_validate(completed).summary.decision == "candidate"
+    assert _fixture_present(MatchedExecutionReceipt.model_validate(completed).summary).decision == "candidate"
 
 
 def _unstable_candidate(completed: MatchedExecutionReceipt) -> dict[str, object]:
@@ -201,6 +204,7 @@ def _unstable_candidate(completed: MatchedExecutionReceipt) -> dict[str, object]
         for row, baseline in zip(original.dimensions, completed.pairs[0].baseline.dimensions, strict=True)
     )
     judgment = original.model_copy(update={"dimensions": dimensions})
+    assert completed.plan is not None
     digest = _dimension_digest(completed.plan.rubric, judgment)
     changed = judgment.model_dump(mode="json")
     references = [ref for ref in original.evidence.evidence_refs if not ref.startswith("judge-results/")]

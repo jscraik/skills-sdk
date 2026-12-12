@@ -1,5 +1,5 @@
 [build-system]
-requires = ["uv_build==0.13.13"]
+requires = ["uv_build==0.13.15"]
 build-backend = "uv_build"
 
 [project]
@@ -13,6 +13,7 @@ dependencies = [
   "jsonschema[format-nongpl]>=4.26.0,<5",
   "pydantic>=2.11.0,<3",
   "pyyaml>=6.0.3,<7",
+  "typing-extensions>=4.12,<5",
 ]
 
 [project.optional-dependencies]
@@ -26,10 +27,10 @@ dev = [
   "markdown-it-py==4.3.0",
   "mypy==2.4.1",
   "pytest==9.2.0",
-  "pytest-xdist==3.8.0",
-  "ruff==0.17.6",
+  "pytest-xdist==3.9.0",
+  "ruff==0.17.7",
   "types-jsonschema==4.26.0.20261006",
-  "types-pyyaml==6.0.12.20261122",
+  "types-pyyaml==6.0.12.20261206",
 ]
 readiness-integration = ["markdown-it-py==4.3.0"]
 
@@ -55,7 +56,7 @@ testpaths = ["tests"]
 python_version = "3.12"
 files = [
   "scripts/check_repository_standards.py",
-  "tests/test_repository_standards.py",
+  "tests/test_python_shape.py",
   "tests/test_repository_config_standards.py",
   "tests/test_repository_dependency_boundaries.py",
   "tests/test_repository_prose_standards.py",
@@ -67,3 +68,6 @@ no_implicit_optional = true
 show_error_codes = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+[tool.ty.environment]
+extra-paths = ["scripts", "tests"]

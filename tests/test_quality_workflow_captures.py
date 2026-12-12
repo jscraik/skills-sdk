@@ -86,7 +86,7 @@ def _reject_and_recover(forged: dict[str, object], original: LocalCheckResultV2,
     with pytest.raises(ValidationError, match=message):
         LocalCheckResultV2.model_validate(forged)
     with pytest.raises(ValidationError, match=message):
-        LocalCheckResultV2.model_validate(LocalCheckResultV2.model_construct(**forged))
+        LocalCheckResultV2.model_validate(LocalCheckResultV2.model_construct(None, **forged))
     with pytest.raises(ContractError):
         SchemaRegistry().validate("local-check.v2", forged)
     LocalCheckResultV2.model_validate(original)

@@ -153,7 +153,7 @@ def _category(value: object) -> Literal["happy", "pressure", "boundary", "regres
     if not isinstance(value, str):
         raise ContractError(code="invalid_selected_case", message="selected case category must be text")
     if value in {"happy", "pressure", "regression"}:
-        return cast(Literal["happy", "pressure", "regression"], value)
+        return value
     if value in {"boundary", "edge", "negative"}:
         return "boundary"
     raise ContractError(code="invalid_selected_case", message="selected case category is unsupported")

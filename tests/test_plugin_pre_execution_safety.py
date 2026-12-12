@@ -7,7 +7,7 @@ import stat
 from datetime import UTC, datetime, timedelta, tzinfo
 from itertools import count
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import pytest
 import yaml
@@ -40,7 +40,7 @@ class _SerializerTrap(PluginPreExecutionSafetyEvidence):
 class _MappingTrap(dict[str, object]):
     """Reject any attempt to treat a dictionary subclass as canonical input."""
 
-    def items(self) -> object:
+    def items(self) -> Never:
         """Fail if the boundary iterates a noncanonical mapping."""
         raise AssertionError("mapping subclass hook must not run")
 
@@ -319,7 +319,7 @@ def test_top_level_copied_and_constructed_authority_is_revalidated(tmp_path: Pat
     evidence = _evidence(root)
     copied = evidence.model_copy(update={"promotion_authorized": True})
     constructed = PluginPreExecutionSafetyEvidence.model_construct(
-        **{**evidence.__dict__, "review_authenticity_verified": True}
+        None, **{**evidence.__dict__, "review_authenticity_verified": True}
     )
     for forged in (copied, constructed):
         with pytest.raises(ValidationError):
@@ -412,10 +412,18 @@ def test_finding_paths_must_belong_to_complete_capture(tmp_path: Path) -> None:
         PluginPreExecutionSafetyEvidence.model_validate(payload)
 
 
+class _FixtureTimezone(tzinfo):
+    def tzname(self, value: datetime | None) -> str:
+        raise AssertionError("timezone callback must not execute")
+
+    def dst(self, value: datetime | None) -> timedelta:
+        raise AssertionError("timezone callback must not execute")
+
+
 def test_caller_timezone_is_rejected_without_invoking_its_hook(tmp_path: Path) -> None:
     calls: list[str] = []
 
-    class CallerTimezone(tzinfo):
+    class CallerTimezone(_FixtureTimezone):
         def utcoffset(self, value: datetime | None) -> timedelta:
             calls.append("timezone")
             return timedelta(0)
@@ -433,7 +441,7 @@ def test_matched_ingress_also_rejects_callback_timezone_without_invocation() -> 
     """The sibling new matched boundary must not serialize a caller timezone."""
     from skills_sdk.models.matched_ingress import _canonical_matched_input
 
-    class CallerTimezone(tzinfo):
+    class CallerTimezone(_FixtureTimezone):
         def utcoffset(self, value: datetime | None) -> timedelta:
             raise AssertionError("timezone callback must not execute")
 

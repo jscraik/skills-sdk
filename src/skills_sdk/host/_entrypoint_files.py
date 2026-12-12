@@ -9,7 +9,7 @@ import hashlib
 import os
 import platform
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,7 +55,7 @@ def _file_snapshot(observed: os.stat_result) -> tuple[int, int, int]:
 
 
 @contextmanager
-def _opened_directories(*paths: Path) -> Iterator[list[int]]:
+def _opened_directories(*paths: Path) -> Generator[list[int]]:
     descriptors: list[int] = []
     with ExitStack() as stack:
         for path in paths:
@@ -147,7 +147,7 @@ def _exchange(parent: int, left: str, right: str) -> None:
 
 
 @contextmanager
-def _locked_file(parent: int, name: str) -> Iterator[None]:
+def _locked_file(parent: int, name: str) -> Generator[None]:
     lock = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600, dir_fd=parent)
     try:
         if not stat.S_ISREG(os.fstat(lock).st_mode):

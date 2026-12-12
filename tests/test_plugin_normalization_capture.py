@@ -146,6 +146,7 @@ def _assert_binding_failure(receipt: PluginNormalizationReceipt) -> None:
 
 
 def _assert_capture_limited(receipt: PluginNormalizationReceipt, admitted: SkillPackageIntakeReceipt) -> None:
+    assert admitted.decision is not None
     assert admitted.status == "normalized" and admitted.decision.decision.value == "admit"
     assert receipt.status == "blocked" and not receipt.candidate_created
     assert receipt.blocker is not None and receipt.blocker.code == "standalone_source_capture_blocked"

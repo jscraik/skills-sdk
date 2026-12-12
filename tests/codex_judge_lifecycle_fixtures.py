@@ -7,6 +7,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Never
 
 import pytest
@@ -54,13 +55,15 @@ def _unexpected_signal(*args: object) -> None:
 
 def _patch_delayed_pipe(monkeypatch: pytest.MonkeyPatch, startup_delay: float) -> None:
     loop = asyncio.get_running_loop()
-    original_connect = loop.connect_read_pipe
+    monkeypatch.setattr(loop, "connect_read_pipe", _delay_call(loop.connect_read_pipe, startup_delay))
 
-    async def delayed_connect(*args: object, **kwargs: object) -> object:
-        await asyncio.sleep(startup_delay)
-        return await original_connect(*args, **kwargs)
 
-    monkeypatch.setattr(loop, "connect_read_pipe", delayed_connect)
+def _delay_call[**P, T](callback: Callable[P, Awaitable[T]], seconds: float) -> Callable[P, Awaitable[T]]:
+    async def delayed(*args: P.args, **kwargs: P.kwargs) -> T:
+        await asyncio.sleep(seconds)
+        return await callback(*args, **kwargs)
+
+    return delayed
 
 
 async def _exercise_stalled_creation(
@@ -113,7 +116,7 @@ def _invalid_usage(invalid: str) -> dict[str, object]:
 def _patch_scratch_teardown_failure(monkeypatch: pytest.MonkeyPatch, root: Path, primary: str) -> None:
     original = codex_judge.tempfile.TemporaryDirectory.cleanup
 
-    def failed_cleanup(workspace: object) -> None:
+    def failed_cleanup(workspace: TemporaryDirectory[str]) -> None:
         original(workspace)
         raise PermissionError(str(root))
 

@@ -1,8 +1,8 @@
 # Code style
 
-This repository owns its standards. The portable rules below are adapted from
-the Agent-Skills engineering contract; Agent-Skills paths, host tooling, and
-runtime policy are not dependencies of this SDK.
+Skills SDK is a Python 3.12 library and command-line interface for Agent Skills
+packages. Its public APIs, CLI routes and versioned receipts are maintained
+together.
 
 ## Python and public contracts
 
@@ -13,16 +13,18 @@ runtime policy are not dependencies of this SDK.
 - Use `pathlib.Path` at filesystem boundaries. Portable contracts contain only
   logical relative paths, never home directories, checkout paths, credentials,
   environment dumps, or host identities.
-- Give each function or method one responsibility. Use at most 15 physical
-  lines, counted from the `def` or `async def` line through the last line of
-  the body. Public functions and methods can have at most five parameters.
-- Limit control-flow nesting to three levels and cyclomatic complexity to five
-  per function or method. An `elif` stays at the level of its `if`.
-- Keep Python files between 150 and 500 physical lines, inclusive. Empty or
-  docstring-only `__init__.py` files may be shorter. A re-export module may
-  also be shorter if it contains only an optional docstring, imports, and a
-  final unannotated `__all__` assignment to a nonempty literal list or tuple
-  of distinct imported names.
+- Give each callable one responsibility. Keep functions, methods and lambdas
+  to 15 physical lines from declaration through the end of the body. Count
+  blank lines and comments in that span. Exclude preceding decorators.
+  Public functions and methods can have at most five parameters.
+- Limit nested statement blocks to three levels. An `elif` stays at the
+  level of its `if`. Keep the SDK's Python AST decision count at five or
+  less per callable. The checker starts at one and counts branches,
+  additional Boolean operands, comprehension iterations and filters,
+  exception handlers, and refutable match cases and guards. Nested callables
+  have their own budgets. Ruff owns formatting and linting.
+- Keep handwritten Python files to 500 physical lines, including blank lines
+  and comments. A cohesive shorter module can stand on its own.
 - Avoid mutable global state, broad exception handlers, hidden I/O, and
   nondeterministic identity generation in core code.
 
@@ -30,11 +32,93 @@ runtime policy are not dependencies of this SDK.
 
 - Preserve dependency direction: models and core contracts remain independent
   of validation, packaging, evaluation, providers, host adapters, and CLI code.
-  Services may depend on core contracts; CLI code composes services.
-- Keep schema versions explicit. Additive families must not reinterpret a
-  frozen v1 model or generated schema. Unknown receipt families fail closed.
+  Services may depend on core contracts. The CLI composes services.
+  Inside `core`, `models` and `validation`, import the module that owns the
+  symbol. Root `skills_sdk` imports and root-level re-exports are reserved for
+  callers outside those layers. See the
+  [package build and validation boundary](ARCHITECTURE.md#dependency-direction-and-boundaries).
+- Keep schema versions explicit. Additive families must preserve the
+  meaning of existing models and generated schemas. The
+  [schema registry](src/skills_sdk/core/schema_registry.py) validates Draft
+  2020-12 with format checks and rejects unknown receipt families. The
+  repository quality wrapper verifies the generated schema resources.
 - Keep validation, provider execution, registry mutation, runtime installation,
   and publication as separate evidence lanes.
+- Trace the normal CLI or API caller before changing a boundary. Check
+  re-exports, configuration, serialized fields, and generated schemas for
+  consumers that import searches miss. Preserve defaults, error behavior, and
+  ordering unless the change explicitly revises the contract.
+- Keep policy with its owning service and compose operations at the entrypoint.
+  Extract a shared mechanism when it removes repeated caller work or protects
+  a named invariant. For a migration, identify the old and new entrypoints,
+  affected callers, compatibility checks, and conditions for retiring the old
+  form.
+
+## Failure and diagnostics
+
+- Handle or propagate specific exceptions. An all-pass handler fails the
+  repository guard. Return the declared blocker at the owning service
+  boundary. For example,
+  the package builder carries the validator's finding into a blocked
+  receipt. The CLI renders that receipt once and exits with status 2.
+- Keep machine-readable CLI output on stdout. The
+  [maintainer validation caller](scripts/capture_package_validation.py)
+  writes a single redacted failure record to the caller's chosen file.
+  Follow the [diagnostic retention contract](docs/standards.md#package-validation-diagnostics).
+  SDK validation leaves the package directory untouched, including on failure.
+
+## Verification for maintainers and agents
+
+The [Codestyle policy](.codestyle-policy.json) maps the selected Python
+sources and shared checks to the SDK wrappers. For the binding review,
+use Codestyle 0.12.1 with the pinned mise tools in a clean, full checkout.
+Run `python3 "$CODESTYLE_SKILL/scripts/codestyle.py" check --root . --policy .codestyle-policy.json --require-community`
+with the verified GitHub defaults and the installed skill directory in
+`CODESTYLE_SKILL`. Review the command arrays before using `verify --run`.
+The read-only check leaves commands unrun. Record longer operations through
+the SDK wrapper separately when the verifier's 120-second limit is exceeded.
+
+The quality phase checks the locked environment, interpreter, hooks, Ruff,
+tracked prose and both redacted scans. Baseline checks ty and audits the
+installed environment including image extras. The tests phase runs pytest.
+Git identifies the checkout and revision before validation. The
+[phase controls](scripts/foundation-control.sh) use disposable tool doubles
+to check failure propagation and recovery. Only real tools prove their
+individual results. Review changed pins, scripts, settings and expected
+rejections before updating file hashes and the corresponding binding digest.
+
+For ordinary development, install the pinned tools and create the Python 3.12
+environment from the checkout root. Frozen sync uses the existing lockfile
+without checking whether it matches the project metadata.
+
+```bash
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
+```
+
+- Use [the CLI reference](docs/cli.md) and [the API reference](docs/api.md) to
+  find the maintained entrypoint. Verify the normal caller path, one relevant
+  rejection, and any state change the operation promises. Derive expected
+  results from the contract or a fixture with independently known output.
+- Record the candidate revision and relevant local changes, the command,
+  interpreter, exit status, and evidence location. Report local, hosted, and
+  installed-package results independently. After a failure, check whether the
+  operation changed state before retrying and preserve the original result.
+- For shared Python baseline verification, confirm CPython 3.12.16 and run
+  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --locked --extra images`.
+  This checks lockfile freshness and installs image support. Run
+  `bash scripts/validate-repository.sh quality` followed by
+  `bash scripts/validate-repository.sh baseline` to cover the shared checks.
+  The codestyle step runs `ruff check --no-cache .`,
+  `ruff check --no-cache --preview --select RUF055 .`, and
+  `ruff format --check --no-cache .` with the locked Ruff executable.
+- Keep mypy in the quality phase until a migration demonstrates equivalent
+  coverage. The baseline phase runs ty 1.4.0 against `.venv`, `pytest --collect-only` and
+  `pytest -q tests/test_python_shape.py tests/test_ci_supply_chain.py` from
+  the locked environment.
+- The wrapper runs pip-audit 2.10.1 in an isolated uv tool environment
+  against the project's installed site-packages. Allow access to the package
+  index and advisory service for this check.
 
 ## Enforcement
 
@@ -43,19 +127,21 @@ runtime policy are not dependencies of this SDK.
   Review each function's responsibility during code review.
 - Do not use lint, type, formatter, test, coverage, security, or validation
   suppressions. Repair the cause or return a typed blocker.
-- Use Python 3.12. Install the repository-pinned Python, `uv`, Ruff, and Vale tools with
-  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale`, then run
-  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen`
-  before validation to create or refresh the
-  exact pinned environment.
 - Run `bash scripts/validate-codestyle.sh` for formatter, lint, type, structural,
   documentation-link, configuration, dependency-direction, and suppression
   checks. The same command runs the repository-pinned Vale binary against all
   Markdown, MDX, AsciiDoc, and reStructuredText prose using the SDK-owned
-  `SkillsSDK` rules.
+  `SkillsSDK` rules. Use British spelling in prose and the names in the
+  [SDK vocabulary](.vale/styles/config/vocabularies/SkillsSDK/accept.txt).
+  Preserve literal CLI options, identifiers and examples as code. When
+  changing a rule or vocabulary entry, test rejection and repair in
+  [the prose tests](tests/test_repository_prose_standards.py).
 - MyPy semantically checks the repository-standards implementation and its
   regressions. The repository-wide AST gate separately requires typed public
   interfaces without reinterpreting frozen Pydantic v1/v2 inheritance.
+- The repository quality phase runs the staged whitespace and Python hooks,
+  redacted working-tree and Git history scans, and the validation
+  diagnostic contract tests. See [the hook and scan scope](docs/standards.md#hooks-and-secret-scans).
 - Before a commit or pull request, run focused checks for the changed behaviour,
   applicable static/contract checks, and diff hygiene. Use permitted maintained
   entrypoints; record blocked local lanes rather than bypassing guards or

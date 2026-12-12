@@ -8,7 +8,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
-from test_matched_calibration import _dimensions
+from observed_calibration_fixtures import NumericJudge
+from test_matched_calibration import DimensionJudge, _dimensions
 from test_matched_comparison import _plan
 from test_observed_calibration import _batch, _repeat_trials
 
@@ -18,8 +19,10 @@ from skills_sdk.evaluation import (
     execute_matched_calibration,
     execute_scorer_calibration,
 )
+from skills_sdk.evaluation.live_selected_case import SelectedCaseJudgeAdapter
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
 from skills_sdk.models.observed_calibration import ObservedCalibrationPlan, ObservedCalibrationReceipt
+from skills_sdk.providers.types import TextProviderAdapter
 
 
 @dataclass
@@ -44,8 +47,7 @@ def _calibration_fixture(
 ) -> tuple[ObservedCalibrationPlan, tuple[CalibrationProbeExecution, ...], list[str]]:
     if dimensional:
         return _dimensions(root, trials=2)
-    plan, batch = _numeric(root)
-    return plan, batch, batch[0].judge.events
+    return _numeric(root)
 
 
 def _run_calibration(
@@ -59,7 +61,13 @@ def _run_calibration(
 def _observed_receipt(
     result: MatchedCalibrationReceipt | ObservedCalibrationReceipt, dimensional: bool
 ) -> ObservedCalibrationReceipt:
-    return result.calibration if dimensional else result
+    if dimensional:
+        assert isinstance(result, MatchedCalibrationReceipt) and isinstance(
+            result.calibration, ObservedCalibrationReceipt
+        )
+        return result.calibration
+    assert isinstance(result, ObservedCalibrationReceipt)
+    return result
 
 
 def _record_trial_lifetimes(batch: tuple[CalibrationProbeExecution, ...]) -> list[str]:
@@ -108,15 +116,15 @@ def _partial_pair(field: str, capability: object) -> CalibrationTrialAdapters:
     return pair
 
 
-def _fail_later_trial(judge: object, failure: str) -> None:
+def _fail_later_trial(patch: pytest.MonkeyPatch, judge: NumericJudge | DimensionJudge, failure: str) -> None:
     if failure == "settings":
-        judge.parameters = judge.parameters.model_copy(update={"temperature": 0.5})
+        patch.setattr(judge, "parameters", judge.parameters.model_copy(update={"temperature": 0.5}))
     elif failure == "identity":
-        judge.identity = judge.identity.model_copy(update={"model_id": "different-model"})
+        patch.setattr(judge, "identity", judge.identity.model_copy(update={"model_id": "different-model"}))
     elif failure == "cancel":
-        judge.judge = _cancel_invocation
+        patch.setattr(judge, "judge", _cancel_invocation)
     else:
-        judge.cleanup = _malformed_cleanup
+        patch.setattr(judge, "cleanup", _malformed_cleanup)
 
 
 async def _cancel_invocation(inputs: object) -> object:
@@ -137,10 +145,11 @@ def _assert_retained_prefix(
     assert len(observed.results) == 1
     assert observed.judge_invocation_count == (1 if failure in {"settings", "identity"} else 2)
     if dimensional:
+        assert isinstance(result, MatchedCalibrationReceipt)
         assert len(result.judgments) == 1
 
 
-def _close_after_use(adapter: object, method: str, events: list[str]) -> None:
+def _close_after_use(adapter: TextProviderAdapter | SelectedCaseJudgeAdapter, method: str, events: list[str]) -> None:
     """Wrap an adapter to reject invocation after cleanup and duplicate cleanup."""
     original = getattr(adapter, method)
     cleanup = adapter.cleanup
@@ -153,16 +162,16 @@ def _close_after_use(adapter: object, method: str, events: list[str]) -> None:
         return await original(*args)
 
     setattr(adapter, method, invoke)
-    adapter.cleanup = _tracked_cleanup(cleanup, state, events)
+    object.__setattr__(adapter, "cleanup", _tracked_cleanup(cleanup, state, events))
 
 
-def _numeric(root: Path) -> tuple[object, tuple[object, ...]]:
+def _numeric(root: Path) -> tuple[ObservedCalibrationPlan, tuple[CalibrationProbeExecution, ...], list[str]]:
     """Build a two-trial numeric plan with distinct adapters for each trial."""
-    plan, batch, _ = _batch(root)
+    plan, batch, events = _batch(root)
     raw = plan.model_dump(mode="json")
     raw["parameters"]["trial_count"] = 2
     plan = ObservedCalibrationPlan.model_validate(raw)
-    return plan, _repeat_trials(plan, batch)
+    return plan, _repeat_trials(plan, batch), events
 
 
 @pytest.mark.parametrize("dimensional", [False, True])
@@ -209,14 +218,16 @@ def test_bad_schedule_rejects_without_capability_access_and_recovers(
 
 @pytest.mark.parametrize("dimensional", [False, True])
 @pytest.mark.parametrize("failure", ["settings", "identity", "cancel", "cleanup"])
-def test_later_trial_failure_retains_prefix_and_recovers(tmp_path: Path, dimensional: bool, failure: str) -> None:
+def test_later_trial_failure_retains_prefix_and_recovers(
+    tmp_path: Path, dimensional: bool, failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Retain completed trials and actual call counts after failure, then recover."""
     plan, batch, _ = _calibration_fixture(tmp_path, dimensional)
     judge = batch[0].trial_adapters[0].judge
-    original = (judge.identity, judge.parameters, judge.judge, judge.cleanup)
-    _fail_later_trial(judge, failure)
-    result = _run_calibration(plan, batch, dimensional)
+    assert isinstance(judge, (NumericJudge, DimensionJudge))
+    with monkeypatch.context() as patch:
+        _fail_later_trial(patch, judge, failure)
+        result = _run_calibration(plan, batch, dimensional)
 
     _assert_retained_prefix(result, dimensional, failure)
-    judge.identity, judge.parameters, judge.judge, judge.cleanup = original
     assert _run_calibration(plan, batch, dimensional).status == "pass"

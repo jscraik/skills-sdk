@@ -6,9 +6,11 @@ import asyncio
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from jsonschema import Draft202012Validator, FormatChecker
 
 import skills_sdk
@@ -20,6 +22,7 @@ from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 
 
 def prepare(root: Path) -> None:
@@ -88,16 +91,16 @@ class ObservedAdapter:
         self.reads += 1
         return self._adapter.descriptor
 
-    async def complete(self, request: ProviderExecutionRequest, payload: object) -> object:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: JsonValue) -> ProviderAdapterComplete:
         """Return controlled fixture output with no external execution."""
-        return await self._adapter.complete(request, payload)
+        return await self._adapter.complete(request, input_payload)
 
     async def cleanup(self) -> None:
         """Delegate the fixture's bounded cleanup."""
         await self._adapter.cleanup()
 
 
-def _api(root: Path, context: dict[str, object]) -> None:
+def _api(root: Path, context: dict[str, JsonValue]) -> None:
     """Prove installed acceptance, zero-access rejection, and recovery."""
     definition = load_selected_case(root / "simplify", source_revision="1" * 40, case_id="happy-diff", mode="release")
     request = ProviderExecutionRequest.model_validate(context["request"])
@@ -105,14 +108,15 @@ def _api(root: Path, context: dict[str, object]) -> None:
     assertion = SelectedCaseJudgeEvidence.model_validate(context["assertion_evidence"])
     blocked = asyncio.run(execute_selected_case(definition, request, context["input_payload"], adapter, assertion))
     assert blocked.status == "blocked" and adapter.reads == 0
-    assert blocked.case_results[0].blocker.code == "package_safety_evidence_required"
+    blocker = blocked.case_results[0].blocker
+    assert blocker is not None and blocker.code == "package_safety_evidence_required"
     safety = PreExecutionSafetyEvidence.model_validate(context["safety_evidence"])
     supplied = SelectedCaseExecutionInput(context["input_payload"], safety)
     recovered = asyncio.run(execute_selected_case(definition, request, supplied, adapter, assertion))
     assert recovered.status == "pass" and recovered.candidate == request.candidate and adapter.reads > 0
 
 
-def _observed_adapter(context: dict[str, object]) -> ObservedAdapter:
+def _observed_adapter(context: Mapping[str, object]) -> ObservedAdapter:
     """Load the supplied adapter without accessing its host-controlled metadata."""
     data = context["adapter"]
     assert isinstance(data, dict)
@@ -135,7 +139,7 @@ def _schema(context: dict[str, object]) -> None:
     """Prove the installed resource rejects invalid checklist shapes and text."""
     schema = SchemaRegistry().load("pre-execution-safety-evidence.v1")
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    accepted = context["safety_evidence"]
+    accepted = _fixture_mapping(context["safety_evidence"])
     validator.validate(accepted)
     shapes = ("empty", "duplicate", "reordered", "evidence_duplicate")
     rationales = ("token=private-fixture", "   ", *(chr(code) for code in range(28, 32)), "\u0085")
@@ -151,15 +155,15 @@ def _check_invalid_checklists(
     """Reject shape and rationale changes even after rebinding their checklist digest."""
     for shape in shapes:
         payload = deepcopy(accepted)
-        _mutate_checklist_shape(payload["checklist"], shape)
+        _mutate_checklist_shape(_fixture_list(payload["checklist"]), shape)
         _assert_invalid_checklist(validator, payload, shape)
     for rationale in rationales:
         payload = deepcopy(accepted)
-        payload["checklist"][0]["rationale"] = rationale
+        _fixture_mapping(_fixture_list(payload["checklist"])[0])["rationale"] = rationale
         _assert_invalid_checklist(validator, payload, rationale)
 
 
-def _mutate_checklist_shape(checks: list[dict[str, object]], change: str) -> None:
+def _mutate_checklist_shape(checks: list[object], change: str) -> None:
     """Create one invalid required-checklist structure at a time."""
     match change:
         case "empty":
@@ -169,7 +173,8 @@ def _mutate_checklist_shape(checks: list[dict[str, object]], change: str) -> Non
         case "reordered":
             checks[0], checks[1] = checks[1], checks[0]
         case "evidence_duplicate":
-            checks[0]["evidence_ids"] *= 2
+            first = _fixture_mapping(checks[0])
+            first["evidence_ids"] = _fixture_list(first["evidence_ids"]) * 2
 
 
 def _assert_invalid_checklist(validator: Draft202012Validator, payload: dict[str, object], change: str) -> None:
@@ -185,7 +190,8 @@ def _assert_invalid_checklist(validator: Draft202012Validator, payload: dict[str
 
 def _rebind_checklist(payload: dict[str, object]) -> None:
     """Eliminate stale digests as the cause of checklist rejection."""
-    for reference in payload["safety_receipt"]["evidence"]:
+    evidence = _fixture_list(_fixture_mapping(payload["safety_receipt"])["evidence"])
+    for reference in map(_fixture_mapping, evidence):
         if reference["evidence_id"] == "capability-checklist":
             reference["sha256"] = canonical_json_sha256(
                 {"version": payload["checklist_version"], "checks": payload["checklist"]}
@@ -220,7 +226,10 @@ def _check_cli_missing_evidence(root: Path, context: dict[str, object]) -> None:
     path.write_text(json.dumps({**context, "safety_evidence": None}), encoding="utf-8")
     code, blocked = _cli(root)
     assert code == 2 and blocked["status"] == "blocked"
-    assert blocked["case_results"][0]["blocker"]["code"] == "package_safety_evidence_required"
+    assert (
+        _fixture_mapping(_fixture_mapping(_fixture_list(blocked["case_results"])[0])["blocker"])["code"]
+        == "package_safety_evidence_required"
+    )
 
 
 if __name__ == "__main__":

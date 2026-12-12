@@ -26,27 +26,24 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
   and versioned schemas; website, accounts, catalogue, storage, access control
   and job operations are not SDK responsibilities. Do not import registry
   server code into the SDK or duplicate SDK lifecycle rules in that service.
-- Follow the [managed release format](docs/workflow.md#managed-release-format):
-  plugin-first processing and plugin-only managed releases, including one-skill
-  releases, with root `plugin.json` canonical. This is target policy; current
-  skill-level services and receipts do not establish whole-plugin clearance.
-- Require an approved professional icon for every Jamie-owned managed plugin,
-  including one-skill releases. Follow the [icon and presentation policy](docs/workflow.md#icons-and-presentation)
-  and [release acceptance gates](docs/product-acceptance.md#managed-release-gates).
-  This is SDK release policy, not a universal Agent Plugins rule. Preserve
-  third-party branding and rights; asset creation and repair require explicit
-  preparation operations, never validator or build side effects.
-- Foundry holds candidates awaiting SDK processing; holding is not approval or
-  distribution and need not be permanent custody after processing. Managed,
-  non-exempt runtime copies come from exact SDK-checked versions through a
-  verified registry/host route, initially private Tessl, not directly from
-  Foundry or Agent-Skills. Distribution is registry-independent; a future
-  independently operated registry must not be started or created, including a
-  catalogue or prototype, before SDK workflow completion and verified correct
-  publication to Jamie's private Tessl workspace. It becomes primary only after
-  the further [transition gates](docs/workflow.md#registry-transition) pass. Public release requires Jamie's
-  specific decision. Verify OpenAI-provided plugin and system-skill origin before
-  treating their provider-managed routes as exempt; preserve those routes.
+- For [managed releases](docs/workflow.md#managed-release-format), process
+  plugins first and release only plugins, even for one skill. Root `plugin.json`
+  is canonical. Skill receipts cannot clear a plugin. Apply the SDK's
+  [presentation policy](docs/workflow.md#icons-and-presentation) and
+  [release gates](docs/product-acceptance.md#managed-release-gates). Require
+  an approved professional icon for every Jamie-owned managed plugin. Respect
+  third-party rights and branding. Only explicit preparation may create or
+  repair assets.
+- Foundry custody grants no approval or distribution rights. Install exact
+  SDK-checked versions through verified registry and host routes, initially
+  private Tessl. Never install managed copies directly from Foundry or
+  Agent-Skills. Preserve provider-managed exemptions only after verifying
+  OpenAI plugin or system-skill origin.
+- Before registry work, follow the [transition gates](docs/workflow.md#registry-transition).
+  Do not start an independent registry, catalogue or prototype until SDK
+  workflow completion and verified publication to Jamie's private Tessl
+  workspace. Require the further gates before switching primary registry
+  and Jamie's specific decision before any public release.
 - Keep source, validation, runtime, provider, distribution, and publication
   evidence in separate lanes. Local contract proof does not establish hosted,
   installed, or published behavior.
@@ -68,6 +65,14 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
 
 ## Working language and discovery
 
+- Start with [README.md](README.md) for setup and first use. Before changing
+  lifecycle decisions or operation ordering, read [ALGORITHM.md](ALGORITHM.md).
+- Check [LICENSE](LICENSE) before redistribution and [SECURITY.md](SECURITY.md)
+  before reporting a security issue or handling sensitive evidence.
+- For collaboration or conduct concerns, follow the
+  [shared conduct policy](https://github.com/jscraik/.github/blob/main/CODE_OF_CONDUCT.md).
+  Check [.gitignore](.gitignore) when adding generated files or local outputs.
+
 - Keep skill authoring contracts rigid and task-specific content flexible.
   Enforce applicable schemas, safe resource paths, candidate binding and
   evidence gates; do not impose one universal `SKILL.md` body template.
@@ -82,8 +87,9 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
   dependency boundaries, and architectural invariants when changing module
   responsibilities, dependencies, or a public workflow. A typo repair or local
   implementation fix does not by itself require an architecture read.
-- Read [`CODESTYLE.md`](CODESTYLE.md) before technical edits and
-  [`CONTRIBUTING.md`](CONTRIBUTING.md) before commit or pull-request work.
+- Follow [`CODESTYLE.md`](CODESTYLE.md) and its verification commands for the
+  affected scope. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before commit or
+  pull-request work.
 - Before public-contract changes or workflow migration, follow the acceptance
   and review procedure in [`CONTRIBUTING.md`](CONTRIBUTING.md#contract-acceptance-and-review)
   and the source-parity requirements in
@@ -95,10 +101,23 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
 - Keep this file limited to rules every task needs. Put reader-facing detail
   and examples in the linked documentation surfaces.
 
+## GitHub community defaults
+
+Use the shared conduct policy linked above. Review these exceptions when
+the SDK's submission checks or evidence requirements change.
+
+GitHub override: .github/PULL_REQUEST_TEMPLATE.md | The PR validator reads this file to check SDK impact fields and the readiness checklist.
+
+GitHub override: CONTRIBUTING.md | SDK contributors need schema compatibility tests and revision-bound readiness receipts before delivery.
+
+GitHub override: SECURITY.md | SDK reports must protect private package source, provider receipts and runtime state across validation boundaries.
+
+GitHub override: SUPPORT.md | SDK issue triage requires a redacted contract reproducer and separates SDK support from host and provider support.
+
 ## Development and validation
 
-- Use Python `3.12` and the pinned `uv` environment:
-  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen`.
+- Follow the [verification guide](CODESTYLE.md#verification-for-maintainers-and-agents)
+  for Python 3.12 development setup and the separate shared baseline.
 - Run the narrowest relevant check first. Schema changes require
   `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen python scripts/generate_schemas.py --check` for the
   generator-managed subset and this canonical focused route for the

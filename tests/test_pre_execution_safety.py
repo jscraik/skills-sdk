@@ -183,7 +183,7 @@ def test_direct_copied_checklist_model_is_revalidated(update: dict[str, object])
 @pytest.mark.parametrize("category", ["external_service", "bogus"])
 def test_noncanonical_serializers_cannot_replace_raw_evidence(boundary: str, category: str) -> None:
     request, evidence = _bound()
-    finding = _MaskedFinding.model_construct(**{**_synthetic_finding().model_dump(), "category": category})
+    finding = _MaskedFinding.model_construct(None, **{**_synthetic_finding().model_dump(), "category": category})
     payload = evidence.model_dump(mode="json")
     screening = payload["screening"]
     screening.update(status="needs_review", findings=[finding.public_shape()])

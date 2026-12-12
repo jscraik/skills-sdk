@@ -8,30 +8,36 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from matched_execution_fixtures import MatchedProvider
+from test_matched_calibration import DimensionJudge
 from test_matched_execution import _matched
 
 from skills_sdk.evaluation import (
+    DimensionalJudgeInput,
     MatchedCaseExecution,
     MatchedTrialAdapters,
     MatchedVariantExecution,
     execute_matched_lane,
 )
 from skills_sdk.evaluation.matched_admission import preflight_matched_lane
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.providers import ProviderAdapterComplete
 
 
 class ClosingProvider:
     """Model a transport whose cleanup permanently closes its session."""
 
     def __init__(self, delegate: object, *, cleanup_failure: bool = False) -> None:
+        assert isinstance(delegate, MatchedProvider)
         self.delegate = delegate
         self.descriptor, self.parameters = delegate.descriptor, delegate.parameters
         self.closed, self.calls, self.cleanups = False, 0, 0
         self.cleanup_failure = cleanup_failure
 
-    async def complete(self, request: object, payload: object) -> object:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
         assert not self.closed, "provider was reused after cleanup"
         self.calls += 1
-        return await self.delegate.complete(request, payload)
+        return await self.delegate.complete(request, input_payload)
 
     async def cleanup(self) -> None:
         self.closed = True
@@ -45,11 +51,12 @@ class ClosingJudge:
     """Model a judge session that must not receive calls after cleanup."""
 
     def __init__(self, delegate: object) -> None:
+        assert isinstance(delegate, DimensionJudge)
         self.delegate = delegate
         self.identity, self.parameters = delegate.identity, delegate.parameters
         self.closed, self.calls, self.cleanups = False, 0, 0
 
-    async def judge(self, inputs: object) -> object:
+    async def judge(self, inputs: DimensionalJudgeInput) -> object:
         assert not self.closed, "judge was reused after cleanup"
         self.calls += 1
         return await self.delegate.judge(inputs)
@@ -84,7 +91,8 @@ def test_every_trial_closes_its_own_provider_and_judge(tmp_path: Path) -> None:
         _assert_closed_once(trial.judge)
 
 
-def _assert_closed_once(adapter: ClosingProvider | ClosingJudge) -> None:
+def _assert_closed_once(adapter: object) -> None:
+    assert isinstance(adapter, (ClosingProvider, ClosingJudge))
     assert adapter.calls == adapter.cleanups == 1
     assert adapter.closed
 
@@ -111,19 +119,24 @@ def test_malformed_or_reused_schedule_rejects_without_host_access(tmp_path: Path
 
     broken = _forged_trial_batch(batch, mutation)
     result = asyncio.run(execute_matched_lane(plan, "local", calibrations, broken))
+    assert result.blocker is not None
     assert result.status == "blocked" and result.blocker.code == "invalid_matched_execution"
     assert result.provider_invocation_count == result.judge_invocation_count == 0 and not events
     assert preflight_matched_lane(plan, "local", calibrations, batch) is None
 
 
-class _HostTrap:
+class _HostTrap(ClosingProvider, ClosingJudge):
+    def __init__(self) -> None:
+        pass
+
     def __getattribute__(self, name: str) -> object:
         raise AssertionError(f"unexpected host access: {name}")
 
 
 def _forged_trial_batch(batch: tuple[MatchedCaseExecution, ...], mutation: str) -> tuple[MatchedCaseExecution, ...]:
     first = batch[0].baseline
-    extra = MatchedTrialAdapters(_HostTrap(), _HostTrap())
+    host = _HostTrap()
+    extra = MatchedTrialAdapters(host, _HostTrap())
     options = {
         "missing": (),
         "extra": (extra, extra),
@@ -131,7 +144,7 @@ def _forged_trial_batch(batch: tuple[MatchedCaseExecution, ...], mutation: str) 
         "mapping": ({"provider": _HostTrap(), "judge": _HostTrap()},),
         "trial": (MatchedTrialAdapters(first.provider, first.judge),),
         "case": (MatchedTrialAdapters(batch[-1].candidate.provider, _HostTrap()),),
-        "role": (MatchedTrialAdapters(extra.provider, extra.provider),),
+        "role": (MatchedTrialAdapters(host, host),),
     }
     changed = replace(first, additional_trials=options[mutation])
     return (replace(batch[0], baseline=changed), *batch[1:])
@@ -144,6 +157,7 @@ def test_cleanup_failure_stops_before_later_trial_and_fresh_schedule_recovers(tm
     later = ClosingProvider(first.additional_trials[0].provider)
     broken = _replace_trial_providers(batch, broken_provider, later)
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, broken))
+    assert receipt.blocker is not None
     assert receipt.status == "blocked" and receipt.blocker.code == "matched_execution_incomplete"
     assert receipt.provider_invocation_count == 1 and receipt.judge_invocation_count == 0 and not receipt.pairs
     assert broken_provider.calls == broken_provider.cleanups == 1
@@ -188,8 +202,8 @@ class _MutatingProvider(ClosingProvider):
         self.original = original
         self.supplied_pair: MatchedCaseExecution
 
-    async def complete(self, request: object, payload: object) -> object:
-        result = await super().complete(request, payload)
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
+        result = await super().complete(request, input_payload)
         first = self.supplied_pair.baseline
         if self.mutation == "empty":
             object.__setattr__(first, "additional_trials", ())
@@ -211,10 +225,11 @@ class _PendingProvider(ClosingProvider):
         super().__init__(delegate)
         self.entered = asyncio.Event()
 
-    async def complete(self, request: object, payload: object) -> object:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
         self.calls += 1
         self.entered.set()
         await asyncio.Event().wait()
+        raise AssertionError("pending provider unexpectedly resumed")
 
 
 async def _cancel_during_first_trial(plan: Any, calibrations: Any, batch: tuple[MatchedCaseExecution, ...]) -> None:
@@ -239,6 +254,7 @@ def test_malformed_cleanup_return_blocks_then_valid_adapters_recover(tmp_path: P
     adapter = _adapter_with_bad_cleanup(getattr(first, role), role, result)
     broken = replace(batch[0], baseline=replace(first, **{role: adapter}))
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, (broken, *batch[1:])))
+    assert receipt.blocker is not None
     assert receipt.status == "blocked" and receipt.blocker.code == "matched_execution_incomplete"
     assert receipt.provider_invocation_count == 1
     assert receipt.judge_invocation_count == (0 if role == "provider" else 1)
@@ -248,11 +264,12 @@ def test_malformed_cleanup_return_blocks_then_valid_adapters_recover(tmp_path: P
 
 
 def _adapter_with_bad_cleanup(delegate: object, role: str, result: object) -> ClosingProvider | ClosingJudge:
-    parent = ClosingProvider if role == "provider" else ClosingJudge
+    adapter = ClosingProvider(delegate) if role == "provider" else ClosingJudge(delegate)
+    cleanup = adapter.cleanup
 
-    class BadCleanup(parent):
-        async def cleanup(self) -> object:
-            await super().cleanup()
-            return result
+    async def bad_cleanup() -> object:
+        await cleanup()
+        return result
 
-    return BadCleanup(delegate)
+    object.__setattr__(adapter, "cleanup", bad_cleanup)
+    return adapter

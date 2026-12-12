@@ -219,7 +219,7 @@ def test_registry_blocker_rejects_nonportable_evidence_refs_in_model_and_schema(
     with pytest.raises(ValidationError, match="path must be relative"):
         RegistryPreparationBlocker.model_validate(blocker)
 
-    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(blocker))
+    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(dict(blocker)))
 
 
 def test_registry_blocker_rejects_duplicate_evidence_refs_in_model_and_schema() -> None:
@@ -233,7 +233,7 @@ def test_registry_blocker_rejects_duplicate_evidence_refs_in_model_and_schema() 
     with pytest.raises(ValidationError, match="evidence references must be unique"):
         RegistryPreparationBlocker.model_validate(blocker)
 
-    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(blocker))
+    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(dict(blocker)))
 
 
 @pytest.mark.parametrize("unsafe_text", _UNSAFE_PUBLIC_TEXTS)
@@ -247,7 +247,7 @@ def test_registry_blocker_rejects_unsafe_public_text_in_all_lanes(unsafe_text: s
     with pytest.raises(ValidationError, match="credential-shaped or machine-path"):
         RegistryPreparationBlocker.model_validate(blocker)
 
-    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(blocker))
+    _assert_schema_rejects("registry-preparation.v1", _blocked_payload(dict(blocker)))
 
 
 def test_public_registry_evidence_fields_reject_credential_shapes_in_all_lanes() -> None:
