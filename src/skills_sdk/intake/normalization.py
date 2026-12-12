@@ -29,7 +29,7 @@ from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
 from skills_sdk.validation import SkillValidationPolicy, validate_skill_package
 
-_IntakeContext = SkillPackageIntakeContext | SkillPackageIntakeContextV2
+_IntakeContext = SkillPackageIntakeContext | SkillPackageIntakeContextV2 | SkillPackageIntakeContextV3
 _IntakeReceipt = SkillPackageIntakeReceipt | SkillPackageIntakeReceiptV2
 _NormalizedSkill = NormalizedPackage | NormalizedPackageV2 | NormalizedPackageV3
 _IntakeSource = PackageSource | SavedReleasePackageSource | ArchivePackageSource

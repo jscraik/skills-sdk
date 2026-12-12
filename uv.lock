@@ -557,6 +557,7 @@ dependencies = [
     { name = "jsonschema", extra = ["format-nongpl"] },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -584,6 +585,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'images'", specifier = ">=13.0.0,<14" },
     { name = "pydantic", specifier = ">=2.11.0,<3" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
+    { name = "typing-extensions", specifier = ">=4.12,<5" },
 ]
 provides-extras = ["images"]
 

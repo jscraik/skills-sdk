@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import re
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Generic, Literal, Self
 
 from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
+from typing_extensions import TypeVar
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.models.inventory import (
@@ -248,22 +249,22 @@ class ArchiveSourceSnapshot(_ContractModel):
         return self
 
 
-_SourceSnapshot = SavedReleaseSnapshot | ArchiveSourceSnapshot
+_Snapshot = TypeVar("_Snapshot", SavedReleaseSnapshot, ArchiveSourceSnapshot, default=SavedReleaseSnapshot)
 
 
-class SavedReleaseProvenance(_ContractModel):
+class SavedReleaseProvenance(_ContractModel, Generic[_Snapshot]):
     """One selected child bound to its containing saved-release snapshot."""
 
     model_config = ConfigDict(revalidate_instances="always")
     schema_version: Annotated[_SavedReleaseProvenanceVersions, _literal_field("saved-release-provenance/v1")] = (
         "saved-release-provenance/v1"
     )
-    snapshot: Annotated[_SourceSnapshot, _model_field(SavedReleaseSnapshot)]
+    snapshot: Annotated[_Snapshot, _model_field(SavedReleaseSnapshot)]
     path: PortablePath
     candidate: PackageCandidateIdentity
 
     @model_validator(mode="after")
-    def child_matches_snapshot(self) -> SavedReleaseProvenance:
+    def child_matches_snapshot(self) -> Self:
         """Bind the canonical child path and revision to the containing snapshot."""
         if (
             self.path != f"skills/{self.candidate.package_id}"
@@ -273,30 +274,54 @@ class SavedReleaseProvenance(_ContractModel):
         return self
 
 
+class ArchiveSourceProvenance(SavedReleaseProvenance[ArchiveSourceSnapshot]):
+    """One child bound to a local archive snapshot, not a saved release."""
+
+    schema_version: Annotated[_SavedReleaseProvenanceVersions, _literal_field("archive-source-provenance/v1")] = (
+        "archive-source-provenance/v1"
+    )
+    snapshot: ArchiveSourceSnapshot
+
+
 _SavedReleasePackageSourceKinds = Literal[PackageSourceKind.ARCHIVE, PackageSourceKind.EXTERNAL]
 
 
-class SavedReleasePackageSource(_ContractModel):
+_Provenance = TypeVar("_Provenance", SavedReleaseProvenance, ArchiveSourceProvenance, default=SavedReleaseProvenance)
+
+
+class SavedReleasePackageSource(_ContractModel, Generic[_Provenance]):
     """Saved-source representation without a fabricated repository field."""
 
     schema_version: Annotated[_SavedReleasePackageSourceVersions, _literal_field("saved-release-package-source/v1")] = (
         "saved-release-package-source/v1"
     )
     package_id: PackageId
-    provenance: SavedReleaseProvenance
+    provenance: Annotated[_Provenance, _model_field(SavedReleaseProvenance)]
     source_kind: Annotated[_SavedReleasePackageSourceKinds, _literal_field(PackageSourceKind.EXTERNAL)] = (
         PackageSourceKind.EXTERNAL
     )
 
     @model_validator(mode="after")
-    def source_matches_child(self) -> SavedReleasePackageSource:
+    def source_matches_child(self) -> Self:
         """Retain the exact selected child rather than its whole-plugin digest."""
         if self.package_id != self.provenance.candidate.package_id:
             raise ValueError("saved source package must match its selected child")
         return self
 
 
-_NormalizedSource = PackageSource | SavedReleasePackageSource
+class ArchivePackageSource(SavedReleasePackageSource[ArchiveSourceProvenance]):
+    """Represent archive acquisition without repository or remote identifiers."""
+
+    schema_version: Annotated[_SavedReleasePackageSourceVersions, _literal_field("archive-package-source/v1")] = (
+        "archive-package-source/v1"
+    )
+    provenance: ArchiveSourceProvenance
+    source_kind: Annotated[_SavedReleasePackageSourceKinds, _literal_field(PackageSourceKind.ARCHIVE)] = (
+        PackageSourceKind.ARCHIVE
+    )
+
+
+_NormalizedSource = PackageSource | SavedReleasePackageSource | ArchivePackageSource
 
 
 class NormalizedPackage(_ContractModel):
@@ -328,27 +353,6 @@ class NormalizedPackageV2(NormalizedPackage):
         "normalized-package/v2"
     )
     source: Annotated[_NormalizedSource, _model_field(SavedReleasePackageSource)]
-
-
-class ArchiveSourceProvenance(SavedReleaseProvenance):
-    """One child bound to a local archive snapshot, not a saved release."""
-
-    schema_version: Annotated[_SavedReleaseProvenanceVersions, _literal_field("archive-source-provenance/v1")] = (
-        "archive-source-provenance/v1"
-    )
-    snapshot: Annotated[_SourceSnapshot, _model_field(ArchiveSourceSnapshot)]
-
-
-class ArchivePackageSource(SavedReleasePackageSource):
-    """Represent archive acquisition without repository or remote identifiers."""
-
-    schema_version: Annotated[_SavedReleasePackageSourceVersions, _literal_field("archive-package-source/v1")] = (
-        "archive-package-source/v1"
-    )
-    provenance: ArchiveSourceProvenance
-    source_kind: Annotated[_SavedReleasePackageSourceKinds, _literal_field(PackageSourceKind.ARCHIVE)] = (
-        PackageSourceKind.ARCHIVE
-    )
 
 
 class NormalizedPackageV3(NormalizedPackageV2):

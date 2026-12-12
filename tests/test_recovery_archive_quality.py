@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_type
 
 import pytest
 from pydantic import ValidationError
@@ -63,7 +63,7 @@ def _assert_archive_quality_result(result: PluginQualityResultV3) -> SkillPackag
     assert intake.schema_version == "skill-package-intake/v3"
     assert intake.source is not None and intake.source.source_kind == "archive"
     provenance = _fixture_instance(intake.source.provenance, ArchiveSourceProvenance)
-    snapshot = _fixture_instance(provenance.snapshot, ArchiveSourceSnapshot)
+    snapshot = _fixture_instance(assert_type(provenance.snapshot, ArchiveSourceSnapshot), ArchiveSourceSnapshot)
     assert snapshot.upstream_release is None
     assert intake.normalized_package is not None
     assert intake.normalized_package.schema_version == "normalized-package/v3"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_type
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -38,6 +38,11 @@ _SNAPSHOT_DEFECTS = {
     "credentials": ("locator", "https://user:fake@example.invalid/plugin"),
     "padding": ("release_id", " release-one "),
 }
+
+
+def _saved_release_id(provenance: SavedReleaseProvenance) -> str:
+    assert_type(provenance.snapshot, SavedReleaseSnapshot)
+    return provenance.snapshot.release_id
 
 
 def _saved_snapshot(request: dict[str, Any]) -> dict[str, Any]:
@@ -223,6 +228,13 @@ def test_saved_release_stale_source_blocks_at_actual_intake(tmp_path: Path) -> N
     restored = intake_skill_package(target.parent, context)
     assert restored.status == "normalized" and restored.blocker is None
     assert restored.candidate == context.source.candidate
+
+
+def test_saved_provenance_exposes_release_identity(tmp_path: Path) -> None:
+    _, request, _, _ = saved_request(tmp_path)
+    child = _child_records(request)[0]
+    context = SkillPackageIntakeContextV2.model_validate(_child_intake(child))
+    assert _saved_release_id(context.source) == "release-one"
 
 
 def test_saved_provenance_rejects_sibling_path_at_every_semantic_boundary(tmp_path: Path) -> None:

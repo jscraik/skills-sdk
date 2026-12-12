@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import Annotated, Literal, cast
+from typing import Annotated, Generic, Literal, cast
 
 from pydantic import ConfigDict, Field, JsonValue, field_validator, model_validator
+from typing_extensions import TypeVar
 
 from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.core.paths import require_portable_relative_path
@@ -212,14 +213,19 @@ class SkillPackageIntakeContext(_ContractModel):
         return value
 
 
-class SkillPackageIntakeContextV2(_ContractModel):
+_IntakeProvenance = TypeVar(
+    "_IntakeProvenance", SavedReleaseProvenance, ArchiveSourceProvenance, default=SavedReleaseProvenance
+)
+
+
+class SkillPackageIntakeContextV2(_ContractModel, Generic[_IntakeProvenance]):
     """Supplied saved-release provenance without a repository-shaped substitute."""
 
     model_config = ConfigDict(revalidate_instances="always")
     schema_version: Annotated[
         _SkillPackageIntakeContextV2Versions, _literal_field("skill-package-intake-context/v2")
     ] = "skill-package-intake-context/v2"
-    source: SavedReleaseProvenance
+    source: Annotated[_IntakeProvenance, _model_field(SavedReleaseProvenance)]
     owner: PackageOwner = Field(json_schema_extra=_OWNER_PUBLIC_SCHEMA)
     checks: IntakeChecks
 
@@ -247,8 +253,17 @@ class SkillPackageIntakeContextV2(_ContractModel):
         return self.source.candidate.source_revision
 
 
-_ReceiptContext = SkillPackageIntakeContext | SkillPackageIntakeContextV2
-_ReceiptSource = PackageSource | SavedReleasePackageSource | None
+class SkillPackageIntakeContextV3(SkillPackageIntakeContextV2[ArchiveSourceProvenance]):
+    """Local recovery archive with no claimed upstream release metadata."""
+
+    schema_version: Annotated[
+        _SkillPackageIntakeContextV2Versions, _literal_field("skill-package-intake-context/v3")
+    ] = "skill-package-intake-context/v3"
+    source: ArchiveSourceProvenance
+
+
+_ReceiptContext = SkillPackageIntakeContext | SkillPackageIntakeContextV2 | SkillPackageIntakeContextV3
+_ReceiptSource = PackageSource | SavedReleasePackageSource | ArchivePackageSource | None
 
 
 class SkillPackageIntakeReceipt(_ContractModel):
@@ -450,15 +465,6 @@ class SkillPackageIntakeReceiptV2(SkillPackageIntakeReceipt):
         retained = cast(SkillPackageIntakeContextV2, self.context).source
         if self.source.provenance != retained or self.candidate != retained.candidate:
             raise ValueError("saved intake source must match the selected child and context")
-
-
-class SkillPackageIntakeContextV3(SkillPackageIntakeContextV2):
-    """Local recovery archive with no claimed upstream release metadata."""
-
-    schema_version: Annotated[
-        _SkillPackageIntakeContextV2Versions, _literal_field("skill-package-intake-context/v3")
-    ] = "skill-package-intake-context/v3"
-    source: ArchiveSourceProvenance
 
 
 class SkillPackageIntakeReceiptV3(SkillPackageIntakeReceiptV2):

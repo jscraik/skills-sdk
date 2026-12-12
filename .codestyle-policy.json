@@ -392,8 +392,8 @@
           "CODESTYLE.md": "e4e9f59491401c7928ed97fcaaed7e3f252b90f814e85aa11d13a4dbe56cb882",
           ".python-version": "a05e0074505ce29f25abf3aebe4f7218d28e98411822f199e3272740be4e363c",
           ".mise.toml": "f0e8a15f22a3772459aa0fe210daa3a0920e47dd5816d3ace4d3d9bd7f80cea5",
-          "pyproject.toml": "046a6fb83a1657080392e386036f3d7c8b186ba5f8dbb9af2c4a3117cb040f24",
-          "uv.lock": "2949dceb5bcd7478a50f62de8d61f3579fbc38b8020aa35738bb2633cafdf02a",
+          "pyproject.toml": "fc74d4d65d3f8e4731f988ea40a0b009bad51dfd9b423dc4c13c09bf03eff158",
+          "uv.lock": "aff9d425c3d2b0f89fa2007b372c4c3a8dc46567eee144f4002c177fd25c6c72",
           ".pre-commit-config.yaml": "7b6afcac9c3f68f99228a57b5659059762324e6a05145ae815a37734c69f1aed",
           ".vale.ini": "8451cc34240d2012197934cf9b72db012645f9734c12959a23b8fcbe5f854f10",
           ".vale/styles/SkillsSDK/BritishEnglish.yml": "214e2c3d41cbb682217784c70148c05f8e68b7ab07161f4834b3976543dd6756",
@@ -411,7 +411,7 @@
         "requirements": ["python.environment", "python.runtime", "python.format", "python.lint", "python.types", "python.tests", "python.audit", "shared.revision", "shared.hooks", "shared.prose", "shared.secrets_worktree", "shared.secrets_history"],
         "control": "reject",
         "repair": "repair",
-        "binding_sha256": "5c03e09b13d13b60408fc2013184b980592a31d8c4015be0a5bfa69492477ef8"
+        "binding_sha256": "fdf1450acb7bdd0429cb30893b2f86ce50b7a5a56002074273b9f85762371d93"
       }
     ]
   }
