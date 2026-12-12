@@ -3,21 +3,27 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal, cast
 
 import pytest
-from test_matched_plugin_context import _plugin, _prepared
+from test_matched_plugin_context import _json_object, _plugin, _plugin_payload, _prepared
 
 from skills_sdk import evaluation
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation import prepare_matched_plugin_context
+from skills_sdk.models.package import PackageCandidateIdentity
+from skills_sdk.providers import JsonValue
+
+type _Pair = tuple[evaluation.SelectedCaseDefinition, evaluation.PluginExecutionContext]
+type _Variant = Literal["baseline", "candidate"]
 
 _OLD = ("references/documentation-quality.md",)
 _NEW = ("references/runbook-review.md",)
 _SPLIT = ("references/a.md", "references/b.md")
 
 
-def _variant(directory: Path, paths: tuple[str, ...]) -> tuple:
+def _variant(directory: Path, paths: tuple[str, ...]) -> _Pair:
     directory.mkdir()
     root = _plugin(directory)
     for path in paths:
@@ -26,15 +32,28 @@ def _variant(directory: Path, paths: tuple[str, ...]) -> tuple:
     return definition, replace(context, reference_paths=paths)
 
 
-def _probe(pair: tuple, name: str) -> object:
+def _candidate(context: evaluation.PluginExecutionContext) -> PackageCandidateIdentity:
+    candidate = context.validation.candidate
+    assert candidate is not None
+    return candidate
+
+
+def _documents(payload: JsonValue) -> list[JsonValue]:
+    """Return the original list so mutations reach the input under test."""
+    documents = _plugin_payload(payload)["documents"]
+    assert isinstance(documents, list)
+    return documents
+
+
+def _probe(pair: _Pair, name: _Variant) -> evaluation.PluginDeliveryProbe:
     definition, context = pair
     return evaluation.prepare_plugin_delivery_probe(
-        definition, context, variant=name, expected_candidate=context.validation.candidate
+        definition, context, variant=name, expected_candidate=_candidate(context)
     )
 
 
 @pytest.mark.parametrize(("left", "right"), [(_OLD, _NEW), (_OLD, _SPLIT), (_SPLIT, _NEW)])
-def test_independent_delivery(tmp_path: Path, left: tuple, right: tuple) -> None:
+def test_independent_delivery(tmp_path: Path, left: tuple[str, ...], right: tuple[str, ...]) -> None:
     baseline = _variant(tmp_path / "before", left)
     candidate = _variant(tmp_path / "after", right)
     first = _probe(baseline, "baseline")
@@ -49,7 +68,9 @@ def test_independent_delivery(tmp_path: Path, left: tuple, right: tuple) -> None
     _assert_delivery_binding(first, second, payload, baseline)
 
 
-def _assert_delivery_binding(first: object, second: object, payload: object, baseline: tuple) -> None:
+def _assert_delivery_binding(
+    first: evaluation.PluginDeliveryProbe, second: evaluation.PluginDeliveryProbe, payload: JsonValue, baseline: _Pair
+) -> None:
     with pytest.raises(ContractError, match="delivery"):
         first.verify_input("candidate", payload)
     second.verify_input("candidate", payload)
@@ -62,7 +83,7 @@ def _assert_delivery_binding(first: object, second: object, payload: object, bas
     "paths",
     [_NEW, ("../x.md",), ("references//shared.md",), ("references/hidden-evals.md",), _SPLIT[::-1], _OLD * 2, ()],
 )
-def test_wrong_variant_or_unsafe_selection(tmp_path: Path, paths: tuple) -> None:
+def test_wrong_variant_or_unsafe_selection(tmp_path: Path, paths: tuple[str, ...]) -> None:
     definition, context = _variant(tmp_path / "before", _OLD)
     with pytest.raises(ContractError):
         _probe((definition, replace(context, reference_paths=paths)), "baseline")
@@ -73,7 +94,7 @@ def test_swapped_identity_and_changed_capture(tmp_path: Path) -> None:
     definition, context = _variant(tmp_path / "after", _NEW)
     with pytest.raises(ContractError, match="delivery"):
         evaluation.prepare_plugin_delivery_probe(
-            definition, context, variant="baseline", expected_candidate=baseline.validation.candidate
+            definition, context, variant="baseline", expected_candidate=_candidate(baseline)
         )
     frozen = _probe((definition, context), "candidate")
     (context.root / _NEW[0]).write_text("changed", encoding="utf-8")
@@ -109,7 +130,8 @@ def test_variant_label_is_checked_even_for_identical_bytes(tmp_path: Path) -> No
 def test_unknown_variant_cannot_default_to_candidate(tmp_path: Path, variant: object) -> None:
     pair = _variant(tmp_path / "before", _OLD)
     with pytest.raises(ContractError, match="delivery"):
-        _probe(pair, variant)
+        # Deliberately cross the typed boundary to test rejection of invalid runtime labels.
+        _probe(pair, cast(_Variant, variant))
 
 
 def test_hidden_material_is_absent_even_when_present_in_capture(tmp_path: Path) -> None:
@@ -120,7 +142,7 @@ def test_hidden_material_is_absent_even_when_present_in_capture(tmp_path: Path) 
     assert "Bound evidence." not in str(payload)
     assert "Guidance for" not in repr(probe)
     assert "hidden-evals" not in repr(probe)
-    payload["plugin_context"]["documents"].append({"text": "secret label"})
+    _documents(payload).append({"text": "secret label"})
     with pytest.raises(ContractError, match="delivery"):
         probe.verify_input("baseline", payload)
 
@@ -130,7 +152,7 @@ def test_modified_observed_document_is_rejected(tmp_path: Path, field: str) -> N
     pair = _variant(tmp_path / "after", _NEW)
     probe = _probe(pair, "candidate")
     observed = prepare_matched_plugin_context(*pair)
-    observed["plugin_context"]["documents"][-1][field] = "changed"
+    _json_object(_documents(observed)[-1])[field] = "changed"
     with pytest.raises(ContractError, match="delivery"):
         probe.verify_input("candidate", observed)
 
@@ -146,6 +168,6 @@ def test_reordered_documents_break_the_input_binding(tmp_path: Path) -> None:
     pair = _variant(tmp_path / "after", _SPLIT)
     probe = _probe(pair, "candidate")
     payload = prepare_matched_plugin_context(*pair)
-    payload["plugin_context"]["documents"].reverse()
+    _documents(payload).reverse()
     with pytest.raises(ContractError, match="delivery"):
         probe.verify_input("candidate", payload)
