@@ -171,6 +171,7 @@ if __name__ == "__main__":
     if operation == "--prepare":
         prepare(Path(directory))
     elif operation == "--check":
-        check(Path(directory))
+        # Match prepare's physical fixture root when the host aliases its temporary directory.
+        check(Path(directory).resolve(strict=True))
     else:
         raise SystemExit("expected --prepare or --check")
