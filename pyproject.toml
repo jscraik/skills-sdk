@@ -1,5 +1,5 @@
 [build-system]
-requires = ["uv_build==0.13.13"]
+requires = ["uv_build==0.13.15"]
 build-backend = "uv_build"
 
 [project]
@@ -26,10 +26,10 @@ dev = [
   "markdown-it-py==4.3.0",
   "mypy==2.4.1",
   "pytest==9.2.0",
-  "pytest-xdist==3.8.0",
-  "ruff==0.17.6",
+  "pytest-xdist==3.9.0",
+  "ruff==0.17.7",
   "types-jsonschema==4.26.0.20261006",
-  "types-pyyaml==6.0.12.20261122",
+  "types-pyyaml==6.0.12.20261206",
 ]
 readiness-integration = ["markdown-it-py==4.3.0"]
 

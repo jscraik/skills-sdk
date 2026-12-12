@@ -6,8 +6,9 @@ cd "$repo_root"
 export MISE_TRUSTED_CONFIG_PATHS="$repo_root/.mise.toml"
 export MISE_CEILING_PATHS="$repo_root/.."
 
-mise exec -- uv run --frozen ruff format --check .
-mise exec -- uv run --frozen ruff check .
+mise exec -- uv run --frozen ruff format --check --no-cache .
+mise exec -- uv run --frozen ruff check --no-cache .
+mise exec -- uv run --frozen ruff check --no-cache --preview --select RUF055 .
 mise exec -- uv run --frozen mypy
 mise exec -- uv run --frozen python scripts/check_repository_standards.py
 prose_files=()

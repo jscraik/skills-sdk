@@ -67,6 +67,7 @@ def test_docs_results_upload_in_the_producing_job_and_downstream_tools_are_skipp
         "bash scripts/circleci_pr_contract.sh",
         "mise install python uv ruff vale",
         "bash scripts/validate-repository.sh quality",
+        "bash scripts/validate-repository.sh baseline",
     ],
 )
 def test_required_commands_must_precede_shell_termination(terminator: str, required: str) -> None:
@@ -248,8 +249,10 @@ def test_circleci_contract_rejects_missing_trust_proof_and_bad_order(
     [
         "mise exec -- uv sync",
         "mise exec -- uv sync --upgrade",
-        "echo 'mise exec -- uv sync --frozen'",
-        "exit 0\nmise exec -- uv sync --frozen",
+        "mise exec -- uv sync --frozen",
+        "mise exec -- uv sync --locked",
+        "echo 'mise exec -- uv sync --locked --extra images'",
+        "exit 0\nmise exec -- uv sync --locked --extra images",
     ],
 )
 def test_ci_supply_chain_requires_reachable_lock_sync(command: str) -> None:
@@ -257,7 +260,9 @@ def test_ci_supply_chain_requires_reachable_lock_sync(command: str) -> None:
     steps = config["jobs"]["prepare"]["steps"]
     index = _named_run_index(steps, "Install pinned repository tools")
     install = dict(steps[index]["run"])
-    locked_sync = "env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --frozen"
+    locked_sync = (
+        "env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --locked --extra images"
+    )
     assert locked_sync in install["command"]
     install["command"] = install["command"].replace(locked_sync, command)
     steps[index] = {"run": install}

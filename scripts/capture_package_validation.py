@@ -12,6 +12,13 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
+def _cleanup(temporary: Path) -> None:
+    try:
+        temporary.unlink()
+    except OSError:
+        print("skills-sdk validation diagnostic temporary file could not be removed", file=sys.stderr)
+
+
 def _persist_failure(destination: Path, status: int) -> None:
     event = {
         "operation": "validate",
@@ -25,7 +32,7 @@ def _persist_failure(destination: Path, status: int) -> None:
             pending.close()
             os.link(temporary, destination)
         finally:
-            temporary.unlink()
+            _cleanup(temporary)
 
 
 def _capture_failure(root: Path, log: Path, status: int) -> None:
@@ -50,10 +57,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _validate_package(root: Path, revision: str, log: Path) -> int:
     command = [sys.executable, "-m", "skills_sdk.cli.main"]
     arguments = ["validate", str(root.absolute()), "--source-revision", revision, "--json", "--robot"]
-    result = subprocess.run([*command, *arguments], check=False)
-    if result.returncode:
-        _capture_failure(root, log, result.returncode)
-    return result.returncode
+    try:
+        status = subprocess.run([*command, *arguments], check=False).returncode
+    except OSError:
+        print("skills-sdk validation could not start", file=sys.stderr)
+        status = 1
+    if status:
+        _capture_failure(root, log, status)
+    return status
 
 
 if __name__ == "__main__":

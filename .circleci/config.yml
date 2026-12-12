@@ -94,7 +94,7 @@ jobs:
             export MISE_CEILING_PATHS="$PWD/.."
             export MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml"
             env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise install python uv ruff vale
-            env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --frozen
+            env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --locked --extra images
             printf 'export MISE_CEILING_PATHS=%q\nexport MISE_TRUSTED_CONFIG_PATHS=%q\n' "$MISE_CEILING_PATHS" "$MISE_TRUSTED_CONFIG_PATHS" >> "$BASH_ENV"
       - when:
           condition:
@@ -109,6 +109,9 @@ jobs:
       - run:
           name: Quality and schema checks
           command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh quality
+      - run:
+          name: Shared Python baseline
+          command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh baseline
       - run:
           name: Documentation-dependent contract tests
           command: |

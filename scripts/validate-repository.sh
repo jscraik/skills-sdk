@@ -7,8 +7,8 @@ export MISE_TRUSTED_CONFIG_PATHS="$repo_root/.mise.toml"
 export MISE_CEILING_PATHS="$repo_root/.."
 
 phase="${1:-all}"
-if [[ $# -gt 1 || ! "$phase" =~ ^(all|quality|docs-tests|tests|build|installed|diff)$ ]]; then
-  echo "usage: bash scripts/validate-repository.sh [all|quality|docs-tests|tests|build|installed|diff]" >&2
+if [[ $# -gt 1 || ! "$phase" =~ ^(all|quality|baseline|docs-tests|tests|build|installed|diff)$ ]]; then
+  echo "usage: bash scripts/validate-repository.sh [all|quality|baseline|docs-tests|tests|build|installed|diff]" >&2
   exit 2
 fi
 
@@ -22,8 +22,21 @@ run_timed() {
   return "$result"
 }
 
+if [[ "$phase" == all || "$phase" == quality || "$phase" == baseline ]]; then
+  unset UV_PROJECT_ENVIRONMENT
+  run_timed locked-sync mise exec -- uv sync --locked --extra images
+  run_timed interpreter mise exec -- uv run --frozen --extra images python -c '
+import platform
+import sys
+actual = (platform.python_implementation(), platform.python_version())
+if actual != ("CPython", "3.12.16"):
+    sys.exit(f"Expected CPython 3.12.16, got {actual}")
+print(*actual)'
+fi
 if [[ "$phase" == all || "$phase" == quality ]]; then
-  run_timed hooks mise exec -- prek run --all-files
+  run_timed revision git rev-parse --verify HEAD
+  # The separately timed codestyle step runs the same script as sdk-codestyle.
+  run_timed hooks mise exec -- prek run --all-files staged-whitespace skills-sdk-python
   run_timed schemas mise exec -- uv run --frozen python scripts/generate_schemas.py --check
   run_timed codestyle bash scripts/validate-codestyle.sh
   run_timed secrets-worktree mise exec -- gitleaks dir --config .gitleaks.toml \
@@ -35,6 +48,14 @@ if [[ "$phase" == all || "$phase" == quality ]]; then
   run_timed secrets-history mise exec -- gitleaks git --config .gitleaks.toml \
     --no-banner --redact=100 --log-level error --exit-code 23 --log-opts=HEAD .
   run_timed diagnostic-contract mise exec -- uv run --frozen pytest tests/test_package_validation_capture.py
+fi
+if [[ "$phase" == all || "$phase" == baseline ]]; then
+  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python .venv
+  run_timed collection mise exec -- uv run --frozen --extra images pytest --collect-only -q
+  run_timed baseline-tests mise exec -- uv run --frozen --extra images pytest -q \
+    tests/test_python_shape.py tests/test_ci_supply_chain.py
+  run_timed dependency-audit mise exec -- uv tool run pip-audit@2.10.1 \
+    --cache-dir .tmp/pip-audit --path .venv/lib/python3.12/site-packages
 fi
 if [[ "$phase" == docs-tests ]]; then
   run_timed docs-tests mise exec -- uv run --frozen pytest \

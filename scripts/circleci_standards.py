@@ -10,12 +10,16 @@ from typing import Any
 _CONTROLS = {"if", "then", "elif", "else", "fi", "for", "while", "until", "case", "esac", "select", "function"}
 _CONTROL_TOKENS = {";", "&&", "||", "&", "(", ")", "()", "{", "}", "<", "<<", "<<<"}
 _GUARDED_PHASES = {"docs-tests", "tests", "build", "installed"}
-_PHASES = ("quality", "docs-tests", "tests", "build", "installed", "diff")
+_PHASES = ("quality", "baseline", "docs-tests", "tests", "build", "installed", "diff")
 _COMMAND_PREFIX = "bash scripts/validate-repository.sh "
 _TOOLING_INSTALL = "mise install python uv ruff vale"
 _MISE_ARCHIVE = "/".join(("", "tmp", "mise.tar.gz"))
 _MISE_CHECKSUM = "64d5f34aeb7a4e0e327dc1c9be66cd8162e14899a47b11901154a100285a3d61"
-_TOOLING = (_TOOLING_INSTALL, f'echo "{_MISE_CHECKSUM}  {_MISE_ARCHIVE}" | sha256sum -c -', "uv sync --frozen")
+_TOOLING = (
+    _TOOLING_INSTALL,
+    f'echo "{_MISE_CHECKSUM}  {_MISE_ARCHIVE}" | sha256sum -c -',
+    "uv sync --locked --extra images",
+)
 _ENVIRONMENT = ("env", "-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GITHUB_PERSONAL_ACCESS_TOKEN")
 _MISE = ("mise", "exec", "--")
 _PREFIXES = ((), _MISE, _ENVIRONMENT, (*_ENVIRONMENT, *_MISE))

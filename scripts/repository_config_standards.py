@@ -17,14 +17,14 @@ from scripts.repository_python_standards import Finding, _iter_files, _relative
 
 REQUIRED_IGNORES = (".venv/", ".pytest_cache/", ".ruff_cache/", "__pycache__/", "dist/", "build/")
 PINNED_TOOLS = {
-    "uv": "0.13.13",
-    "ruff": "0.17.6",
+    "uv": "0.13.15",
+    "ruff": "0.17.7",
     "pytest": "9.2.0",
-    "pytest_xdist": "3.8.0",
+    "pytest_xdist": "3.9.0",
     "mypy": "2.4.1",
     "types_jsonschema": "4.26.0.20261006",
-    "types_pyyaml": "6.0.12.20261122",
-    "uv_build": "0.13.13",
+    "types_pyyaml": "6.0.12.20261206",
+    "uv_build": "0.13.15",
     "vale": "3.29.0",
 }
 MISE_ACTION = "jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c"
@@ -107,9 +107,9 @@ def _tool_pin_findings(pyproject: dict[str, Any], mise: dict[str, Any], lock: di
     findings: list[Finding] = []
     if mise["tools"].get("ruff") != observed["ruff"]:
         findings.append(Finding(".mise.toml", 1, "tool-pin", "Ruff must match the exact project dependency"))
-    if mise["tools"].get("python") != "3.12" or pyproject["project"]["requires-python"] != ">=3.12,<3.13":
+    if mise["tools"].get("python") != "3.12.16" or pyproject["project"]["requires-python"] != ">=3.12,<3.13":
         findings.append(
-            Finding("pyproject.toml", 1, "python-version", "Python 3.12 must be exact at repository boundaries")
+            Finding(".mise.toml", 1, "python-version", "Pin Python 3.12.16 for development and support 3.12 in the SDK")
         )
     findings.extend(_version_findings(observed, lock))
     return findings

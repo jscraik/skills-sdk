@@ -1,0 +1,418 @@
+{
+  "schema_version": 2,
+  "sources": [
+    {
+      "path": "src",
+      "language": "python"
+    },
+    {
+      "path": "tests",
+      "language": "python"
+    },
+    {
+      "path": "scripts",
+      "language": "python"
+    },
+    {
+      "path": ".github/scripts",
+      "language": "python"
+    },
+    {
+      "path": "examples",
+      "language": "python"
+    }
+  ],
+  "limits": {
+    "function_lines": 15,
+    "nesting": 3,
+    "complexity": 5,
+    "file_lines": 500
+  },
+  "instructions": {
+    "scopes": ["docs", "scripts", "src/skills_sdk"]
+  },
+  "exceptions": [],
+  "gates": [
+    {
+      "id": "run-quality",
+      "argv": ["bash", "scripts/validate-repository.sh", "quality"],
+      "kind": "entrypoint",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "run-baseline",
+      "argv": ["bash", "scripts/validate-repository.sh", "baseline"],
+      "kind": "entrypoint",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "run-tests",
+      "argv": ["bash", "scripts/validate-repository.sh", "tests"],
+      "kind": "entrypoint",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-uv",
+      "argv": ["bash", "scripts/foundation-tools.sh", "uv"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "uv 0.13.15"
+    },
+    {
+      "id": "python.environment",
+      "argv": ["uv", "sync", "--locked", "--extra", "images"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-python",
+      "argv": [".venv/bin/python", "--version"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "Python 3.12.16"
+    },
+    {
+      "id": "python.runtime",
+      "argv": [".venv/bin/python", "--version"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-ruff",
+      "argv": [".venv/bin/ruff", "--version"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "ruff 0.17.7"
+    },
+    {
+      "id": "python.format",
+      "argv": [".venv/bin/ruff", "format", "--check", "--no-cache", "."],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "python.lint",
+      "argv": [".venv/bin/ruff", "check", "--no-cache", "."],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-ty",
+      "argv": ["bash", "scripts/foundation-tools.sh", "ty"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "ty 1.4.0"
+    },
+    {
+      "id": "python.types",
+      "argv": ["bash", "scripts/foundation-tools.sh", "types"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-pytest",
+      "argv": [".venv/bin/pytest", "--version"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "pytest 9.2.0"
+    },
+    {
+      "id": "python.tests",
+      "argv": [".venv/bin/pytest", "-n", "4", "--dist", "load"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-pip-audit",
+      "argv": ["bash", "scripts/foundation-tools.sh", "pip-audit"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "pip-audit 2.10.1"
+    },
+    {
+      "id": "python.audit",
+      "argv": ["bash", "scripts/foundation-tools.sh", "audit"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-git",
+      "argv": ["bash", "scripts/foundation-tools.sh", "git"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"]
+    },
+    {
+      "id": "shared.revision",
+      "argv": ["git", "rev-parse", "--verify", "HEAD"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-prek",
+      "argv": ["bash", "scripts/foundation-tools.sh", "prek"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "prek 0.6.1"
+    },
+    {
+      "id": "shared.hooks",
+      "argv": ["prek", "run", "--all-files"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-vale",
+      "argv": ["vale", "--version"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "vale version 3.29.0"
+    },
+    {
+      "id": "shared.prose",
+      "argv": ["bash", "scripts/validate-codestyle.sh"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "probe-gitleaks",
+      "argv": ["gitleaks", "--version"],
+      "kind": "probe",
+      "timeout_seconds": 30,
+      "covers": ["python"],
+      "expect_output": "gitleaks version 8.30.1"
+    },
+    {
+      "id": "shared.secrets_worktree",
+      "argv": ["gitleaks", "dir", "--config", ".gitleaks.toml", "--no-banner", "--redact=100", "--log-level", "error", "--exit-code", "23", "."],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "shared.secrets_history",
+      "argv": ["gitleaks", "git", "--config", ".gitleaks.toml", "--no-banner", "--redact=100", "--log-level", "error", "--exit-code", "23", "--log-opts=HEAD", "."],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    },
+    {
+      "id": "reject",
+      "argv": ["bash", "scripts/foundation-control.sh", "reject"],
+      "kind": "control",
+      "timeout_seconds": 120,
+      "covers": ["python"],
+      "expect_exit": 17,
+      "expect_output": "SDK phase checks observed status 17"
+    },
+    {
+      "id": "repair",
+      "argv": ["bash", "scripts/foundation-control.sh", "repair"],
+      "kind": "check",
+      "timeout_seconds": 120,
+      "covers": ["python"]
+    }
+  ],
+  "foundation": {
+    "project_kind": "existing",
+    "profiles": ["python"],
+    "scope": {
+      "kind": "selected",
+      "paths": ["src", "tests", "scripts", ".github/scripts", "examples"]
+    },
+    "requirements": [
+      {
+        "id": "python.environment",
+        "tool": "uv",
+        "check": "python.environment",
+        "probe": "probe-uv",
+        "config": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "scope": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "python.runtime",
+        "tool": "python",
+        "check": "python.runtime",
+        "probe": "probe-python",
+        "config": [".mise.toml", ".python-version"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "python.format",
+        "tool": "ruff",
+        "check": "python.format",
+        "probe": "probe-ruff",
+        "config": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "python.lint",
+        "tool": "ruff",
+        "check": "python.lint",
+        "probe": "probe-ruff",
+        "config": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "python.types",
+        "tool": "ty",
+        "check": "python.types",
+        "probe": "probe-ty",
+        "config": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "baseline",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "python.tests",
+        "tool": "pytest",
+        "check": "python.tests",
+        "probe": "probe-pytest",
+        "config": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "scope": ["tests"],
+        "entrypoint": "tests",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "python.audit",
+        "tool": "pip-audit",
+        "check": "python.audit",
+        "probe": "probe-pip-audit",
+        "config": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "scope": [".mise.toml", "pyproject.toml", "uv.lock"],
+        "entrypoint": "baseline",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "shared.revision",
+        "tool": "git",
+        "check": "shared.revision",
+        "probe": "probe-git",
+        "config": ["scripts/validate-repository.sh"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "shared.hooks",
+        "tool": "prek",
+        "check": "shared.hooks",
+        "probe": "probe-prek",
+        "config": [".pre-commit-config.yaml", "scripts/check-python-hook.sh", "scripts/validate-codestyle.sh", ".mise.toml"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "shared.prose",
+        "tool": "vale",
+        "check": "shared.prose",
+        "probe": "probe-vale",
+        "config": [".vale.ini", ".vale/styles/SkillsSDK/BritishEnglish.yml", ".vale/styles/SkillsSDK/ClaimsBoundary.yml", ".vale/styles/SkillsSDK/ProductName.yml", ".vale/styles/config/vocabularies/SkillsSDK/accept.txt", ".vale/styles/config/vocabularies/SkillsSDK/reject.txt"],
+        "scope": ["docs", "README.md", "CODESTYLE.md", "AGENTS.md", "CONTRIBUTING.md", "src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "shared.secrets_worktree",
+        "tool": "gitleaks",
+        "check": "shared.secrets_worktree",
+        "probe": "probe-gitleaks",
+        "config": [".gitleaks.toml", ".mise.toml"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      },
+      {
+        "id": "shared.secrets_history",
+        "tool": "gitleaks",
+        "check": "shared.secrets_history",
+        "probe": "probe-gitleaks",
+        "config": [".gitleaks.toml", ".mise.toml"],
+        "scope": ["src", "tests", "scripts", ".github/scripts", "examples"],
+        "entrypoint": "quality",
+        "decision": "sdk-phases"
+      }
+    ],
+    "entrypoints": [
+      {
+        "id": "quality",
+        "gate": "run-quality",
+        "path": "scripts/validate-repository.sh"
+      },
+      {
+        "id": "baseline",
+        "gate": "run-baseline",
+        "path": "scripts/validate-repository.sh"
+      },
+      {
+        "id": "tests",
+        "gate": "run-tests",
+        "path": "scripts/validate-repository.sh"
+      }
+    ],
+    "decisions": [
+      {
+        "id": "sdk-phases",
+        "kind": "binding",
+        "owner": "Codex SDK integration review",
+        "reason": "The SDK phase wrappers propagate each selected tool failure and require success on recovery. Native checks remain separate.",
+        "reference": "CODESTYLE.md",
+        "expires": "2027-03-12",
+        "files": {
+          "CODESTYLE.md": "e4e9f59491401c7928ed97fcaaed7e3f252b90f814e85aa11d13a4dbe56cb882",
+          ".python-version": "a05e0074505ce29f25abf3aebe4f7218d28e98411822f199e3272740be4e363c",
+          ".mise.toml": "f0e8a15f22a3772459aa0fe210daa3a0920e47dd5816d3ace4d3d9bd7f80cea5",
+          "pyproject.toml": "046a6fb83a1657080392e386036f3d7c8b186ba5f8dbb9af2c4a3117cb040f24",
+          "uv.lock": "2949dceb5bcd7478a50f62de8d61f3579fbc38b8020aa35738bb2633cafdf02a",
+          ".pre-commit-config.yaml": "7b6afcac9c3f68f99228a57b5659059762324e6a05145ae815a37734c69f1aed",
+          ".vale.ini": "8451cc34240d2012197934cf9b72db012645f9734c12959a23b8fcbe5f854f10",
+          ".vale/styles/SkillsSDK/BritishEnglish.yml": "214e2c3d41cbb682217784c70148c05f8e68b7ab07161f4834b3976543dd6756",
+          ".vale/styles/SkillsSDK/ClaimsBoundary.yml": "518be813036f1d01341cb53c325f5eb8471aac71f4ed424da394cfa23470a02c",
+          ".vale/styles/SkillsSDK/ProductName.yml": "484d4af66ade9ccc1a5c5b02cda363cc081b17d34561ad1a0c0191ec48664169",
+          ".vale/styles/config/vocabularies/SkillsSDK/accept.txt": "ffdad3b50465e467a83fe34f427d2b04e7273d20cb4121abfc1480579140eb42",
+          ".vale/styles/config/vocabularies/SkillsSDK/reject.txt": "9642658d6d8c801b0787f18ef131e05b596dc24d5baa20aab19a1da90618a918",
+          ".gitleaks.toml": "77fd77813b145e08f44498a5c649d48319e449f0e8d1b9dbf777cbff969d73b1",
+          "scripts/validate-repository.sh": "2985b5a333235b5204347e2bac6bedf5f775d25bac756171dd3f59908bc9a7bc",
+          "scripts/validate-codestyle.sh": "fdc1bc2fb997a1680d7953a326c58fafe22cddcb3763bd108927415d8292cf30",
+          "scripts/check-python-hook.sh": "321fa2423b2ecd81c978c5efd14b84b00ea5fcfc335c8d974b1f33ac3b38b3f9",
+          "scripts/foundation-control.sh": "e9726ac66493bf53156c948bac62e4e0ffe361af1a04d859e63cc9775b784667",
+          "scripts/foundation-tools.sh": "8f78b37019d6d081a3332b8b9f2bcc36a190c3922c7b360b794c5811a1884b9f"
+        },
+        "requirements": ["python.environment", "python.runtime", "python.format", "python.lint", "python.types", "python.tests", "python.audit", "shared.revision", "shared.hooks", "shared.prose", "shared.secrets_worktree", "shared.secrets_history"],
+        "control": "reject",
+        "repair": "repair",
+        "binding_sha256": "5c03e09b13d13b60408fc2013184b980592a31d8c4015be0a5bfa69492477ef8"
+      }
+    ]
+  }
+}

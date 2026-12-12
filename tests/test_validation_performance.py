@@ -72,7 +72,7 @@ def _classify(root: Path, base: str, head: str, *, isolated: bool = True) -> sub
     return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=False)
 
 
-@pytest.mark.parametrize("relative", ["README.md", "docs/guide.md", "docs/nested/guide.rst"])
+@pytest.mark.parametrize("relative", ["README.md", "GLOSSARY.md", "docs/guide.md", "docs/nested/guide.rst"])
 def test_prose_change_selects_docs_and_source_change_restores_full(tmp_path: Path, relative: str) -> None:
     """Verify dirty and committed prose select docs until executable source is added."""
     base = _repository(tmp_path)
@@ -92,6 +92,8 @@ def test_prose_change_selects_docs_and_source_change_restores_full(tmp_path: Pat
     "relative",
     [
         "AGENTS.md",
+        "scripts/AGENTS.md",
+        "UBIQUITOUS.md",
         "CODESTYLE.md",
         "CONTRIBUTING.md",
         ".github/template.md",

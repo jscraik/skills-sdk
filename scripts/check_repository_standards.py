@@ -26,6 +26,19 @@ from scripts.repository_config_standards import _config_findings
 from scripts.repository_python_standards import Finding, _iter_files, _python_findings, _relative
 
 INSTRUCTION_FILENAME = "AGENTS.md"
+INSTRUCTION_SCOPES = ("docs", "scripts", "src/skills_sdk")
+ROOT_ROUTES = (
+    "ALGORITHM.md",
+    "ARCHITECTURE.md",
+    "CODESTYLE.md",
+    "CONTRIBUTING.md",
+    "GLOSSARY.md",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    ".gitignore",
+    "https://github.com/jscraik/.github/blob/main/CODE_OF_CONDUCT.md",
+)
 PYTHON_ROOTS = ("src", "scripts", "tests", "examples", ".github/scripts")
 TEXT_ROOTS = ("src", "scripts", "tests", "examples", "docs", ".github")
 PORTABLE_TEXT_FILES = (
@@ -77,7 +90,7 @@ def _prose_line_findings(relative: str, number: int, line: str) -> Iterable[Find
     if re.search(r"<!--\s*vale\b", line, re.IGNORECASE):
         yield Finding(relative, number, "suppression", "Vale control comments are forbidden")
     if _unfrozen_uv(line):
-        yield Finding(relative, number, "unfrozen-command", "documented uv commands must be frozen")
+        yield Finding(relative, number, "unfrozen-command", "use frozen uv commands or the locked images sync")
     if _unmanaged_uv(line):
         yield Finding(
             relative,
@@ -87,16 +100,47 @@ def _prose_line_findings(relative: str, number: int, line: str) -> Iterable[Find
         )
 
 
+SYNC_OPTIONS = r"(?:--frozen|--locked --extra images)(?=\s|`|$)"
+
+
 def _unfrozen_uv(line: str) -> bool:
-    return ("uv run " in line and "uv run --frozen " not in line) or (
-        "uv sync" in line and "uv sync --frozen" not in line
-    )
+    return bool(re.search(rf"uv run (?!--frozen )|uv sync\b(?! {SYNC_OPTIONS})", line))
 
 
 def _unmanaged_uv(line: str) -> bool:
-    return ("uv run --frozen " in line and "mise exec -- uv run --frozen " not in line) or (
-        "uv sync --frozen" in line and "mise exec -- uv sync --frozen" not in line
-    )
+    return bool(re.search(rf"(?<!mise exec -- )uv (?:run --frozen |sync {SYNC_OPTIONS})", line))
+
+
+def _instruction_routes(path: Path) -> set[str]:
+    tokens = MarkdownIt().parse(path.read_text(encoding="utf-8"))
+    return {
+        str(child.attrGet("href")).partition("#")[0].removeprefix("./")
+        for token in tokens
+        for child in (token.children or ())
+        if child.type == "link_open"
+    }
+
+
+def _instruction_findings(root: Path) -> Iterable[Finding]:
+    yield from _required_routes(root, INSTRUCTION_FILENAME, ROOT_ROUTES)
+    for scope in INSTRUCTION_SCOPES:
+        parent = os.path.relpath(INSTRUCTION_FILENAME, scope).replace(os.sep, "/")
+        yield from _required_routes(root, f"{scope}/{INSTRUCTION_FILENAME}", (parent,))
+
+
+def _required_routes(root: Path, relative: str, required: tuple[str, ...]) -> Iterable[Finding]:
+    path = root / relative
+    if not _local_file(root.resolve(), path) or path.is_symlink():
+        yield Finding(relative, 1, "missing-instructions", "expected a repository instruction file")
+        return
+    routes = _instruction_routes(path)
+    for destination in required:
+        if destination not in routes:
+            yield Finding(relative, 1, "missing-route", f"link to {destination}")
+
+
+def _local_file(repository_root: Path, path: Path) -> bool:
+    return path.is_file() and path.resolve().is_relative_to(repository_root)
 
 
 def _local_link_findings(root: Path) -> list[Finding]:
@@ -113,7 +157,8 @@ def _instruction_paths(root: Path, repository_root: Path) -> Iterable[Path]:
         candidates = _git_paths(root, "--cached", "--", f":(glob)**/{INSTRUCTION_FILENAME}")
     else:
         candidates = root.rglob(INSTRUCTION_FILENAME)
-    return (path for path in candidates if path.is_file() and path.resolve().is_relative_to(repository_root))
+    declared = {root / scope / INSTRUCTION_FILENAME for scope in INSTRUCTION_SCOPES}
+    return (path for path in declared.union(candidates) if _local_file(repository_root, path))
 
 
 def _root_markdown_files(root: Path) -> Iterable[Path]:
@@ -358,6 +403,7 @@ def check_repository(root: Path) -> list[Finding]:
     for path in _python_paths(root):
         findings.extend(_python_findings(root, path))
     findings.extend(_portable_text_findings(root))
+    findings.extend(_instruction_findings(root))
     findings.extend(_local_link_findings(root))
     findings.extend(_config_findings(root))
     return sorted(findings, key=lambda finding: (finding.path, finding.line, finding.code))

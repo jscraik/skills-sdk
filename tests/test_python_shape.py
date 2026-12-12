@@ -58,10 +58,64 @@ def test_standards_cli_rejects_sdk_facade_and_accepts_repair(tmp_path: Path) -> 
 
 
 def _initialize_standards_fixture(root: Path) -> None:
+    _write_instruction_fixture(root)
     for filename in ("pyproject.toml", ".mise.toml", "uv.lock", ".gitignore"):
         shutil.copyfile(REPOSITORY_ROOT / filename, root / filename)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     subprocess.run(["git", "init", "--quiet"], cwd=root, env=environment, check=True)
+
+
+def _write_instruction_fixture(root: Path) -> None:
+    owners = ("ALGORITHM.md", "ARCHITECTURE.md", "CODESTYLE.md", "CONTRIBUTING.md", "GLOSSARY.md")
+    routes = (*owners, "LICENSE", "README.md", "SECURITY.md", ".gitignore")
+    for name in routes:
+        (root / name).write_text("Fixture\n", encoding="utf-8")
+    conduct = "https://github.com/jscraik/.github/blob/main/CODE_OF_CONDUCT.md"
+    links = "".join(f"Read [{name}]({name}).\n" for name in (*routes, conduct))
+    (root / "AGENTS.md").write_text(links, encoding="utf-8")
+    for folder, parent in (("docs", ".."), ("scripts", ".."), ("src/skills_sdk", "../..")):
+        (root / folder).mkdir(parents=True)
+        (root / folder / "AGENTS.md").write_text(f"Follow [parent]({parent}/AGENTS.md).\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("relative", ["AGENTS.md", "docs/AGENTS.md", "scripts/AGENTS.md", "src/skills_sdk/AGENTS.md"])
+def test_required_guides_and_inherited_directories(tmp_path: Path, relative: str) -> None:
+    _initialize_standards_fixture(tmp_path)
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    guide = tmp_path / relative
+    saved = guide.read_text(encoding="utf-8")
+    guide.unlink()
+    result = _run_standards_cli("--root", str(tmp_path))
+    assert result.returncode == 1
+    assert f"{relative}:1: missing-instructions:" in result.stdout
+    guide.write_text(saved, encoding="utf-8")
+    repaired = _run_standards_cli("--root", str(tmp_path))
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+
+
+@pytest.mark.parametrize(
+    ("relative", "target", "wrong"),
+    [
+        ("AGENTS.md", "ALGORITHM.md", "README.md"),
+        ("AGENTS.md", "https://github.com/jscraik/.github/blob/main/CODE_OF_CONDUCT.md", "LICENSE"),
+        ("scripts/AGENTS.md", "../AGENTS.md", "../docs/AGENTS.md"),
+        ("src/skills_sdk/AGENTS.md", "../../AGENTS.md", "../../scripts/AGENTS.md"),
+    ],
+)
+def test_required_routes_ignore_examples_and_reject_wrong_owners(
+    tmp_path: Path, relative: str, target: str, wrong: str
+) -> None:
+    _initialize_standards_fixture(tmp_path)
+    guide = tmp_path / relative
+    saved = guide.read_text(encoding="utf-8")
+    broken = saved.replace(f"({target})", f"({wrong})") + f"`[example]({target})`\n<!-- [hidden]({target}) -->\n"
+    guide.write_text(broken, encoding="utf-8")
+    result = _run_standards_cli("--root", str(tmp_path))
+    assert result.returncode == 1
+    assert f"{relative}:1: missing-route: link to {target}" in result.stdout
+    guide.write_text(saved, encoding="utf-8")
+    repaired = _run_standards_cli("--root", str(tmp_path))
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
 
 
 def test_repository_standards_cli_ignores_local_python_cache(tmp_path: Path) -> None:

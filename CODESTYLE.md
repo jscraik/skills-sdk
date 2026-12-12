@@ -69,6 +69,33 @@ together.
 
 ## Verification for maintainers and agents
 
+The [Codestyle policy](.codestyle-policy.json) maps the selected Python
+sources and shared checks to the SDK wrappers. For the binding review,
+use Codestyle 0.12.1 with the pinned mise tools in a clean, full checkout.
+Run `python3 "$CODESTYLE_SKILL/scripts/codestyle.py" check --root . --policy .codestyle-policy.json --require-community`
+with the verified GitHub defaults and the installed skill directory in
+`CODESTYLE_SKILL`. Review the command arrays before using `verify --run`.
+The read-only check leaves commands unrun. Record longer operations through
+the SDK wrapper separately when the verifier's 120-second limit is exceeded.
+
+The quality phase checks the locked environment, interpreter, hooks, Ruff,
+tracked prose and both redacted scans. Baseline checks ty and audits the
+installed environment including image extras. The tests phase runs pytest.
+Git identifies the checkout and revision before validation. The
+[phase controls](scripts/foundation-control.sh) use disposable tool doubles
+to check failure propagation and recovery. Only real tools prove their
+individual results. Review changed pins, scripts, settings and expected
+rejections before updating file hashes and the corresponding binding digest.
+
+For ordinary development, install the pinned tools and create the Python 3.12
+environment from the checkout root. Frozen sync uses the existing lockfile
+without checking whether it matches the project metadata.
+
+```bash
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
+```
+
 - Use [the CLI reference](docs/cli.md) and [the API reference](docs/api.md) to
   find the maintained entrypoint. Verify the normal caller path, one relevant
   rejection, and any state change the operation promises. Derive expected
@@ -77,20 +104,21 @@ together.
   interpreter, exit status, and evidence location. Report local, hosted, and
   installed-package results independently. After a failure, check whether the
   operation changed state before retrying and preserve the original result.
-- For the shared Python baseline, use CPython 3.12.16. Use uv's
-  `--locked` sync option and select the `images` extra. Run `ruff check --no-cache .`,
+- For shared Python baseline verification, confirm CPython 3.12.16 and run
+  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --locked --extra images`.
+  This checks lockfile freshness and installs image support. Run
+  `bash scripts/validate-repository.sh quality` followed by
+  `bash scripts/validate-repository.sh baseline` to cover the shared checks.
+  The codestyle step runs `ruff check --no-cache .`,
   `ruff check --no-cache --preview --select RUF055 .`, and
   `ruff format --check --no-cache .` with the locked Ruff executable.
-  The SDK baseline includes the installed image support used by plugin
-  presentation checks.
-- Point `ty check --python <project-environment>` at that environment for the
-  shared check. Keep the existing MyPy gate until a migration demonstrates
-  equivalent coverage. Use `pytest --collect-only` and
+- Keep mypy in the quality phase until a migration demonstrates equivalent
+  coverage. The baseline phase runs ty 1.4.0 against `.venv`, `pytest --collect-only` and
   `pytest -q tests/test_python_shape.py tests/test_ci_supply_chain.py` from
   the locked environment.
-- Run `pip-audit` against the locked project's installed dependency directory.
-  If the audit tool runs from its own environment, pass the project's
-  site-packages directory with `pip-audit --path`.
+- The wrapper runs pip-audit 2.10.1 in an isolated uv tool environment
+  against the project's installed site-packages. Allow access to the package
+  index and advisory service for this check.
 
 ## Enforcement
 
@@ -99,20 +127,19 @@ together.
   Review each function's responsibility during code review.
 - Do not use lint, type, formatter, test, coverage, security, or validation
   suppressions. Repair the cause or return a typed blocker.
-- Use Python 3.12. Install the repository-pinned Python, `uv`, Ruff, and Vale tools with
-  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks`, then run
-  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen`
-  before validation to create or refresh the
-  exact pinned environment.
 - Run `bash scripts/validate-codestyle.sh` for formatter, lint, type, structural,
   documentation-link, configuration, dependency-direction, and suppression
   checks. The same command runs the repository-pinned Vale binary against all
   Markdown, MDX, AsciiDoc, and reStructuredText prose using the SDK-owned
-  `SkillsSDK` rules.
+  `SkillsSDK` rules. Use British spelling in prose and the names in the
+  [SDK vocabulary](.vale/styles/config/vocabularies/SkillsSDK/accept.txt).
+  Preserve literal CLI options, identifiers and examples as code. When
+  changing a rule or vocabulary entry, test rejection and repair in
+  [the prose tests](tests/test_repository_prose_standards.py).
 - MyPy semantically checks the repository-standards implementation and its
   regressions. The repository-wide AST gate separately requires typed public
   interfaces without reinterpreting frozen Pydantic v1/v2 inheritance.
-- The repository quality phase runs the pinned Python pre-commit hook,
+- The repository quality phase runs the staged whitespace and Python hooks,
   redacted working-tree and Git history scans, and the validation
   diagnostic contract tests. See [the hook and scan scope](docs/standards.md#hooks-and-secret-scans).
 - Before a commit or pull request, run focused checks for the changed behaviour,

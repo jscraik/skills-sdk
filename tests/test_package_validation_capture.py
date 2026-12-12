@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts import capture_package_validation as capture
+
 REVISION = "1" * 40
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "capture_package_validation.py"
 
@@ -56,3 +58,40 @@ def test_capture_failure_preserves_cli_blocker(tmp_path: Path, destination: str)
     assert existing.read_text(encoding="utf-8") == "prior event\n"
     if log != existing:
         assert not log.exists()
+
+
+def _invoke(root: Path, log: Path) -> int:
+    return capture.main([str(root), "--source-revision", REVISION, "--diagnostic-file", str(log)])
+
+
+def test_launch_failure_is_redacted_and_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "failure.jsonl"
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "private-missing-python"))
+    assert _invoke(tmp_path / "example", log) == 1
+    assert capsys.readouterr() == ("", "skills-sdk validation could not start\n")
+    assert json.loads(log.read_text()) == {"operation": "validate", "outcome": "failed", "exit_status": 1}
+    assert list(tmp_path.iterdir()) == [log]
+
+
+def _deny_cleanup(path: Path) -> None:
+    raise PermissionError(f"private path: {path}")
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_cleanup_failure_preserves_status_and_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], exists: bool
+) -> None:
+    log = tmp_path / "event.jsonl"
+    if exists:
+        log.write_text("prior event\n")
+    monkeypatch.setattr(Path, "unlink", _deny_cleanup)
+    assert _invoke(tmp_path / "absent", log) == 2
+    output = capfd.readouterr()
+    assert str(tmp_path) not in output.err and "private" not in output.err
+    assert output.err.count("temporary file could not be removed") == 1
+    assert output.err.count("diagnostic could not be saved") == int(exists)
+    (pending,) = set(tmp_path.iterdir()) - {log}
+    assert json.loads(pending.read_text()) == {"operation": "validate", "outcome": "blocked", "exit_status": 2}
+    assert log.read_text() == ("prior event\n" if exists else pending.read_text())
