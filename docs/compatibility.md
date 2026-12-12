@@ -240,6 +240,14 @@ digest identities; the SDK does not reinterpret textual keyword presence as
 semantic proof. Deterministic text assertions are evaluated locally over the
 private adapter output and are not retained as raw output.
 
+Selected text cases default to `expected_outcome: text`. Positive cases keep
+their check digests. Rerun historical passes that relied on blank output or
+exclusions alone. Add an observable result or explicitly scope an exclusion
+as `diagnostic` or `silence` in the [selected-case example](api.md).
+Controls bind their scope in the expected signals and check digest. Renew
+the candidate, plan and dependent evidence after editing the case. Existing
+receipt schemas and historical parsing remain unchanged.
+
 The v1 models, schemas, fixtures, registry names, parser dispatch, and
 `evaluate_scenario_set` semantics remain unchanged. In particular, v1
 `exact_match` remains an `unsupported_oracle` outcome; callers must opt into

@@ -784,6 +784,33 @@ unsafe state at its model and `SchemaRegistry` boundaries.
   `load_selected_case` validates one case from package-local
   `references/evals.yaml`, including exact mode eligibility, and projects its
   existing acceptance declarations into a candidate-bound `ScenarioSetV2`.
+  Use a positive assertion for each mandatory result. For example, this
+  fragment rejects a title without the required action even if the judge
+  accepts the answer.
+
+  ```yaml
+  expected_outcome: text
+  acceptance:
+    - {type: contains, value: review note}
+    - {type: contains, value: restore index}
+    - {type: not_contains, value: placeholder}
+    - {type: expected_signal, value: Explain why restoring the index fixes the regression.}
+  ```
+
+  Each phrase proves presence only. Review semantic quality separately.
+  Blank text fails even with optimistic semantic evidence. A completed
+  answer missing any required signal fails. Missing judge evidence blocks
+  assessment. The loader rejects contradictory literal checks and structured
+  output contracts. Structural scenario quality alone cannot grant execution.
+
+  With only `not_contains: placeholder` (the third assertion above), loading
+  fails unless the case declares `expected_outcome: diagnostic` for a narrow
+  exclusion or `expected_outcome: silence` for exactly zero characters.
+  Both controls accept only exclusion assertions. Use a positive check for
+  an explicit refusal or a reasoned no-change response. Verify actual file
+  state, absence of writes and external artefacts independently against the
+  same candidate. A control pass establishes only the declared observation.
+
   It rejects prompts above the provider input limit. When execution starts, the
   package definition must match its source: `execute_selected_case` reloads it
   and rejects a definition that no longer matches that source.
