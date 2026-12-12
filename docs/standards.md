@@ -222,12 +222,38 @@ All accepted-main push runs remain full. Documentation proof does not establish
 full behavioural regression, build or installed-entrypoint proof, and must be reported
 as documentation-only rather than as a full aggregate result.
 
+### Community verification
+
+Run `bash scripts/verify-community.sh` from the repository root with GitHub
+CLI read access. Set `CODESTYLE_SKILL` to the trusted Codestyle 0.14.0
+skill directory containing `scripts/codestyle.py`. This separate account
+check needs no local plugin path in the SDK or its CircleCI configuration.
+
+1. Check the reported [shared revision](https://github.com/jscraik/.github/commits/main)
+   and the conduct link in the GitHub community profile. Inspect the shared
+   templates and policies against the [override register](../AGENTS.md#github-community-defaults).
+2. After reviewing the effective defaults, the reviewer supplies
+   `CODESTYLE_GITHUB_REVIEW` as `jscraik/skills-sdk@<shared commit>`.
+   Rerun the command and retain the proposed `override_sha256` from
+   `scaffold.community_check` with the reviewed revision and files.
+3. An authorised reviewer must check each dependency, owner and retirement
+   condition before supplying `CODESTYLE_GITHUB_OVERRIDES_SHA256`. Rerun
+   with both reviewed values. Require a verified community result. Never
+   copy a newly observed digest into an approval automatically.
+
+Keep attestations outside the candidate. Refresh the review when shared
+defaults, local overrides or root guidance change. Run this gate in a trusted
+review context. An ordinary CircleCI quality result cannot attest to GitHub
+inheritance or approve the candidate's own overrides.
+
 ### Hooks and secret scans
 
 Follow the [local pre-commit checks](../CONTRIBUTING.md#local-pre-commit-checks)
 to inspect existing hooks and set up the pinned tools. The
-`bash scripts/validate-repository.sh quality` phase checks staged whitespace
-and runs the Python hook on tracked Python files. It runs the same codestyle
+`bash scripts/validate-repository.sh quality` phase invokes the staged
+whitespace check, which can see an empty index in CI. The `diff` phase
+checks committed changes against `SDK_CI_BASE_SHA` for a pull request.
+Quality runs the Python hook on tracked Python files. It runs the same codestyle
 script as the pre-commit hook in a separate timed step so it runs only once.
 
 The same phase runs Gitleaks on the working directory and on all commits

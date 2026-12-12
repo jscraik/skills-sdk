@@ -17,6 +17,17 @@ from test_validation_performance import ROOT, _accept_main, _commit_fixture, _fi
 from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_text
 
 
+def test_python_hook_selects_python_files_without_additional_filters() -> None:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
+    hooks = [hook for repo in config["repos"] for hook in repo["hooks"] if hook["id"] == "skills-sdk-python"]
+    (hook,) = hooks
+    assert hook["entry"] == "bash scripts/check-python-hook.sh"
+    assert hook["types"] == ["python"]
+    assert hook.get("pass_filenames", True) is True
+    for filters in (config, hook):
+        assert not {"files", "exclude", "exclude_types", "types_or"}.intersection(filters)
+
+
 def test_quality_covers_all_local_hooks_once() -> None:
     config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
     hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}

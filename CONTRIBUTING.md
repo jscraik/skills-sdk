@@ -24,11 +24,15 @@ Before installing hooks, run `git config --get core.hooksPath` and inspect
 the path returned by `git rev-parse --git-path hooks/pre-commit`. Where
 supported, use `git hook list pre-commit` to find hooks registered in Git
 configuration too. Preserve existing hooks and managed hook paths.
+Linked worktrees can share the same hooks directory. Check every affected
+checkout before installing. Use a disposable clone to test registration
+without changing another checkout.
 
 In an unmanaged checkout with no existing hooks, use the repository's
 pinned prek from the checkout root.
 
 ```bash
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- prek validate-config .pre-commit-config.yaml
 MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- prek install
 MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- prek run --all-files
 ```
@@ -37,6 +41,8 @@ After installation, stage the intended files and run `git hook run pre-commit`
 to verify the Git integration. The whitespace check examines only staged
 changes, even with `--all-files`. The Python hook lints selected Python files.
 The codestyle hook runs `bash scripts/validate-codestyle.sh` across the checkout.
+Confirm the intended paths with `git diff --cached --name-only`. An ignored
+or filtered file and a skipped hook provide no evidence of lint coverage.
 Correct failures and stage the repairs before committing. Hosted validation
 and review still apply.
 

@@ -106,13 +106,13 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
 Use the shared conduct policy linked above. Review these exceptions when
 the SDK's submission checks or evidence requirements change.
 
-GitHub override: .github/PULL_REQUEST_TEMPLATE.md | The PR validator reads this file to check SDK impact fields and the readiness checklist.
+GitHub override: .github/PULL_REQUEST_TEMPLATE.md | The SDK validator reads local impact fields and readiness checkboxes | Skills SDK maintainers | Retire when the validator and PR Shepherd fixtures accept the shared template directly.
 
-GitHub override: CONTRIBUTING.md | SDK contributors need schema compatibility tests and revision-bound readiness receipts before delivery.
+GitHub override: CONTRIBUTING.md | Contributors need schema compatibility tests and revision-bound readiness receipts | Skills SDK maintainers | Retire when the shared contributor route directs SDK changes to these checks.
 
-GitHub override: SECURITY.md | SDK reports must protect private package source, provider receipts and runtime state across validation boundaries.
+GitHub override: SECURITY.md | Reports must protect package source, provider receipts and runtime state | Skills SDK maintainers | Retire when the shared reporting policy covers these SDK redaction boundaries.
 
-GitHub override: SUPPORT.md | SDK issue triage requires a redacted contract reproducer and separates SDK support from host and provider support.
+GitHub override: SUPPORT.md | Triage needs a redacted contract reproducer and separate host and provider routes | Skills SDK maintainers | Retire when shared support routes SDK reproductions and host issues separately.
 
 ## Development and validation
 

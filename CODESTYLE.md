@@ -71,10 +71,12 @@ together.
 
 The [Codestyle policy](.codestyle-policy.json) maps the selected Python
 sources and shared checks to the SDK wrappers. For the binding review,
-use Codestyle 0.12.1 with the pinned mise tools in a clean, full checkout.
-Run `python3 "$CODESTYLE_SKILL/scripts/codestyle.py" check --root . --policy .codestyle-policy.json --require-community`
-with the verified GitHub defaults and the installed skill directory in
-`CODESTYLE_SKILL`. Review the command arrays before using `verify --run`.
+use Codestyle 0.14.0 with the pinned mise tools in a clean, full checkout.
+Follow the [account review procedure](docs/standards.md#community-verification)
+before claiming that the repository meets the shared requirements.
+Run `bash scripts/verify-community.sh check` with the reviewed values and
+the installed skill directory in `CODESTYLE_SKILL`. Review the command
+arrays before using Codestyle's separate `verify --run` command.
 The read-only check leaves commands unrun. Record longer operations through
 the SDK wrapper separately when the verifier's 120-second limit is exceeded.
 
@@ -88,12 +90,12 @@ individual results. Review changed pins, scripts, settings and expected
 rejections before updating file hashes and the corresponding binding digest.
 
 For ordinary development, install the pinned tools and create the Python 3.12
-environment from the checkout root. Frozen sync uses the existing lockfile
-without checking whether it matches the project metadata.
+environment from the checkout root. Locked sync rejects stale project metadata.
+Subsequent frozen runs use the existing lockfile without checking freshness.
 
 ```bash
 MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --locked --extra images
 ```
 
 - Use [the CLI reference](docs/cli.md) and [the API reference](docs/api.md) to
@@ -121,6 +123,11 @@ MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise ex
   index and advisory service for this check.
 
 ## Enforcement
+
+The SDK checker owns the Python complexity limit. Codestyle reports its own
+decision metric against the same limit of five. A pass from either checker
+cannot replace the other. Review handler signals at the caller that owns
+the diagnostic, including any recovery or cleanup path.
 
 - The repository guard enforces the size, nesting, and complexity limits for
   tracked and nonignored untracked Python files throughout the checkout.

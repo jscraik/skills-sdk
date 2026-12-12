@@ -4,6 +4,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from test_codex_judge import _events, _executable
@@ -225,3 +226,21 @@ def test_early_stdin_close_keeps_successful_child_output(tmp_path: Path) -> None
     output = asyncio.run(_run((sys.executable, "-c", script), tmp_path, b"x" * (1024 * 1024), 5))
 
     assert output == b"complete"
+
+
+@pytest.mark.parametrize("closure", [BrokenPipeError, ConnectionResetError])
+@pytest.mark.parametrize("code", [0, 7])
+def test_closed_pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closure: type[OSError], code: int) -> None:
+    """Exercise both errors without relying on the host's pipe implementation."""
+    drain = AsyncMock(side_effect=closure)
+    monkeypatch.setattr(asyncio.StreamWriter, "drain", drain)
+    script = f"import sys\nprint('done')\nprint('invalid schema', file=sys.stderr)\nsys.exit({code})"
+    run = _run((sys.executable, "-c", script), tmp_path, b"payload", 5)
+    if code == 0:
+        assert asyncio.run(run) == b"done\n"
+    else:
+        with pytest.raises(ContractError) as error:
+            asyncio.run(run)
+        (diagnostic,) = error.value.details
+        assert diagnostic.exit_code == code and diagnostic.category == "output_schema_rejected"
+    drain.assert_awaited_once()

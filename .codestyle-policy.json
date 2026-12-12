@@ -1,5 +1,6 @@
 {
   "schema_version": 2,
+  "project_profile": "strict",
   "sources": [
     {
       "path": "src",
@@ -389,7 +390,7 @@
         "reference": "CODESTYLE.md",
         "expires": "2027-03-12",
         "files": {
-          "CODESTYLE.md": "e4e9f59491401c7928ed97fcaaed7e3f252b90f814e85aa11d13a4dbe56cb882",
+          "CODESTYLE.md": "9c5355690ac17cae2aa5afa01022eeb14bd788e9310c3236348a176eec15a192",
           ".python-version": "a05e0074505ce29f25abf3aebe4f7218d28e98411822f199e3272740be4e363c",
           ".mise.toml": "f0e8a15f22a3772459aa0fe210daa3a0920e47dd5816d3ace4d3d9bd7f80cea5",
           "pyproject.toml": "fc74d4d65d3f8e4731f988ea40a0b009bad51dfd9b423dc4c13c09bf03eff158",
@@ -411,7 +412,7 @@
         "requirements": ["python.environment", "python.runtime", "python.format", "python.lint", "python.types", "python.tests", "python.audit", "shared.revision", "shared.hooks", "shared.prose", "shared.secrets_worktree", "shared.secrets_history"],
         "control": "reject",
         "repair": "repair",
-        "binding_sha256": "fdf1450acb7bdd0429cb30893b2f86ce50b7a5a56002074273b9f85762371d93"
+        "binding_sha256": "d6397baec1f4de5134017ece0875c682f120b31ba74c543530c38ebc11de815a"
       }
     ]
   }
