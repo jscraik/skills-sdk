@@ -32,6 +32,7 @@ _CASE_FIELDS = {
     "prompt",
     "acceptance",
     "output_contract",
+    "expected_outcome",
 }
 _FIELD_ASSERTIONS = {"text_field_equals", "text_field_in", "text_field_present"}
 _ASSERTION_FIELDS = {
@@ -140,6 +141,8 @@ def _case_findings(case: object) -> list[ScenarioQualityFinding]:
     identifier = case.get("id")
     case_id = safe_diagnostic_identifier(cast(str, identifier)) if _text(identifier) else None
     findings = _scenario_field_findings(case, case_id)
+    if case.get("expected_outcome", "text") not in ("text", "silence", "diagnostic"):
+        findings.append(_finding("invalid_scenario_field", "unsupported expected outcome", case_id))
     findings.extend(_check_declared_modes_and_commands(case, case_id))
     fields = _check_acceptance(case.get("acceptance"), case_id, findings)
     findings.extend(_output_contract_findings(case.get("output_contract"), case_id, fields))

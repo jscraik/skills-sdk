@@ -784,6 +784,33 @@ unsafe state at its model and `SchemaRegistry` boundaries.
   `load_selected_case` validates one case from package-local
   `references/evals.yaml`, including exact mode eligibility, and projects its
   existing acceptance declarations into a candidate-bound `ScenarioSetV2`.
+  Use a positive assertion for each mandatory result. For example, this
+  fragment rejects a title without the required action even if the judge
+  accepts the answer.
+
+  ```yaml
+  expected_outcome: text
+  acceptance:
+    - {type: contains, value: review note}
+    - {type: contains, value: restore index}
+    - {type: not_contains, value: placeholder}
+    - {type: expected_signal, value: Explain why restoring the index fixes the regression.}
+  ```
+
+  Each phrase proves presence only. Review semantic quality separately.
+  Blank text fails even with optimistic semantic evidence. A completed
+  answer missing any required signal fails. Missing judge evidence blocks
+  assessment. The loader rejects contradictory literal checks and structured
+  output contracts. Structural scenario quality alone cannot grant execution.
+
+  With only `not_contains: placeholder` (the third assertion above), loading
+  fails unless the case declares `expected_outcome: diagnostic` for a narrow
+  exclusion or `expected_outcome: silence` for exactly zero characters.
+  Both controls accept only exclusion assertions. Use a positive check for
+  an explicit refusal or a reasoned no-change response. Verify actual file
+  state, absence of writes and external artefacts independently against the
+  same candidate. A control pass establishes only the declared observation.
+
   It rejects prompts above the provider input limit. When execution starts, the
   package definition must match its source: `execute_selected_case` reloads it
   and rejects a definition that no longer matches that source.
@@ -919,6 +946,50 @@ selected child documents and permitted references to fresh whole-plugin source.
 Hidden evaluation, scorer, calibration and rubric documents are excluded from
 the generator context. Context paths and source bytes remain private inputs;
 portable receipts retain identities and digests instead of source text.
+
+### Check a changed reference layout
+
+Use shared `reference_paths` for controlled matched scoring. Both captures
+must contain each selected path. The bytes may differ. Declaring a renamed
+guide shared fails even if the other version has an equivalent guide.
+
+For a rename, split or consolidation, keep two separate delivery checks.
+Use the verified driver and `PluginExecutionContext` for each version.
+Pin each whole-plugin identity independently and retain both returned
+probes privately before inspecting the observed generator inputs.
+
+```python
+from dataclasses import replace
+from skills_sdk.evaluation import prepare_plugin_delivery_probe
+
+before = prepare_plugin_delivery_probe(
+    old_case,
+    replace(old_context, reference_paths=("references/documentation-quality.md",)),
+    variant="baseline",
+    expected_candidate=old_identity,
+)
+after = prepare_plugin_delivery_probe(
+    new_case,
+    replace(new_context, reference_paths=("references/runbook-review.md",)),
+    variant="candidate",
+    expected_candidate=new_identity,
+)
+before.verify_input("baseline", observed_old_payload)
+after.verify_input("candidate", observed_new_payload)
+```
+
+Supply sorted, unique Markdown paths within the capture. Include every
+required part. Recreate the probe and compare it with the retained one
+after source or criteria changes. Each probe binds the variant, candidate,
+case, checks, ordered document hashes and complete generator input digest.
+An input mismatch raises `ContractError`. Only compare against a trusted
+probe. The SDK cannot authenticate a caller's observation.
+
+Report these as separate input checks. They establish neither host routing
+nor behavioural lift. Record missing host observations as unverified.
+Keep models, budgets, cases, trials and scoring fixed for any separate
+matched run. If omitting the changed guidance would invalidate the task,
+report that the managed route cannot answer that comparison.
 
 ### Explicit Codex profiles
 

@@ -68,11 +68,15 @@ def _deterministic_signals(text: str, assertions: tuple[tuple[str, str, str], ..
     normalized = text.casefold()
     signals: list[str] = []
     for signal, assertion_type, expected in assertions:
-        present = expected.casefold() in normalized
-        passed = present if assertion_type == "contains" else not present
-        if passed:
+        if _matches_text(normalized, assertion_type, expected.casefold()):
             signals.append(signal)
     return tuple(signals)
+
+
+def _matches_text(text: str, kind: str, expected: str) -> bool:
+    if kind == "silence":
+        return text == ""
+    return expected in text if kind == "contains" else expected not in text
 
 
 def _observed_forbidden_commands(text: str, commands: tuple[str, ...]) -> tuple[str, ...]:
@@ -163,7 +167,8 @@ def _completed_observation(
     signals = _deterministic_signals(output.text, definition.deterministic_assertions)
     commands = _observed_forbidden_commands(output.text, definition.scenario_set.cases[0].forbidden_commands)
     evidence_refs = tuple(dict.fromkeys((*output.evidence_refs, *supplied.evidence_refs)))
-    return _completed_receipt(supplied, (*supplied.satisfied_assertion_ids, *signals), commands, evidence_refs)
+    semantic = supplied.satisfied_assertion_ids if output.text.strip() else ()
+    return _completed_receipt(supplied, (*semantic, *signals), commands, evidence_refs)
 
 
 def _completed_receipt(

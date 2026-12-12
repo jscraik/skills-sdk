@@ -235,18 +235,64 @@ def _verify_case_id(case_id: str) -> None:
 def _build_selected(
     case: dict[str, object], case_id: str
 ) -> tuple[ScenarioCaseV2, tuple[SemanticAssertion, ...], tuple[tuple[str, str, str], ...]]:
-    if case.get("output_contract") is not None:
-        raise _contract_error(
-            "unsupported_output_contract", "selected-case execution cannot prove structured output fields"
-        )
+    _require_unstructured(case)
     semantic, deterministic = _assertion_signals(case)
     forbidden = _forbidden_commands(case)
     if not _deterministic_patterns_are_bounded(deterministic, forbidden):
         raise _contract_error("invalid_selected_case", "selected case deterministic checks exceed limits")
+    deterministic = _outcome_checks(case.get("expected_outcome", "text"), semantic, deterministic, forbidden)
     prompt = _checked_prompt(case)
     _verify_case_id(case_id)
     scenario = _scenario_case(case, case_id, prompt, forbidden, _signal_ids(semantic, deterministic))
     return scenario, semantic, deterministic
+
+
+def _require_unstructured(case: dict[str, object]) -> None:
+    if case.get("output_contract") is not None:
+        raise _contract_error(
+            "unsupported_output_contract", "selected-case execution cannot prove structured output fields"
+        )
+
+
+def _outcome_checks(
+    outcome: object,
+    semantic: tuple[SemanticAssertion, ...],
+    checks: tuple[tuple[str, str, str], ...],
+    forbidden: tuple[str, ...],
+) -> tuple[tuple[str, str, str], ...]:
+    required, excluded = _literal_terms(checks)
+    _reject_conflicts(required, (*excluded, *map(str.casefold, forbidden)))
+    positive = bool(required or semantic)
+    if outcome == "text":
+        _require_positive(positive)
+        return checks
+    return _control_checks(outcome, checks, positive)
+
+
+def _literal_terms(checks: tuple[tuple[str, str, str], ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    required = tuple(value.casefold() for _, kind, value in checks if kind == "contains")
+    excluded = tuple(value.casefold() for _, kind, value in checks if kind != "contains")
+    return required, excluded
+
+
+def _require_positive(positive: bool) -> None:
+    if not positive:
+        raise _contract_error("missing_positive_assertion", "text requires a positive assertion")
+
+
+def _control_checks(
+    outcome: object, checks: tuple[tuple[str, str, str], ...], positive: bool
+) -> tuple[tuple[str, str, str], ...]:
+    if outcome not in ("diagnostic", "silence") or positive:
+        raise _contract_error("invalid_selected_outcome", "controls allow only exclusions")
+    if outcome == "silence":
+        return (("silence", "silence", "empty"), *checks)
+    return tuple((f"diagnostic-{signal}", kind, value) for signal, kind, value in checks)
+
+
+def _reject_conflicts(required: tuple[str, ...], excluded: tuple[str, ...]) -> None:
+    if any(term in phrase for phrase in required for term in excluded):
+        raise _contract_error("invalid_selected_outcome", "required text contains excluded text")
 
 
 def _signal_ids(
@@ -382,12 +428,17 @@ def _check_deterministic_projection(assertions: tuple[tuple[str, str, str], ...]
         raise ValueError("selected case deterministic assertion type is unsupported")
     if any(not item[2].strip() for item in assertions):
         raise ValueError("selected case deterministic assertion operand must not be empty")
-    if not _deterministic_patterns_are_bounded(assertions, forbidden):
+    patterns = _literal_patterns(assertions)
+    if not _deterministic_patterns_are_bounded(patterns, forbidden):
         raise ValueError("selected case deterministic checks exceed limits")
 
 
+def _literal_patterns(assertions: tuple[tuple[str, str, str], ...]) -> tuple[tuple[str, str, str], ...]:
+    return tuple(item for item in assertions if item[1] != "silence")
+
+
 def _deterministic_types_supported(assertions: tuple[tuple[str, str, str], ...]) -> bool:
-    return all(item[1] in _DETERMINISTIC_ASSERTIONS for item in assertions)
+    return all(item[1] in _DETERMINISTIC_ASSERTIONS or item[1] == "silence" for item in assertions)
 
 
 def _check_projection_privacy(scenario_set: ScenarioSetV2, case: ScenarioCaseV2) -> None:
