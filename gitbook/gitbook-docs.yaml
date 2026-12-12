@@ -15,3 +15,10 @@ site:
       path: skills-sdk-sop-library
       content:
         directory: ./skills-sdk-sop-library
+    - type: space
+      key: space-3
+      title: Technical Documentation
+      path: technical-documentation
+      draft: true
+      content:
+        directory: ./technical-documentation
