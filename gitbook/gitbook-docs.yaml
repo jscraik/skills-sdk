@@ -4,8 +4,8 @@ site:
   structure:
     - type: space
       key: space-1
-      title: Docs
-      path: docs
+      title: QuickStart
+      path: quickstart
       default: true
       content:
         directory: ./docs
