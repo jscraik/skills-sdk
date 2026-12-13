@@ -1,6 +1,6 @@
 # SOP-01: Define and draft a skill
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 13 December 2026
 
 **Form:** How-to
 
@@ -24,11 +24,29 @@ When writing instructions, separate selection cues from what happens after selec
 
 1. **Define the job.** Identify the reader or user, inputs, useful output and excluded work. For an illustrative release-notes skill: draft from supplied changes, preserve deadlines and migration warnings, mark missing facts and leave source files unchanged. If the brief could mean different jobs, the [problem-framing example](../reference/authoring-details.md#distinguish-the-problem-before-naming-the-skill) may help. **Result:** a bounded brief; clarify only consequential gaps.
 2. **Choose the body shape.** Use ordered decisions for a process, scoped facts for a reference, or another form suited to the task. Where ambiguous, state whether the skill supplies reference guidance, performs a procedure, composes existing capabilities or routes a request. A router must distinguish recommending a next step from dispatching authorised work; a reference need not invent a process. Use the [contrasting instruction bodies](../reference/authoring-details.md#choose-a-body-shape-from-the-job) when a concrete example would help. **Result:** an outline that serves the job without imposing universal headings.
-3. **Write selection metadata.** Name the skill and describe when it applies, distinguishing genuine near misses. Keep working instructions in the body. Authorship metadata is optional unless the selected contract requires it; when using portable Agent Skills `metadata`, use string values. For the example, `prepare-release-notes` identifies the task. **Result:** a clear selection boundary. Check actual target requirements later; no format or selection claim follows from wording alone.
+3. **Write selection metadata.** Name the skill and describe when it applies, distinguishing genuine near misses. Choose the intended invocation route for each target host. Keep working instructions in the body. Authorship metadata is optional unless the selected contract requires it; when using portable Agent Skills `metadata`, use string values. For the example, `prepare-release-notes` identifies the task. **Result:** a clear selection boundary. Check actual target requirements later; no format or selection claim follows from wording alone.
 4. **Write decisions and exceptions together.** When a release date is missing, mark it missing. Attribute a supplied test result to its log; do not imply a rerun. Preserve deadlines, warnings, negations and limits. When decisions become a summary, specification or ticket, retain material constraints, their source and unresolved assumptions; distinguish an input document from an executable work order. **Result:** instructions that handle the supplied evidence without inventing facts.
 5. **Add useful resources.** Give each supporting file a role and loading condition. Load a migration-format reference when a breaking change is present. Separate required bundled resources from external prerequisites such as a host tool or sibling skill, and distinguish optional material. Required shared guidance must remain reachable on every applicable path. Name any supported fallback; an unavailable prerequisite blocks the capability that needs it, not independent drafting. **Result:** located dependencies and explicit unresolved pointers, without unnecessary runtime requirements.
 6. **Review the actual draft.** Compare coverage, exact identifiers, conditions and scope against the brief. Apply the structure checks in SOP-03 only when relevant and authorised. Allow a justified no-change result; do not require invented refactors, glossary edits or ADRs to make an output look complete. **Result:** located findings and honest check statuses.
 7. **Return the draft and gaps.** State what was produced and checked. If accurate, an illustrative closeout is: “Draft prepared from supplied changes; release date remains unresolved. No publication performed.” **Result:** a usable draft with a bounded claim of completion.
+
+## Choose how each skill is invoked
+
+For each skill intended for Codex, record the intended route and why it suits the task in the existing design brief or change record. Skills in one plugin can use different routes.
+
+* **Allow implicit invocation** when an ordinary request should lead Codex to consider the skill without the user naming it. This is the default. A plugin’s main entry point is a good candidate.
+* **Require explicit invocation** when the user should deliberately select a specialist workflow or reference. For example, a collection of conference talks can remain available on request without advertising every talk in each chat.
+
+For explicit-only use, set this boolean in the skill’s `agents/openai.yaml`. Preserve other policy fields.
+
+```yaml
+policy:
+  allow_implicit_invocation: false
+```
+
+[OpenAI’s skill documentation](https://developers.openai.com/codex/skills/) confirms that explicit `$skill` invocation remains supported. This setting applies to the Codex host. Keep it out of portable `SKILL.md` frontmatter.
+
+Making a skill explicit-only can free space in the automatic catalogue while the skill remains enabled in the host inventory. Other entries can fill that space. To verify the effect, compare the catalogue before and after the change and check the skill’s enabled flag separately. Record the candidate, host version, model, catalogue budget and observations using [SOP-08](../evaluate/verify-runtime.md). Treat the effect as unverified for any host you have not tested.
 
 ## Preserve meaning through final assembly <a href="#preserve-meaning-through-final-assembly" id="preserve-meaning-through-final-assembly"></a>
 
@@ -65,7 +83,7 @@ For a Jamie-authored skill, apply the design portion of the [per-skill disclosur
 
 ## Completion evidence <a href="#completion-evidence" id="completion-evidence"></a>
 
-Retain the draft identity, source comparison, required-resource checks, applicable per-skill disclosure outcome and unresolved facts. This teaching example has not been executed as a skill.
+Retain the draft identity, invocation choice and rationale, source comparison, required-resource checks, applicable per-skill disclosure outcome and unresolved facts. This teaching example has not been executed as a skill.
 
 ## Recovery and stop points <a href="#recovery-and-stop-points" id="recovery-and-stop-points"></a>
 
