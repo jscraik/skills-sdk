@@ -7,7 +7,7 @@
 2. Prepare the pinned Python 3.12 environment from the checkout root.
 3. Make the change using [CODESTYLE.md](CODESTYLE.md). For a public contract
    change, update its schema, exports, parser registration, fixtures and
-   compatibility guidance together.
+   compatibility guidance together. Check the [changelog rules](#changelog).
 4. Run the [required local checks](#before-commit-and-pr) and record each
    command and outcome.
 5. Sign the commit using the configured Git signer. Fill in the
@@ -17,6 +17,42 @@
 
 Follow the [verification guide](CODESTYLE.md#verification-for-maintainers-and-agents)
 for ordinary setup. Use its shared Python baseline when assessing adoption.
+
+## Changelog
+
+For changes to `src/`, `pyproject.toml`, `uv.lock` or `.python-version`, add a
+new top-level `- ` bullet under [Unreleased](CHANGELOG.md#unreleased). Choose
+the caller or maintainer group. Describe the effect in at least three words
+on the first line. For example, `- Reject empty evaluation evidence.`
+Keep historical entries intact. Moving an old bullet, adding a link or
+writing a placeholder does not count.
+
+Use the existing **Compatibility impact** field in the PR description.
+
+- Start with `Breaking:` for a breaking change. Include a new bullet such as
+  `- Migration: Replace the old option with the new name.`
+- Start with `Security:` for a material security change outside the package.
+  Describe the effect without exposing private details. Follow
+  [the security policy](SECURITY.md) for confidential reports.
+- For an internal Python refactor with unchanged behaviour, use
+  `Changelog exempt (internal):` followed by a concrete reason. This exception
+  cannot cover CLI, model, schema, package export or dependency changes.
+  Reviewers check the reason and the accuracy of release notes.
+
+Documentation, tests and routine maintenance alone normally need no entry.
+Before publication, check the committed branch against its common ancestor
+with current `origin/main`. Replace `pr-body.md` with your local draft path.
+
+```bash
+base="$(git merge-base origin/main HEAD)" &&
+  python3 .github/scripts/validate_pr_template_body.py --base "$base" --head HEAD --body-file pr-body.md
+```
+
+Without a revision pair the validator checks the description alone.
+CircleCI uses the validator from trusted `main` with the final PR description
+and compares that base with GitHub's verified test merge. If the check fails,
+correct the note or declaration and rerun it. A note never replaces contract
+tests or compatibility review.
 
 ## Local pre-commit checks
 

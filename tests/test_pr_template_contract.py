@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from test_validation_performance import _commit_fixture, _fixture_environment, _repository
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,6 +52,83 @@ def test_accepts_filled_sdk_template() -> None:
     validator = _load_validator()
 
     assert validator.validate_pr_body(_template(), _filled_body()) == []
+
+
+_BEFORE = "## Unreleased\n\n- Preserve old validation results.\n\n## 0.1.0\n\n- Support local receipt parsing.\n"
+_INTERNAL = "Changelog exempt (internal): Rename a private implementation helper."
+
+
+def _range_check(root: Path, path: str, change: str, impact: str) -> subprocess.CompletedProcess[str]:
+    """Exercise the documented CLI with committed revisions and an unrelated working copy."""
+    (root / "CHANGELOG.md").write_text(_BEFORE)
+    _repository(root)
+    base = _commit_fixture(root, "original notes")
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("changed\n")
+    (root / "CHANGELOG.md").write_text(change)
+    head = _commit_fixture(root, "candidate")
+    (root / "CHANGELOG.md").write_text("## Unreleased\n- Ignore local work.\n")
+    return _validate_range(root, base, head, impact)
+
+
+def _validate_range(root: Path, base: str, head: str, impact: str) -> subprocess.CompletedProcess[str]:
+    script = REPOSITORY_ROOT / ".github/scripts/validate_pr_template_body.py"
+    template = REPOSITORY_ROOT / ".github/PULL_REQUEST_TEMPLATE.md"
+    body = _filled_body().replace("Compatibility impact: repo-relative evidence", f"Compatibility impact: {impact}")
+    return subprocess.run(
+        [sys.executable, str(script), "--template", str(template), "--base", base, "--head", head],
+        cwd=root,
+        env=_fixture_environment(),
+        input=body,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "path,impact,accepted",
+    [
+        ("tests/check.py", "None", True),
+        ("docs/guide.md", "Security: Update reporting rules", False),
+        ("src/skills_sdk/helpers.py", _INTERNAL, True),
+        ("src/skills_sdk/helpers.py", "Changelog exempt (internal): TODO", False),
+        ("src/skills_sdk/models/identity.py", _INTERNAL, False),
+        ("src/skills_sdk/cli/main.py", _INTERNAL, False),
+        ("src/skills_sdk/schemas/sample.json", _INTERNAL, False),
+        ("src/skills_sdk/__init__.py", _INTERNAL, False),
+        ("pyproject.toml", _INTERNAL, False),
+        ("uv.lock", _INTERNAL, False),
+    ],
+)
+def test_changelog_exemption_scope(tmp_path: Path, path: str, impact: str, accepted: bool) -> None:
+    result = _range_check(tmp_path, path, _BEFORE, impact)
+    assert result.returncode == (0 if accepted else 1), result.stdout + result.stderr
+    expected = "Changelog:" if accepted else "Unreleased"
+    assert expected in result.stdout
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _BEFORE + "- Add an unrelated historical entry.\n",
+        _BEFORE.replace("Preserve", "Keep"),
+        _BEFORE.replace("## Unreleased", "## Unreleased\n- Support local receipt parsing."),
+        _BEFORE.replace("## Unreleased", "## Unreleased\n```\n- Ignore sample notes.\n```"),
+        _BEFORE.replace("## Unreleased", "## Unreleased\n## Unreleased\n- Ignore duplicate sections."),
+    ],
+)
+def test_range_requires_a_new_visible_note(tmp_path: Path, change: str) -> None:
+    result = _range_check(tmp_path, "src/feature.py", change, "Compatible")
+    assert result.returncode == 1
+    assert "Unreleased" in result.stdout
+
+
+@pytest.mark.parametrize("action,expected", [("Update package flags.", 1), ("Migration: Use the new option.", 0)])
+def test_breaking_change_requires_migration(tmp_path: Path, action: str, expected: int) -> None:
+    after = _BEFORE.replace("## Unreleased", f"## Unreleased\n- {action}")
+    result = _range_check(tmp_path, "src/feature.py", after, "Breaking: remove an option")
+    assert result.returncode == expected, result.stdout + result.stderr
 
 
 def test_rejects_stale_body_missing_current_section() -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 from collections import Counter
 from dataclasses import dataclass
@@ -280,9 +281,114 @@ def validate_pr_body(template: str, body: str) -> list[str]:
     return errors
 
 
+_DEPENDENCIES = {"pyproject.toml", "uv.lock", ".python-version"}
+_EXEMPT = "Changelog exempt (internal): "
+_PLACEHOLDER = re.compile(r"\b(?:todo|tbd|fixme|placeholder)\b|^(?:pending|n a|na|none|no changes?|not applicable)\b")
+
+
+def _git(*arguments: str) -> bytes:
+    """Read committed objects only. Git failures must block the contract."""
+    return subprocess.run(["git", *arguments], check=True, stdout=subprocess.PIPE).stdout
+
+
+def _commit(revision: str) -> str:
+    return _git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").decode("ascii").strip()
+
+
+def _affected(base: str, head: str) -> set[str]:
+    # Disabling rename detection preserves both sides of a move out of the package.
+    paths = _git("diff", "--name-only", "--no-renames", "-z", base, head, "--")
+    return {path for path in os.fsdecode(paths).split("\0") if path.startswith("src/") or path in _DEPENDENCIES}
+
+
+def _changelog(revision: str) -> str:
+    record = _git("ls-tree", revision, "--", "CHANGELOG.md")
+    if not record.startswith(b"100644 blob "):
+        raise ValueError("CHANGELOG.md must be a tracked regular file.")
+    return _visible(_git("show", f"{revision}:CHANGELOG.md").decode("utf-8"))
+
+
+def _note_text(line: str) -> str:
+    # Ignore link destinations, issue numbers and presentation-only changes.
+    plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+    plain = re.sub(r"<[^>]*>|#\d+", "", plain)
+    return " ".join(re.findall(r"\w+", plain.casefold()))
+
+
+def _substantive(text: str) -> bool:
+    words = _note_text(text)
+    return len(words.split()) >= 3 and not _PLACEHOLDER.search(words) and not PLACEHOLDER_RE.search(text)
+
+
+def _bullets(markdown: str) -> list[str]:
+    return [line[2:] for line in markdown.splitlines() if line.startswith("- ")]
+
+
+def _new_entries(before: str, after: str) -> list[str]:
+    """Require a fresh top-level bullet, excluding historical and hidden examples."""
+    if _section_names(after).count("Unreleased") != 1:
+        raise ValueError("Keep exactly one ## Unreleased section in CHANGELOG.md.")
+    previous = set(map(_note_text, _bullets(before)))
+    bullets = _bullets(_section_blocks(after)["Unreleased"])
+    if len(bullets) <= len(_bullets(_section_blocks(before).get("Unreleased", ""))):
+        return []
+    return [line for line in filter(_substantive, bullets) if _note_text(line) not in previous]
+
+
+def _internal_only(paths: set[str], impact: str) -> bool:
+    """Require an explicit justification for reviewers in the compatibility field."""
+    if not impact.startswith(_EXEMPT) or not _substantive(impact[len(_EXEMPT) :]):
+        return False
+    return all(_internal_path(path) for path in paths)
+
+
+def _internal_path(path: str) -> bool:
+    public = ("/__init__.py", "/cli/", "/models/", "/schemas/")
+    return path.endswith(".py") and not any(part in path for part in public)
+
+
+def _changelog_result(base: str, head: str, body: str) -> str:
+    paths = _affected(base, head)
+    fields, _ = _field_values(_section_blocks(_visible(body)).get("Impact and risk", ""))
+    impact = fields.get("Compatibility impact", "")
+    if not paths and not impact.casefold().startswith(("breaking:", "security:")):
+        return "no package or dependency changes"
+    entries = _new_entries(_changelog(base), _changelog(head))
+    if entries:
+        return _check_migration(entries, impact)
+    if _internal_only(paths, impact):
+        return "internal exemption declared in Compatibility impact, verify during review"
+    raise ValueError("Add a new descriptive '- ' bullet to ## Unreleased in CHANGELOG.md. See CONTRIBUTING.md.")
+
+
+def _check_migration(entries: list[str], impact: str) -> str:
+    if impact.casefold().startswith("breaking:") and not any(_migration_note(entry) for entry in entries):
+        raise ValueError("Breaking changes need a new 'Migration: <action>' bullet under ## Unreleased.")
+    return "new entry"
+
+
+def _migration_note(entry: str) -> bool:
+    return entry.startswith("Migration: ") and _substantive(entry.removeprefix("Migration: "))
+
+
+def _check_range(args: argparse.Namespace, body: str) -> list[str]:
+    if (args.base, args.head) == (None, None):
+        return []
+    if not args.base or not args.head:
+        return ["Changelog verification requires both --base and --head."]
+    try:
+        result = _changelog_result(_commit(args.base), _commit(args.head), body)
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        return [f"Changelog check failed: {error}"]
+    print(f"Changelog: {result}")
+    return []
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path, default=Path(".github/PULL_REQUEST_TEMPLATE.md"))
+    parser.add_argument("--base", default=os.environ.get("SDK_CHANGELOG_BASE"))
+    parser.add_argument("--head", default=os.environ.get("SDK_CHANGELOG_HEAD"))
     body_group = parser.add_mutually_exclusive_group()
     body_group.add_argument("--body-file", type=Path)
     body_group.add_argument("--body-env")
@@ -301,6 +407,8 @@ def main() -> int:
     args = _parse_args()
     body = _read_body(args)
     errors = validate_pr_body(args.template.read_text(encoding="utf-8"), body)
+    if not errors:
+        errors.extend(_check_range(args, body))
     if errors:
         print("PR template validation failed:")
         for error in errors:

@@ -209,6 +209,8 @@ def _write_damaged_circleci_files(root: Path, damage: str) -> None:
     contract = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text()
     if damage == "base":
         contract = contract.replace(_TRUSTED_VALIDATOR, "false")
+    if damage == "changelog":
+        contract = contract.replace("SDK_CHANGELOG_HEAD=", "UNUSED_HEAD=")
     script.write_text(contract)
 
 
@@ -216,6 +218,7 @@ def _write_damaged_circleci_files(root: Path, damage: str) -> None:
     "damage,expected",
     [
         ("base", "pr-template"),
+        ("changelog", "pr-template"),
         ("unscheduled", "pr-template"),
         ("filtered", "pr-template"),
         ("conditional", "pr-template"),
@@ -241,7 +244,7 @@ def test_circleci_contract_rejects_missing_trust_proof_and_bad_order(
     _write_damaged_circleci_files(tmp_path, damage)
     findings, enforced = _circleci_findings(tmp_path)
     assert any(finding.code == expected for finding in findings)
-    assert enforced is (damage != "base" and damage not in _WORKFLOW_DAMAGE)
+    assert enforced is (damage not in {"base", "changelog"} and damage not in _WORKFLOW_DAMAGE)
 
 
 @pytest.mark.parametrize(
