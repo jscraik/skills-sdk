@@ -54,11 +54,9 @@ def list_responses() -> dict[str, object]:
     return {HISTORY: [{"number": 10}], DEPENDENTS: []}
 
 
-@pytest.fixture
-def pr(remote: publisher.Runner, monkeypatch: pytest.MonkeyPatch, list_responses: dict[str, object]) -> dict[str, Any]:
-    """Serve a merged PR without contacting GitHub or invoking the real App."""
+def _merged_pr() -> dict[str, Any]:
     repo = {"id": publisher.REPOSITORY_ID}
-    data = {
+    return {
         "number": 10,
         "user": {"login": cleanup.BOT, "type": "Bot"},
         "head": {"ref": BRANCH, "repo": repo, "sha": cleanup._remote(BRANCH)},
@@ -67,6 +65,12 @@ def pr(remote: publisher.Runner, monkeypatch: pytest.MonkeyPatch, list_responses
         "merged": True,
         "merge_commit_sha": cleanup._remote("main"),
     }
+
+
+@pytest.fixture
+def pr(remote: publisher.Runner, monkeypatch: pytest.MonkeyPatch, list_responses: dict[str, object]) -> dict[str, Any]:
+    """Serve a merged PR without contacting GitHub or invoking the real App."""
+    data = _merged_pr()
 
     def open_response(url: str, *, timeout: int) -> _GitHubResponse:
         prefix = f"https://api.github.com/{publisher.API}/"
@@ -196,3 +200,15 @@ def test_cleanup_workflow() -> None:
         "apply": True,
     }
     assert config["jobs"]["publisher-cleanup"]["parameters"]["apply"]["default"] is False
+
+
+def test_cleanup_prepares_checkout_before_protected_install() -> None:
+    """The apply job has its own checkout and cannot inherit preflight permissions."""
+    config = yaml.safe_load((publisher.ROOT / ".circleci/config.yml").read_text())
+    steps = config["jobs"]["publisher-cleanup"]["steps"]
+    apply = next(step["when"] for step in steps if "when" in step)
+    assert apply["condition"] == "<< parameters.apply >>"
+    assert apply["steps"] == [
+        {"run": "chmod go-w -- . && bash .tessl/install-pr-create-profile.sh"},
+        {"run": "/usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved"},
+    ]

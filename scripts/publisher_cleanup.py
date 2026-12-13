@@ -8,10 +8,9 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, build_opener
 
@@ -23,7 +22,6 @@ from scripts import circleci_publisher as publisher
 BOT = "skills-sdk-circleci-publisher[bot]"
 TARGET = re.compile(r"(codex/cloud-[0-9a-f]{32})@([0-9a-f]{40})")
 TRUSTED = publisher.Runner(publisher.ROOT)
-T = TypeVar("T")
 
 
 def _pull_number(value: object) -> int:
@@ -36,13 +34,9 @@ def _pull_number(value: object) -> int:
 @dataclass(frozen=True)
 class _PullEvidence:
     number: int
-    login: str
-    user_type: str
-    head_repo: int
-    base_repo: int
-    head_ref: str
-    head_sha: str
-    base_ref: str
+    author: tuple[str, str]
+    repositories: tuple[int, int]
+    refs: tuple[str, str, str]
     state: str
     merged: bool
     merge_sha: str | None
@@ -52,30 +46,19 @@ class _PullEvidence:
         match value:
             case {
                 "user": {"login": str(login), "type": str(user_type)},
-                "head": {"repo": {"id": int(head_repo)}, "ref": str(head_ref), "sha": str(head_sha)},
-                "base": {"repo": {"id": int(base_repo)}, "ref": str(base_ref)},
+                "head": {"repo": {"id": int(source)}, "ref": str(branch), "sha": str(sha)},
+                "base": {"repo": {"id": int(target)}, "ref": str(base)},
                 "state": str(state),
                 "merged": bool(merged),
-                "merge_commit_sha": (str() | None) as merge_sha,
-            } if type(head_repo) is int and type(base_repo) is int:
-                return cls(
-                    _pull_number(value),
-                    login,
-                    user_type,
-                    head_repo,
-                    base_repo,
-                    head_ref,
-                    head_sha,
-                    base_ref,
-                    state,
-                    merged,
-                    merge_sha,
-                )
+                "merge_commit_sha": (str() | None) as merge,
+            } if type(source) is int and type(target) is int:
+                author = (login, user_type)
+                refs = (branch, sha, base)
+                return cls(_pull_number(value), author, (source, target), refs, state, merged, merge)
         raise publisher.PublisherError("Invalid pull request evidence")
 
 
-# CircleCI uses /usr/bin/python3, which may predate Python 3.12.
-def _get(endpoint: str, parse: Callable[[object], T]) -> T:  # noqa: UP047
+def _get(endpoint: str) -> object:
     url = f"https://api.github.com/{publisher.API}/{endpoint}"
     opener = build_opener(ProxyHandler({}), publisher.NoRedirect())
     with opener.open(url, timeout=20) as response:
@@ -84,7 +67,7 @@ def _get(endpoint: str, parse: Callable[[object], T]) -> T:  # noqa: UP047
         data = response.read(2_000_001)
     if len(data) > 2_000_000:
         raise publisher.PublisherError("Oversized GitHub response")
-    return parse(json.loads(data, object_pairs_hook=publisher._unique_object))
+    return json.loads(data, object_pairs_hook=publisher._unique_object)
 
 
 def _pull_numbers(value: object) -> list[int]:
@@ -94,14 +77,14 @@ def _pull_numbers(value: object) -> list[int]:
 
 
 def _pulls(**filters: str) -> list[int]:
-    return _get("pulls?" + urlencode(filters), _pull_numbers)
+    return _pull_numbers(_get("pulls?" + urlencode(filters)))
 
 
 def _owner(pr: _PullEvidence, branch: str, sha: str) -> bool:
     return (
-        (pr.login, pr.user_type) == (BOT, "Bot")
-        and (pr.head_repo, pr.base_repo) == (publisher.REPOSITORY_ID, publisher.REPOSITORY_ID)
-        and (pr.head_ref, pr.head_sha, pr.base_ref) == (branch, sha, "main")
+        pr.author == (BOT, "Bot")
+        and pr.repositories == (publisher.REPOSITORY_ID, publisher.REPOSITORY_ID)
+        and pr.refs == (branch, sha, "main")
     )
 
 
@@ -137,7 +120,7 @@ def _inspect(branch: str, sha: str, receipt: dict[str, Any]) -> None:
     if _remote(branch) != sha:
         raise publisher.PublisherError("Branch missing or changed")
     number = _unique_pr(branch)
-    pr = _get(f"pulls/{number}", _PullEvidence.from_json)
+    pr = _PullEvidence.from_json(_get(f"pulls/{number}"))
     if pr.number != number or not _owner(pr, branch, sha):
         raise publisher.PublisherError("Publisher or PR identity mismatch")
     receipt.update(pr=number, merge=_merged(pr, receipt["main"]))
