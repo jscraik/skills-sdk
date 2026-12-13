@@ -144,6 +144,9 @@ def _lock_pin_findings(lock: dict[str, Any]) -> Iterable[Finding]:
 CIRCLECI_CONTRACT_FRAGMENTS = (
     'git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py"',
     'git show "$BASE_SHA:.github/PULL_REQUEST_TEMPLATE.md"',
+    '\n  SDK_CHANGELOG_BASE="$BASE_SHA" SDK_CHANGELOG_HEAD="$merge_sha" \\\n'
+    '    python3 "$validator" --template "$template" --body-file "$body_file"\n'
+    '  main_metadata > "$metadata/final-main.json"',
     '"https://api.github.com/repos/$repo/pulls/$PR_NUMBER"',
     '--body-file "$body_file"',
     "git rev-parse --verify refs/ci/pr-merge^1",

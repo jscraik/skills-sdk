@@ -69,34 +69,33 @@ together.
 
 ## Verification for maintainers and agents
 
-The [Codestyle policy](.codestyle-policy.json) maps the selected Python
-sources and shared checks to the SDK wrappers. For the binding review,
-use Codestyle 0.14.0 with the pinned mise tools in a clean, full checkout.
-Follow the [account review procedure](docs/standards.md#community-verification)
-before claiming that the repository meets the shared requirements.
-Run `bash scripts/verify-community.sh check` with the reviewed values and
-the installed skill directory in `CODESTYLE_SKILL`. Review the command
-arrays before using Codestyle's separate `verify --run` command.
-The read-only check leaves commands unrun. Record longer operations through
-the SDK wrapper separately when the verifier's 120-second limit is exceeded.
-
-The quality phase checks the locked environment, interpreter, hooks, Ruff,
-tracked prose and both redacted scans. Baseline checks ty and audits the
-installed environment including image extras. The tests phase runs pytest.
-Git identifies the checkout and revision before validation. The
-[phase controls](scripts/foundation-control.sh) use disposable tool doubles
-to check failure propagation and recovery. Only real tools prove their
-individual results. Review changed pins, scripts, settings and expected
-rejections before updating file hashes and the corresponding binding digest.
-
-For ordinary development, install the pinned tools and create the Python 3.12
-environment from the checkout root. Locked sync rejects stale project metadata.
+From the checkout root, install the pinned tools and create the Python
+environment with image support. Locked sync rejects stale project metadata.
 Subsequent frozen runs use the existing lockfile without checking freshness.
 
 ```bash
 MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale pipx:prek gitleaks
 MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --locked --extra images
 ```
+
+### Choose the check
+
+Start with the affected caller. For the shared Python baseline, run quality
+then baseline in a full checkout. The full aggregate includes both phases.
+
+| Task | Command | What a pass establishes |
+| --- | --- | --- |
+| Check code and prose | `bash scripts/validate-codestyle.sh` | Formatting, lint, mypy, repository rules, links and Vale passed. |
+| Check repository quality | `bash scripts/validate-repository.sh quality` | Locked sync, CPython 3.12.16, revision, hooks, schemas, codestyle, both redacted scans and diagnostic tests passed. |
+| Check the Python baseline | `bash scripts/validate-repository.sh baseline` | Interpreter, ty, test collection, shape and supply-chain tests and dependency audit passed. |
+| Run behavioural tests | `bash scripts/validate-repository.sh tests` | The local suite or selected CI shard passed. |
+| Check the full checkout | `bash scripts/validate-repository.sh` | All local phases passed, including builds, installed-package checks and diff hygiene. |
+
+If a phase fails, use the first failing step in its log to select the focused
+check. After the repair, rerun the affected phase and retain both results.
+If the command cannot run, record the blocker and the nearest available check.
+
+### Record the evidence
 
 - Use [the CLI reference](docs/cli.md) and [the API reference](docs/api.md) to
   find the maintained entrypoint. Verify the normal caller path, one relevant
@@ -106,12 +105,7 @@ MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise ex
   interpreter, exit status, and evidence location. Report local, hosted, and
   installed-package results independently. After a failure, check whether the
   operation changed state before retrying and preserve the original result.
-- For shared Python baseline verification, confirm CPython 3.12.16 and run
-  `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --locked --extra images`.
-  This checks lockfile freshness and installs image support. Run
-  `bash scripts/validate-repository.sh quality` followed by
-  `bash scripts/validate-repository.sh baseline` to cover the shared checks.
-  The codestyle step runs `ruff check --no-cache .`,
+- The codestyle step runs `ruff check --no-cache .`,
   `ruff check --no-cache --preview --select RUF055 .`, and
   `ruff format --check --no-cache .` with the locked Ruff executable.
 - Keep mypy in the quality phase until a migration demonstrates equivalent
@@ -121,6 +115,24 @@ MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise ex
 - The wrapper runs pip-audit 2.10.1 in an isolated uv tool environment
   against the project's installed site-packages. Allow access to the package
   index and advisory service for this check.
+
+### Review Codestyle bindings and community defaults
+
+The [Codestyle policy](.codestyle-policy.json) maps the selected Python
+sources and shared checks to the SDK wrappers. For the binding review,
+use Codestyle 0.14.0 with the pinned mise tools in a clean, full checkout.
+The [phase controls](scripts/foundation-control.sh) use disposable tool doubles
+to check failure propagation and recovery. Only real tools prove their
+individual results. Review changed pins, scripts, settings and expected
+rejections before updating file hashes and the corresponding binding digest.
+
+Follow the [account review procedure](docs/standards.md#community-verification)
+before claiming that the repository meets the shared requirements.
+Run `bash scripts/verify-community.sh check` with the reviewed values and
+the installed skill directory in `CODESTYLE_SKILL`. Review the command
+arrays before using Codestyle's separate `verify --run` command.
+The read-only check leaves commands unrun. Record longer operations through
+the SDK wrapper separately when the verifier's 120-second limit is exceeded.
 
 ## Enforcement
 

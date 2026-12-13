@@ -19,6 +19,9 @@ This layout follows the shared jscraik/.github pull request template.
 - Provider impact:
 - Runtime impact:
 - Distribution impact:
+<!-- Add a new bullet under ## Unreleased in CHANGELOG.md for shipped changes.
+Start Compatibility impact with Breaking: for a breaking change and add a
+Migration: bullet. See CONTRIBUTING.md for internal refactors and security fixes. -->
 - Compatibility impact:
 <!-- Name the affected consumers, recovery steps, and any untested recovery. -->
 - Risk and rollback:
