@@ -92,6 +92,8 @@ def _validate_range(root: Path, base: str, head: str, impact: str) -> subprocess
         ("tests/check.py", "None", True),
         ("docs/guide.md", "Security: Update reporting rules", False),
         ("src/skills_sdk/helpers.py", _INTERNAL, True),
+        ("src/helpers.py", "Changelog exempt (internal): Remove TODO comments from private helpers.", True),
+        ("src/helpers.py", "Changelog exempt (internal): No change to runtime behaviour after formatting.", True),
         ("src/skills_sdk/helpers.py", "Changelog exempt (internal): TODO", False),
         ("src/skills_sdk/models/identity.py", _INTERNAL, False),
         ("src/skills_sdk/cli/main.py", _INTERNAL, False),
@@ -113,6 +115,7 @@ def test_changelog_exemption_scope(tmp_path: Path, path: str, impact: str, accep
     [
         _BEFORE + "- Add an unrelated historical entry.\n",
         _BEFORE.replace("Preserve", "Keep"),
+        "## Unreleased\n- Preserve old validation results.\n- Reject invalid package names.\n",
         _BEFORE.replace("## Unreleased", "## Unreleased\n- Support local receipt parsing."),
         _BEFORE.replace("## Unreleased", "## Unreleased\n```\n- Ignore sample notes.\n```"),
         _BEFORE.replace("## Unreleased", "## Unreleased\n## Unreleased\n- Ignore duplicate sections."),
@@ -122,6 +125,14 @@ def test_range_requires_a_new_visible_note(tmp_path: Path, change: str) -> None:
     result = _range_check(tmp_path, "src/feature.py", change, "Compatible")
     assert result.returncode == 1
     assert "Unreleased" in result.stdout
+
+
+def test_release_can_roll_notes_forward_without_net_growth(tmp_path: Path) -> None:
+    release = _BEFORE.replace("## Unreleased", "## 0.2.0")
+    after = "## Unreleased\n- Reject placeholder credentials during validation.\n\n" + release
+    result = _range_check(tmp_path, "pyproject.toml", after, "Compatible")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Changelog: new entry" in result.stdout
 
 
 @pytest.mark.parametrize("action,expected", [("Update package flags.", 1), ("Migration: Use the new option.", 0)])

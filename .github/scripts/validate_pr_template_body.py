@@ -283,7 +283,7 @@ def validate_pr_body(template: str, body: str) -> list[str]:
 
 _DEPENDENCIES = {"pyproject.toml", "uv.lock", ".python-version"}
 _EXEMPT = "Changelog exempt (internal): "
-_PLACEHOLDER = re.compile(r"\b(?:todo|tbd|fixme|placeholder)\b|^(?:pending|n a|na|none|no changes?|not applicable)\b")
+_PLACEHOLDER = re.compile(r"^(?:todo|tbd|fixme|placeholder|pending|n a|na|none|not applicable)\b")
 
 
 def _git(*arguments: str) -> bytes:
@@ -324,14 +324,30 @@ def _bullets(markdown: str) -> list[str]:
     return [line[2:] for line in markdown.splitlines() if line.startswith("- ")]
 
 
+def _release_history(markdown: str) -> str:
+    """The first version heading starts the published record, including wrapped lines."""
+    for match in SECTION_RE.finditer(markdown):
+        if match.group("title").strip() != "Unreleased":
+            return markdown[match.start() :].rstrip()
+    return ""
+
+
+def _check_preservation(before: str, after: str) -> None:
+    """A release can move existing notes into a new version without losing them."""
+    if not _release_history(after).endswith(_release_history(before)):
+        raise ValueError("Preserve published CHANGELOG.md sections below ## Unreleased.")
+    old = Counter(map(_note_text, _bullets(before)))
+    if old - Counter(map(_note_text, _bullets(after))):
+        raise ValueError("Retain existing Unreleased notes or move them into a new release.")
+
+
 def _new_entries(before: str, after: str) -> list[str]:
     """Require a fresh top-level bullet, excluding historical and hidden examples."""
     if _section_names(after).count("Unreleased") != 1:
         raise ValueError("Keep exactly one ## Unreleased section in CHANGELOG.md.")
+    _check_preservation(before, after)
     previous = set(map(_note_text, _bullets(before)))
     bullets = _bullets(_section_blocks(after)["Unreleased"])
-    if len(bullets) <= len(_bullets(_section_blocks(before).get("Unreleased", ""))):
-        return []
     return [line for line in filter(_substantive, bullets) if _note_text(line) not in previous]
 
 
