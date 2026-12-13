@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,6 +15,16 @@ from scripts import circleci_publisher as publisher
 from scripts import publisher_cleanup as cleanup
 
 BRANCH = "codex/cloud-" + "a" * 32
+HISTORY = f"pulls?state=all&head=jscraik%3A{BRANCH.replace('/', '%2F')}"
+DEPENDENTS = f"pulls?state=open&base={BRANCH.replace('/', '%2F')}"
+
+
+class _GitHubResponse(BytesIO):
+    status = 200
+
+    def __init__(self, payload: object) -> None:
+        super().__init__(json.dumps(payload).encode())
+        self.headers: dict[str, str] = {}
 
 
 def _commit(repo: publisher.Runner, subject: str) -> str:
@@ -38,7 +50,12 @@ def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> publisher.Runner:
 
 
 @pytest.fixture
-def pr(remote: publisher.Runner, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def list_responses() -> dict[str, object]:
+    return {HISTORY: [{"number": 10}], DEPENDENTS: []}
+
+
+@pytest.fixture
+def pr(remote: publisher.Runner, monkeypatch: pytest.MonkeyPatch, list_responses: dict[str, object]) -> dict[str, Any]:
     """Serve a merged PR without contacting GitHub or invoking the real App."""
     repo = {"id": publisher.REPOSITORY_ID}
     data = {
@@ -50,18 +67,16 @@ def pr(remote: publisher.Runner, monkeypatch: pytest.MonkeyPatch) -> dict[str, A
         "merged": True,
         "merge_commit_sha": cleanup._remote("main"),
     }
-    monkeypatch.setattr(cleanup, "_get", lambda path: _response(path, data))
+
+    def open_response(url: str, *, timeout: int) -> _GitHubResponse:
+        prefix = f"https://api.github.com/{publisher.API}/"
+        assert url.startswith(prefix) and timeout == 20
+        path = url.removeprefix(prefix)
+        return _GitHubResponse(data if path == "pulls/10" else list_responses[path])
+
+    monkeypatch.setattr(cleanup, "build_opener", lambda *_: SimpleNamespace(open=open_response))
     monkeypatch.setattr(publisher, "_installation_token", lambda *_: pytest.fail("unexpected token exchange"))
     return data
-
-
-def _response(path: str, pr: dict[str, Any]) -> Any:
-    if path == "pulls/10":
-        return pr
-    if path == f"pulls?state=open&base={BRANCH.replace('/', '%2F')}":
-        return []
-    assert path == f"pulls?state=all&head=jscraik%3A{BRANCH.replace('/', '%2F')}"
-    return [pr]
 
 
 def _receipt() -> dict[str, Any]:
@@ -88,6 +103,8 @@ def test_review_then_delete(pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch)
         ("merged", 1),
         ("state", "open"),
         ("merge_commit_sha", "b" * 40),
+        ("merge_commit_sha", None),
+        ("number", 10.0),
         ("user", {"login": "other", "type": "Bot"}),
         ("user", None),
     ],
@@ -95,6 +112,13 @@ def test_review_then_delete(pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch)
 def test_unverified_pr(pr: dict[str, Any], field: str, value: object) -> None:
     """Missing or incompatible evidence must stop before token exchange."""
     pr[field] = value
+    assert cleanup.main(["--approved"]) == 1
+    assert _receipt()["status"] == "blocked"
+    assert cleanup._remote(BRANCH) == pr["head"]["sha"]
+
+
+def test_repository_id_must_be_an_integer(pr: dict[str, Any]) -> None:
+    pr["head"]["repo"]["id"] = float(publisher.REPOSITORY_ID)
     assert cleanup.main(["--approved"]) == 1
     assert _receipt()["status"] == "blocked"
     assert cleanup._remote(BRANCH) == pr["head"]["sha"]
@@ -115,10 +139,19 @@ def test_wrong_binding(pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, key:
     assert cleanup._remote(BRANCH) == pr["head"]["sha"]
 
 
-@pytest.mark.parametrize("count", [0, 1, 2])
-def test_missing_dependent_or_ambiguous(pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, count: int) -> None:
-    """One matching head still blocks if a PR depends on the branch as its base."""
-    monkeypatch.setattr(cleanup, "_pulls", lambda **_: [pr] * count)
+@pytest.mark.parametrize(
+    "endpoint,rows",
+    [
+        (HISTORY, []),
+        (HISTORY, [{"number": 10}, {"number": 11}]),
+        (HISTORY, [{"number": True}]),
+        (DEPENDENTS, [{"number": 11}]),
+        (DEPENDENTS, {"number": 11}),
+    ],
+)
+def test_blocked_by_pr_list(pr: dict[str, Any], list_responses: dict[str, object], endpoint: str, rows: object) -> None:
+    """History must be unique and complete, and there must be no dependent PR."""
+    list_responses[endpoint] = rows
     assert cleanup.main(["--approved"]) == 1
     assert cleanup._remote(BRANCH) == pr["head"]["sha"]
 

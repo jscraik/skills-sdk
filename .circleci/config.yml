@@ -31,7 +31,7 @@ jobs:
       - when:
           condition: << parameters.apply >>
           steps:
-            - run: bash .tessl/install-pr-create-profile.sh
+            - run: chmod go-w -- . && bash .tessl/install-pr-create-profile.sh
             - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved
       - store_artifacts:
           path: .tmp/publisher-cleanup.json
