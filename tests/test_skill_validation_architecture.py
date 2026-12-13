@@ -143,7 +143,7 @@ def _documented_prompt_commands(cli: str) -> list[str]:
     return [command for command in translations.split("`")[1::2] if "mise exec" in command]
 
 
-@pytest.mark.parametrize("command", ["uv sync --frozen", "uv run --frozen skills-sdk inventory --help"])
+@pytest.mark.parametrize("command", ["uv sync --frozen", "uv run --frozen skills-sdk validate --help"])
 def test_quick_start_detects_missing_trust_prefix(command: str) -> None:
     readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
     broken = readme.replace(TRUST_PREFIX + command, command, 1)
