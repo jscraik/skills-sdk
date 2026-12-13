@@ -135,6 +135,15 @@ def test_release_can_roll_notes_forward_without_net_growth(tmp_path: Path) -> No
     assert "Changelog: new entry" in result.stdout
 
 
+def test_rollover_preserves_wrapped_notes() -> None:
+    validator = _load_validator()
+    before = "## Unreleased\n- Check provider responses\n  before recording a result.\n"
+    after = "## Unreleased\n- Report malformed responses.\n" + before.replace("Unreleased", "0.2.0")
+    assert validator._new_entries(before, after) == ["Report malformed responses."]
+    with pytest.raises(ValueError, match="Retain existing"):
+        validator._new_entries(before, after.replace("  before recording a result.", ""))
+
+
 @pytest.mark.parametrize("action,expected", [("Update package flags.", 1), ("Migration: Use the new option.", 0)])
 def test_breaking_change_requires_migration(tmp_path: Path, action: str, expected: int) -> None:
     after = _BEFORE.replace("## Unreleased", f"## Unreleased\n- {action}")

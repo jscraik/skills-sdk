@@ -324,6 +324,12 @@ def _bullets(markdown: str) -> list[str]:
     return [line[2:] for line in markdown.splitlines() if line.startswith("- ")]
 
 
+def _complete_notes(markdown: str) -> Counter[str]:
+    """Preserve the full text of wrapped entries even when promoted to a release."""
+    notes = re.findall(r"^- (.*(?:\n[ \t]+[^\n]*)*)", markdown, re.MULTILINE)
+    return Counter(" ".join(note.split()) for note in notes)
+
+
 def _release_history(markdown: str) -> str:
     """The first version heading starts the published record, including wrapped lines."""
     for match in SECTION_RE.finditer(markdown):
@@ -336,8 +342,7 @@ def _check_preservation(before: str, after: str) -> None:
     """A release can move existing notes into a new version without losing them."""
     if not _release_history(after).endswith(_release_history(before)):
         raise ValueError("Preserve published CHANGELOG.md sections below ## Unreleased.")
-    old = Counter(map(_note_text, _bullets(before)))
-    if old - Counter(map(_note_text, _bullets(after))):
+    if _complete_notes(before) - _complete_notes(after):
         raise ValueError("Retain existing Unreleased notes or move them into a new release.")
 
 
