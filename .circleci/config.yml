@@ -1,6 +1,9 @@
 version: 2.1
 
 parameters:
+  publisher_cleanup_target:
+    type: string
+    default: ""
   publisher_preflight:
     type: boolean
     default: false
@@ -9,6 +12,31 @@ parameters:
     default: ""
 
 jobs:
+  publisher-cleanup:
+    parameters:
+      apply:
+        type: boolean
+        default: false
+    docker:
+      - image: cimg/python:3.12.12
+    environment:
+      SDK_CLEANUP_TARGET: << pipeline.parameters.publisher_cleanup_target >>
+    steps:
+      - checkout:
+          method: full
+      - unless:
+          condition: << parameters.apply >>
+          steps:
+            - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py
+      - when:
+          condition: << parameters.apply >>
+          steps:
+            - run: chmod go-w -- . && bash .tessl/install-pr-create-profile.sh
+            - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved
+      - store_artifacts:
+          path: .tmp/publisher-cleanup.json
+          destination: publisher-cleanup.json
+
   publisher-preflight:
     docker:
       - image: cimg/python:3.12.12
@@ -243,6 +271,7 @@ workflows:
   cloud-publisher:
     when:
       and:
+        - equal: ["", << pipeline.parameters.publisher_cleanup_target >>]
         - equal: [api, << pipeline.trigger.type >>]
         - not:
             equal: ["", << pipeline.parameters.publisher_request_ref >>]
@@ -260,6 +289,30 @@ workflows:
       - cloud-publisher:
           context: skills-sdk-cloud-publisher
           request_ref: << pipeline.parameters.publisher_request_ref >>
+
+  publisher-cleanup:
+    when:
+      and:
+        - equal: [api, << pipeline.trigger.type >>]
+        - equal: ["", << pipeline.parameters.publisher_request_ref >>]
+        - not:
+            equal: ["", << pipeline.parameters.publisher_cleanup_target >>]
+        - *publisher-repository
+        - *publisher-config-ref
+        - *publisher-config-path
+        - *publisher-checkout-ref
+        - *publisher-revision
+    jobs:
+      - publisher-cleanup:
+          name: preview-cleanup
+      - approve-cleanup:
+          type: approval
+          requires: [preview-cleanup]
+      - publisher-cleanup:
+          name: retire-branch
+          requires: [approve-cleanup]
+          context: skills-sdk-cloud-publisher
+          apply: true
 
   cloud-publisher-webhook:
     when: &publisher-webhook-event
