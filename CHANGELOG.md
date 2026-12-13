@@ -28,6 +28,9 @@ breaking contract change cannot remain compatible.
 
 ### For maintainers
 
+- [Preview publisher branch cleanup](docs/circleci-publisher.md#retire-a-merged-branch)
+  before approving the removal of a merged branch at its reviewed commit.
+
 - Check release notes during PR validation. Package and dependency changes
   need a new entry under Unreleased. See the [changelog rules](CONTRIBUTING.md#changelog)
   for migration guidance and the internal refactor exception.
