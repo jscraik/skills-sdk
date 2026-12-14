@@ -243,3 +243,19 @@ def test_padded_inherited_blocker_code_cannot_be_laundered(boundary: str) -> Non
 def _assert_plan_round_trips(plan: MatchedComparisonPlan) -> None:
     assert MatchedComparisonPlan.model_validate(plan) == plan
     assert MatchedComparisonPlan.model_validate_json(plan.model_dump_json()) == plan
+
+
+def test_reused_input_metadata_keeps_work_and_copies_independent() -> None:
+    from skills_sdk.models.matched_ingress import _canonical_matched_input, _input_metadata
+
+    source = {"items": [1]}
+    assert _canonical_matched_input(source, work_limit=3) == {"items": [1]}
+    metadata = _input_metadata(False)
+    source["items"].append(2)
+    with pytest.raises(ValueError, match="work boundary"):
+        _canonical_matched_input(source, work_limit=3)
+    copied = _canonical_matched_input(source, work_limit=4)
+    source["items"].clear()
+    assert copied == {"items": [1, 2]}
+    assert _input_metadata(False) is metadata
+    assert _input_metadata(True) is not metadata

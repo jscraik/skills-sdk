@@ -283,3 +283,20 @@ def _candidate_payload(context: PluginExecutionContext) -> dict[str, JsonValue]:
     candidate = context.validation.candidate
     assert candidate is not None
     return candidate.model_dump(mode="json")
+
+
+def test_documents_reuse_only_the_current_confirmed_capture(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from skills_sdk.validation import plugin_capture
+
+    root = _plugin(tmp_path)
+    definition, context = _prepared(root, ("skills/alpha",))
+    capture = plugin_capture._capture_plugin_descriptor
+    with patch.object(plugin_capture, "_capture_plugin_descriptor", wraps=capture) as observed:
+        prepare_matched_plugin_context(definition, context)
+        assert observed.call_count == 4  # Initial and confirming reads on each side of rendering.
+        (root / "references" / "shared.md").write_text("changed between guards\n", encoding="utf-8")
+        with pytest.raises(ContractError, match="unchanged verified source"):
+            prepare_matched_plugin_context(definition, context)
+        assert observed.call_count == 6

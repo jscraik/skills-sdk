@@ -18,11 +18,12 @@ import skills_sdk.evaluation.matched_execution as matched_execution
 import skills_sdk.evaluation.plugin_safety as plugin_safety
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation.matched_admission import MatchedCaseExecution, MatchedVariantExecution
+from skills_sdk.evaluation.matched_runtime import _callback_scope
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
 from skills_sdk.models.safety import PackageSafetyBlocker
 from skills_sdk.validation.safe_yaml import _ClosedLoader
-from skills_sdk.validation.yaml_cache import yaml_parse_scope
+from skills_sdk.validation.yaml_cache import load_closed_yaml, yaml_parse_scope
 
 
 def test_child_callback_guard_reuses_parsing_but_recaptures_source(
@@ -34,7 +35,6 @@ def test_child_callback_guard_reuses_parsing_but_recaptures_source(
     guard = matched_execution._PluginGuard(item)
     parsed: list[str] = []
     _record_loader_calls(monkeypatch, parsed)
-    assert item.plugin_context is not None
     assert item.plugin_context is not None
     source = item.plugin_context.root / "shared.md"
     asyncio.run(_run_child_callback(guard, source, parsed))
@@ -271,3 +271,44 @@ def _expire_safety(patch: pytest.MonkeyPatch) -> None:
         )
 
     patch.setattr(plugin_safety, "assess_plugin_pre_execution_safety", stale_safety)
+
+
+def test_scheduled_callback_reuses_only_its_own_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    parsed: list[str] = []
+    _record_loader_calls(monkeypatch, parsed)
+
+    @_callback_scope
+    async def check() -> None:
+        assert load_closed_yaml("item: 1") == load_closed_yaml("item: 1")
+        assert load_closed_yaml("item: 2") == {"item": 2}
+        raise ContractError("changed", "source changed")
+
+    for _ in range(2):
+        with pytest.raises(ContractError, match="source changed"):
+            asyncio.run(check())
+    assert parsed == ["item: 1", "item: 2"] * 2
+
+
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_provider_checks_once_before_first_delegate_read(method: str) -> None:
+    from unittest.mock import Mock
+
+    from skills_sdk.evaluation.matched_runtime import _MatchedProvider
+
+    events: list[str] = []
+    guard = Mock()
+    guard.check.side_effect = lambda: events.append("guard")
+    provider = _MatchedProvider(_DescriptorProbe(events), Mock(), Mock(), guard)
+    with pytest.raises(ValueError, match="descriptor read"):
+        asyncio.run(getattr(provider, method)(object(), {}))
+    assert events == ["guard", "descriptor"]
+
+
+class _DescriptorProbe:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    @property
+    def descriptor(self) -> object:
+        self.events.append("descriptor")
+        raise ValueError("descriptor read")

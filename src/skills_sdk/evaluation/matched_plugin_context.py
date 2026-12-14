@@ -20,8 +20,8 @@ from skills_sdk.models.plugin import (
 )
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, JsonValue
-from skills_sdk.validation.plugin_capture import capture_plugin_source
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
+from skills_sdk.validation.plugin_package import _validate_plugin_with_payloads
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,13 +159,13 @@ def _documents(context: PluginExecutionContext) -> list[JsonValue]:
 def _capture_context_documents(
     context: PluginExecutionContext,
 ) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes]]:
-    try:
-        files, payloads, _directories = capture_plugin_source(context.root)
-    except (OSError, TypeError, ValueError, ContractError, RecursionError):
-        raise _error("matched_plugin_source_changed", "plugin context source could not be captured") from None
-    if files != context.validation.files:
-        raise _error("matched_plugin_source_changed", "plugin source changed during context capture")
-    return files, payloads
+    """Read documents from the initial verification, before the independent post-render check."""
+    retained = context.validation
+    assert retained.candidate is not None
+    fresh, payloads = _validate_plugin_with_payloads(context.root, retained.candidate.source_revision, retained.policy)
+    if fresh.status != "pass" or fresh != retained:
+        raise _error("matched_plugin_source_changed", "plugin context requires unchanged verified source")
+    return fresh.files, payloads
 
 
 def _decode_context_documents(
@@ -195,7 +195,6 @@ def _prepare_context(
     policy = _validated_policy(context)
     _validated_paths(context)
     selected = _selected_bindings(definition, context)
-    _require_fresh(context, policy)
     payload = _render_context(definition, context, selected)
     _require_context_budget(payload)
     _require_fresh(context, policy)

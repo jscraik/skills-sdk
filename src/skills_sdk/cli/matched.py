@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -199,10 +198,14 @@ def _supplied_judge(data: dict[str, object]) -> _SuppliedNumericJudge:
     )
 
 
-def run_observed_calibration(
-    arguments: argparse.Namespace, read_input: Callable[[Path], bytes], pairs: Callable[..., object]
-) -> int:
+type _InputReader = Callable[[Path], bytes]
+type _PairHook = Callable[..., object]
+
+
+def run_observed_calibration(arguments: argparse.Namespace, read_input: _InputReader, pairs: _PairHook) -> int:
     """Read bounded no-follow JSON and invoke only controlled supplied adapters."""
+    import asyncio
+
     from skills_sdk.core.errors import ContractError
     from skills_sdk.evaluation.observed_calibration import execute_scorer_calibration
 

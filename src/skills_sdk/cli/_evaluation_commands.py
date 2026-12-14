@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-
-from pydantic import ValidationError
 
 from skills_sdk.cli._quality_commands import _JSONReader, _ReceiptPrinter
 from skills_sdk.cli.display import print_human
@@ -115,6 +112,8 @@ def _load_target(arguments: argparse.Namespace) -> SelectedCaseDefinition:
 
 
 def _evaluate_selected_case(arguments: argparse.Namespace, read_json: _JSONReader) -> EvaluationReceiptV2:
+    import asyncio
+
     from skills_sdk.evaluation import execute_selected_case
     from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
     from skills_sdk.models.provider_execution import ProviderExecutionRequest
@@ -187,12 +186,14 @@ def _unique_advisory_members(pairs: list[tuple[str, object]]) -> dict[str, objec
 
 def run_fm_advisory(arguments: argparse.Namespace, read_context: Callable[[Path], bytes]) -> int:
     """Run optional advisory independently of validation and acceptance."""
+    import asyncio
+
     from skills_sdk.providers.fm_advisory import advise_with_fm
 
     try:
         request = _advisory_request(read_context(arguments.request))
         result = asyncio.run(advise_with_fm(request, timeout_seconds=arguments.timeout_seconds))
-    except (OSError, ValueError, ValidationError, UnicodeError, RecursionError):
+    except (OSError, ValueError, UnicodeError, RecursionError):
         _print_advisory_error(arguments.json_output)
         return 2
     _print_advisory_result(result, arguments.json_output)
