@@ -64,6 +64,26 @@ resubmitting. The publisher stops on an existing branch. A failed receipt can
 leave a signed branch without a draft. Preserve it for inspection. If `main`
 advanced, prepare a fresh patch against the new base.
 
+## Take a draft through review
+
+The protected Dots worker issues a **create** receipt only. If the draft needs
+changes, hand it to a maintainer with the
+[update tooling](../CONTRIBUTING.md#pull-request-receipts). A second submission
+cannot update the existing branch. Keep the draft open if the maintainer cannot
+update the protected branch or verify the new head.
+
+1. Compare the saved description, branch and signed head with the request
+   and publisher result. Investigate any mismatch before requesting review.
+2. Follow the [receipt procedure](../CONTRIBUTING.md#pull-request-receipts)
+   before refreshing the description. After a new commit, check the signature
+   again and refresh evidence for the new head.
+3. Before merging, check the [merge requirements](../CONTRIBUTING.md#before-merge),
+   including independent review, hosted checks, resolved findings and a passing
+   update receipt. Confirm the reviewed head still matches GitHub.
+4. After merge, verify the merge result on `main`. Record the PR number and
+   final branch head. Use that head for cleanup, even when GitHub created a
+   different merge commit.
+
 ## Retire a merged branch
 
 From a full checkout with current `main` history, preview one or more exact
