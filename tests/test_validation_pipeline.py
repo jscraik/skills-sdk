@@ -73,6 +73,19 @@ def test_baseline_propagates_tool_failure(tmp_path: Path, argument: str, step: s
     assert f"finish {step} status=9 " in result.stdout.splitlines()[-1]
 
 
+def test_full_baseline_stops_when_catalog_collection_fails(tmp_path: Path) -> None:
+    tool = tmp_path / "mise"
+    tool.write_text(
+        '#!/bin/sh\ncase "$*" in *"ci_test_shards.py collect --output $SDK_CI_COLLECTION_DIR") exit 9;; esac\n'
+    )
+    tool.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    env.update(SDK_CI_SCOPE="full", SDK_CI_COLLECTION_DIR=str(tmp_path / "test-results"))
+    result = _run(["bash", "scripts/validate-repository.sh", "baseline"], ROOT, env)
+    assert result.returncode == 9
+    assert "finish collection status=9 " in result.stdout.splitlines()[-1]
+
+
 def _failing_mise(root: Path) -> Path:
     tools = root / "bin"
     tools.mkdir()

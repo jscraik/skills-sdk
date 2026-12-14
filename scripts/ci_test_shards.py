@@ -62,7 +62,20 @@ def select(identities: list[str], index: int, total: int) -> list[str]:
     if total != 2 or index not in range(total):
         raise ValueError("SDK full CI requires two test shards, indexed 0 and 1")
     _validate_identities(identities, total)
-    return sorted(identities)[index::total]
+    groups = _group_files(identities)
+    if len(groups) == 1:
+        return sorted(identities)[index::total]
+    shards: list[list[str]] = [[], []]
+    for group in sorted(groups.values(), key=len, reverse=True):
+        min(shards, key=len).extend(group)
+    return sorted(shards[index])
+
+
+def _group_files(identities: list[str]) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {}
+    for identity in sorted(identities):
+        groups.setdefault(identity.partition("::")[0], []).append(identity)
+    return groups
 
 
 def _validate_identities(identities: list[str], total: int) -> None:
@@ -146,7 +159,7 @@ def run_shard(index: int, total: int, output: Path, catalog: Path) -> int:
         raise ValueError("local collection differs from prepared collection")
     selected = select(identities, index, total)
     files = _ShardFiles(output, index)
-    _prepare_run(files, selected)
+    _prepare_run(files, _pytest_targets(identities, selected))
     returncode = _run_pytest(files.arguments, files.junit)
     if returncode:
         return returncode
@@ -171,6 +184,13 @@ class _ShardFiles:
     @property
     def junit(self) -> Path:
         return self.output / f"shard-{self.index}.xml"
+
+
+def _pytest_targets(identities: list[str], selected: list[str]) -> list[str]:
+    """Shorten worker arguments only when they describe complete files."""
+    paths = {identity.partition("::")[0] for identity in selected}
+    covered = [identity for identity in identities if identity.partition("::")[0] in paths]
+    return sorted(paths) if covered == selected else selected
 
 
 def _prepare_run(files: _ShardFiles, selected: list[str]) -> None:

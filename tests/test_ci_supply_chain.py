@@ -106,6 +106,19 @@ def test_validation_rejects_widening_the_shared_publisher_exception(rule: int, r
     assert not validation_scheduled(config)
 
 
+@pytest.mark.parametrize("rule", range(8))
+def test_cleanup_exception_requires_every_trusted_main_condition(rule: int) -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["workflows"]["publisher-cleanup"]["when"]["and"].pop(rule)
+    assert not validation_scheduled(config)
+
+
+def test_cleanup_exception_cannot_include_preflight() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["workflows"]["validation"]["when"]["not"]["or"][1]["and"].pop()
+    assert not validation_scheduled(config)
+
+
 def test_validation_rejects_an_unrelated_workflow_skip() -> None:
     """An intact publisher guard cannot justify a different validation filter."""
     config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())

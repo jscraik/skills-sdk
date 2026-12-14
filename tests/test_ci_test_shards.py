@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.ci_test_shards import check_results, select, verify
+from scripts.ci_test_shards import _pytest_targets, check_results, select, verify
 from scripts.circleci_standards import command_contract_findings, validation_scheduled
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -170,6 +170,18 @@ def test_partition_is_complete_balanced_and_rejects_ambiguous_inputs() -> None:
     ]:
         with pytest.raises(ValueError):
             select(values, index, total)
+
+
+def test_workers_collect_whole_files_without_expanding_partial_selections() -> None:
+    """Balance by case count and keep every parameter in its assigned file."""
+    ids = [f"test_{name}.py::test_x[{i}]" for name, size in zip("abcd", (4, 3, 2, 1), strict=True) for i in range(size)]
+    parts = [select(ids, index, 2) for index in range(2)]
+    assert sorted(parts[0] + parts[1]) == ids
+    assert [len(part) for part in parts] == [5, 5]
+    assert select(ids[::-1], 0, 2) == parts[0]
+    assert _pytest_targets(ids, parts[0]) == ["test_a.py", "test_d.py"]
+    assert _pytest_targets(ids, parts[1]) == ["test_b.py", "test_c.py"]
+    assert _pytest_targets(ids, ids[:2]) == ids[:2]
 
 
 def test_collection_errors_in_junit_are_not_success(tmp_path: Path) -> None:
