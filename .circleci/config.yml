@@ -139,6 +139,8 @@ jobs:
           command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh quality
       - run:
           name: Shared Python baseline
+          environment:
+            SDK_CI_COLLECTION_DIR: /tmp/sdk-ci/test-results
           command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh baseline
       - run:
           name: Documentation-dependent contract tests
@@ -168,7 +170,7 @@ jobs:
             git rev-parse HEAD > /tmp/sdk-ci/revision
             printf '%s\n' "$SDK_CI_SCOPE" > /tmp/sdk-ci/scope
             if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv run --frozen --extra images python scripts/ci_test_shards.py collect --output /tmp/sdk-ci/test-results
+              test -s /tmp/sdk-ci/test-results/collection.json
               cp dist/* /tmp/sdk-ci/dist/
               (cd /tmp/sdk-ci && sha256sum dist/* > wheel.sha256)
             fi
@@ -291,7 +293,7 @@ workflows:
           request_ref: << pipeline.parameters.publisher_request_ref >>
 
   publisher-cleanup:
-    when:
+    when: &cleanup-request
       and:
         - equal: [api, << pipeline.trigger.type >>]
         - equal: ["", << pipeline.parameters.publisher_request_ref >>]
@@ -333,7 +335,12 @@ workflows:
 
   validation:
     when:
-      not: *publisher-webhook-event
+      not:
+        or:
+          - *publisher-webhook-event
+          - and:
+              - *cleanup-request
+              - equal: [false, << pipeline.parameters.publisher_preflight >>]
     jobs:
       - prepare
       - tests:

@@ -114,8 +114,13 @@ paths and environment changes remain worker-local. CircleCI pins the existing
 does not depend on the provider's default resource class. CircleCI prepares the
 trusted merge once, runs quality checks and builds the wheel, then distributes
 that exact revision and wheel to two test containers and one installed-proof
-container. Each test container runs a disjoint half of the complete collection
-with four workers. Installed proof retains its `large` allocation and runs concurrently.
+container. The full baseline saves its pytest collection against that revision.
+Each test container independently collects the suite and compares it with the
+saved list. The two shards assign the largest files first to the shard with
+fewer tests. This balances case counts without predicting elapsed time.
+Each shard passes whole files to its four workers and verifies individual
+JUnit cases. A single-file suite splits by test ID instead.
+Installed proof retains its `large` allocation and runs concurrently.
 The required `validate` check waits for both lanes and verifies complete,
 successful test receipts against the prepared revision. The full local wrapper
 retains sequential phases. Runtime source recapture, calibration,

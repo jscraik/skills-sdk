@@ -51,7 +51,12 @@ if [[ "$phase" == all || "$phase" == quality ]]; then
 fi
 if [[ "$phase" == all || "$phase" == baseline ]]; then
   run_timed ty mise exec -- uv tool run ty@1.4.0 check --python .venv
-  run_timed collection mise exec -- uv run --frozen --extra images pytest --collect-only -q
+  if [[ "${SDK_CI_SCOPE:-}" == full && -n "${SDK_CI_COLLECTION_DIR:-}" ]]; then
+    run_timed collection mise exec -- uv run --frozen --extra images python scripts/ci_test_shards.py collect \
+      --output "$SDK_CI_COLLECTION_DIR"
+  else
+    run_timed collection mise exec -- uv run --frozen --extra images pytest --collect-only -q
+  fi
   run_timed baseline-tests mise exec -- uv run --frozen --extra images pytest -q \
     tests/test_python_shape.py tests/test_ci_supply_chain.py
   run_timed dependency-audit mise exec -- uv tool run pip-audit@2.10.1 \

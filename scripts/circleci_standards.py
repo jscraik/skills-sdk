@@ -206,14 +206,29 @@ def _verification_scheduled(job: dict[str, Any]) -> bool:
 
 
 def validation_scheduled(config: Any) -> bool:
-    """Require the complete validation graph on every non-publisher event."""
+    """Require the complete validation graph outside dedicated publisher operations."""
     workflows = config.get("workflows", {}) if isinstance(config, dict) else {}
     if not isinstance(workflows, dict):
         return False
     if "prepare" in _jobs(config):
-        publisher = _publisher_webhook_condition(workflows)
+        publisher = _publisher_exceptions(workflows)
         return any(_native_graph_scheduled(definition, publisher) for definition in workflows.values())
     return any(map(_legacy_validation_scheduled, workflows.values()))
+
+
+def _publisher_exceptions(workflows: dict[str, Any]) -> dict[str, Any] | None:
+    webhook = _publisher_webhook_condition(workflows)
+    cleanup = workflows.get("publisher-cleanup")
+    rules = [
+        {"equal": ["api", "<< pipeline.trigger.type >>"]},
+        {"equal": ["", "<< pipeline.parameters.publisher_request_ref >>"]},
+        {"not": {"equal": ["", "<< pipeline.parameters.publisher_cleanup_target >>"]}},
+        *_PUBLISHER_MAIN,
+    ]
+    if webhook is None or not isinstance(cleanup, dict) or cleanup.get("when") != {"and": rules}:
+        return None
+    ordinary = {"equal": [False, "<< pipeline.parameters.publisher_preflight >>"]}
+    return {"or": [webhook, {"and": [cleanup["when"], ordinary]}]}
 
 
 def _publisher_webhook_condition(workflows: dict[str, Any]) -> dict[str, Any] | None:

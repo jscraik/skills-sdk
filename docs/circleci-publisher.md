@@ -80,8 +80,9 @@ an open dependent PR. Investigate incomplete responses before retrying.
 
 Once this workflow is on trusted `main`, use the maintainer pipeline API with
 `publisher_cleanup_target` set to **one** reviewed `branch@sha` value. Leave
-`publisher_request_ref` empty. The API workflow runs normal validation and a
-separate preview. Inspect `publisher-cleanup.json` from `preview-cleanup`.
+`publisher_request_ref` empty and `publisher_preflight` false. A dedicated cleanup
+request on trusted main runs the preview without repeating SDK validation.
+Inspect `publisher-cleanup.json` from `preview-cleanup`.
 For a rehearsal, leave `approve-cleanup` unapproved and cancel the workflow.
 
 Only approve after checking the exact head, merge, recovery copy and absence
@@ -120,8 +121,8 @@ for the Skills SDK pipeline. Its trigger ID is
 `c7678a58-95d7-4d5f-893e-f25d5187357b`. Both config and checkout refs use
 `main`. Set `SDK_PUBLISHER_WEBHOOK_TRIGGER_ID` in the restricted context to
 that ID. The job rejects an absent or different ID before request admission.
-The webhook runs only the publisher workflow. Other triggers retain normal
-validation, including the checks started when the draft opens.
+The webhook runs only the publisher workflow. Apart from dedicated cleanup
+requests, other triggers retain normal validation, including draft PR checks.
 
 To admit the webhook in the restricted context, replace only the first
 condition in the expression above with the following expression. Substitute

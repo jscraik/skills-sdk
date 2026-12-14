@@ -361,12 +361,13 @@ def test_publisher_routes_api_and_custom_webhook_separately() -> None:
 
 
 def test_only_the_dedicated_publisher_webhook_skips_validation() -> None:
-    """Normal API, main and PR events retain the existing validation jobs."""
     workflows = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))["workflows"]
     publisher_event = workflows["cloud-publisher-webhook"]["when"]
     assert {"equal": ["c7678a58-95d7-4d5f-893e-f25d5187357b", "<< pipeline.trigger.id >>"]} in publisher_event["and"]
     assert {"equal": ["webhook", "<< pipeline.trigger.type >>"]} in publisher_event["and"]
-    assert workflows["validation"]["when"] == {"not": publisher_event}
+    cleanup = workflows["publisher-cleanup"]["when"]
+    no_preflight = {"equal": [False, "<< pipeline.parameters.publisher_preflight >>"]}
+    assert workflows["validation"]["when"] == {"not": {"or": [publisher_event, {"and": [cleanup, no_preflight]}]}}
     assert workflows["validation"]["jobs"] == [
         "prepare",
         {"tests": {"requires": ["prepare"]}},
