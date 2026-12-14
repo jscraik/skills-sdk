@@ -116,12 +116,11 @@ trusted merge once, runs quality checks and builds the wheel, then distributes
 that exact revision and wheel to two test containers and one installed-proof
 container. The full baseline saves its pytest collection against that revision.
 Each test container independently collects the suite and compares it with the
-saved list. CircleCI splits the sorted file paths using historical JUnit
-durations. Without timing history CircleCI can split by name. Both containers
+saved list. CircleCI assigns batches of whole files from a shared queue.
+Each batch runs pytest with four workers. Both containers
 record the same partition from their respective selections. The join rejects
 conflicting plans, missing or repeated cases and results from another revision.
-Each shard runs pytest once with four workers. A single file or a local shard
-run without `--timings` uses alternating sorted test IDs.
+The local shard runner without `--timings` uses alternating sorted test IDs.
 Installed proof retains its `large` allocation and runs concurrently.
 The required `validate` check waits for both lanes and verifies complete,
 successful test receipts against the prepared revision. The full local wrapper
@@ -145,7 +144,10 @@ failure or cancellation; child tasks and threads cannot use a parent's cache.
 Both test routes write JUnit results under `test-results/`. CircleCI uploads
 these results to expose per-test timings and failures in its Tests tab. The XML
 includes test file names for timing-based splitting. Test uploads do not enable
-paid test selection or automatic retries. Static sharding retains every test.
+paid test selection or automatic retries. The dynamic splitting trial uses
+two nodes with four pytest workers each. Each node checks every batch and
+combines its results before the existing full collection check. Dynamic
+splitting can incur charges beyond the included test allowance.
 Missing, failed, stale or inconsistent shard evidence fails validation.
 The shard verifier permits platform skips only for the test IDs and reasons
 listed in [the shard runner](../scripts/ci_test_shards.py). Unexpected skips
