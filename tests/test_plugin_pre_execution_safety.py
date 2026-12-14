@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import stat
 from datetime import UTC, datetime, timedelta, tzinfo
-from itertools import count
 from pathlib import Path
 from typing import Any, Never
 
@@ -376,15 +375,31 @@ def test_source_is_reverified_after_static_screening(tmp_path: Path, monkeypatch
 
 
 def _change_before_confirmation(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original = service.verify_plugin_package_validation
-    calls = count(1)
+    original = service._screening_result
 
-    def verify(*args: Any, **kwargs: Any) -> object:
-        if next(calls) == 2:
-            (root / "shared.md").write_text("changed after scan\n", encoding="utf-8")
-        return original(*args, **kwargs)
+    def screen(*args: Any, **kwargs: Any) -> object:
+        result = original(*args, **kwargs)
+        (root / "shared.md").write_text("changed after scan\n", encoding="utf-8")
+        return result
 
-    monkeypatch.setattr(service, "verify_plugin_package_validation", verify)
+    monkeypatch.setattr(service, "_screening_result", screen)
+
+
+def test_screening_reuses_confirmed_bytes_only_within_one_call(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from skills_sdk.validation import plugin_capture
+
+    root = _plugin(tmp_path)
+    validation = validate_plugin_package(root, source_revision=REVISION)
+    capture = plugin_capture._capture_plugin_descriptor
+    with patch.object(plugin_capture, "_capture_plugin_descriptor", wraps=capture) as observed:
+        assert isinstance(screen_plugin_security(root, validation), SecurityScreeningResult)
+        assert observed.call_count == 4
+        (root / "shared.md").write_text("changed between scans\n", encoding="utf-8")
+        blocked = screen_plugin_security(root, validation)
+        assert not isinstance(blocked, SecurityScreeningResult) and blocked.code == "plugin_security_source_changed"
+        assert observed.call_count == 6
 
 
 def test_symlink_source_blocks_without_reading_target_and_recovers(tmp_path: Path) -> None:

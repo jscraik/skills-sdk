@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import wraps
 from typing import TYPE_CHECKING, Any, cast
 
 from skills_sdk.core.errors import ContractError
@@ -26,6 +27,22 @@ if TYPE_CHECKING:
     from skills_sdk.evaluation.matched_execution import _RuntimeBudget
 
 
+def _callback_scope[**P, T](call: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+    """Reuse exact-text parsing between guards in one scheduled callback."""
+
+    @wraps(call)
+    async def scoped(*args: P.args, **kwargs: P.kwargs) -> T:
+        with yaml_parse_scope(reuse_current=True):
+            try:
+                return await call(*args, **kwargs)
+            except ContractError as error:
+                # Propagate frozen errors outside contextlib's traceback handling.
+                failure = error
+        raise failure
+
+    return scoped
+
+
 class _MatchedProvider:
     def __init__(
         self, delegate: Any, specification: MatchedLaneSpec, budget: _RuntimeBudget, guard: _PluginGuard
@@ -36,6 +53,7 @@ class _MatchedProvider:
 
     @property
     def descriptor(self) -> TextProviderAdapterDescriptor:
+        # This is also the entry guard for complete and stream, before any delegate access.
         self.guard.check()
         descriptor = TextProviderAdapterDescriptor.model_validate(_canonical_matched_input(self.delegate.descriptor))
         parameters = ScorerJudgeParameters.model_validate(_canonical_matched_input(self.delegate.parameters))
@@ -47,8 +65,8 @@ class _MatchedProvider:
             raise ValueError("matched generator identity, mode or settings changed")
         return descriptor
 
+    @_callback_scope
     async def complete(self, request: object, input_payload: JsonValue) -> ProviderAdapterComplete:
-        self.guard.check()
         before = self.descriptor
         callback = self.delegate.complete
         if not callable(callback):
@@ -73,9 +91,9 @@ class _MatchedProvider:
             if await self.delegate.cleanup() is not None:
                 raise ValueError("matched provider cleanup must resolve to None")
 
+    @_callback_scope
     async def stream(self, request: object, input_payload: JsonValue) -> AsyncIterator[ProviderAdapterStreamItem]:
         """Preserve descriptor-selected pull streaming with one counted invocation."""
-        self.guard.check()
         before = self.descriptor
         callback = self.delegate.stream
         if not callable(callback):
@@ -122,6 +140,7 @@ class _BudgetedJudgeDelegate:
     def parameters(self) -> object:
         return self.delegate.parameters
 
+    @_callback_scope
     async def judge(self, inputs: object) -> object:
         self.guard.check()
         callback = self.delegate.judge

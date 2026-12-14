@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from importlib import import_module
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 from typing import ClassVar, Literal, Self, cast, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, ModelWrapValidatorHandler, model_validator
@@ -99,27 +100,29 @@ def _resolve_model_names(names: tuple[tuple[str, str], ...]) -> tuple[type[BaseM
     return tuple(models)
 
 
-def _canonical_models() -> tuple[type[BaseModel], ...]:
-    return _resolve_model_names(_MATCHED_MODEL_NAMES)
-
-
-def _native_models() -> tuple[type[BaseModel], ...]:
-    return _resolve_model_names(_NATIVE_MODEL_NAMES)
+@lru_cache(maxsize=2)
+def _input_metadata(native: bool) -> tuple[Mapping[int, type[BaseModel]], frozenset[str]]:
+    """Share only SDK class metadata, keeping native and standard rules separate."""
+    names = _MATCHED_MODEL_NAMES + (_NATIVE_MODEL_NAMES if native else ())
+    models = _resolve_model_names(names)
+    # Identity keys avoid invoking caller-controlled class hashing or equality.
+    allowed = MappingProxyType({id(model): model for model in models})
+    return allowed, _matched_boolean_fields(models)
 
 
 def _canonical_matched_input(value: object, *, work_limit: int = 4096, native: bool = False) -> object:
     """Copy only bounded canonical members without invoking a caller serializer."""
-    allowed = _canonical_models() + (_native_models() if native else ())
-    return _MatchedInputCopy(allowed, _matched_boolean_fields(allowed), work_limit).visit(value, 0)
+    allowed, boolean_fields = _input_metadata(bool(native))
+    return _MatchedInputCopy(allowed, boolean_fields, work_limit).visit(value, 0)
 
 
-def _matched_boolean_fields(models: tuple[type[BaseModel], ...]) -> set[str]:
-    return {
+def _matched_boolean_fields(models: tuple[type[BaseModel], ...]) -> frozenset[str]:
+    return frozenset(
         name
         for model in models
         for name, field_info in model.model_fields.items()
         if _boolean_annotation(field_info.annotation)
-    }
+    )
 
 
 def _boolean_annotation(annotation: object) -> bool:
@@ -130,8 +133,8 @@ def _boolean_annotation(annotation: object) -> bool:
 
 @dataclass(slots=True)
 class _MatchedInputCopy:
-    allowed: tuple[type[BaseModel], ...]
-    boolean_fields: set[str]
+    allowed: Mapping[int, type[BaseModel]]
+    boolean_fields: frozenset[str]
     remaining: int
     active: set[int] = field(default_factory=set)
 
@@ -182,7 +185,7 @@ class _MatchedInputCopy:
 
 
 def _primitive_kind(kind: type[object]) -> bool:
-    return any(kind is scalar for scalar in (str, bool, int, float))
+    return kind is str or kind is bool or kind is int or kind is float
 
 
 def _timestamp_text(item: datetime) -> str:
@@ -199,8 +202,8 @@ def _canonical_container(kind: type[object]) -> bool:
     return kind is dict or kind is list or kind is tuple
 
 
-def _known_model_kind(kind: type[object], allowed: tuple[type[BaseModel], ...]) -> bool:
-    return any(kind is model for model in allowed)
+def _known_model_kind(kind: type[object], allowed: Mapping[int, type[BaseModel]]) -> bool:
+    return allowed.get(id(kind)) is kind
 
 
 def _raw_model_fields(item: BaseModel, remaining: int) -> dict[str, object]:
@@ -231,7 +234,7 @@ def _require_mapping_keys(item: dict[object, object]) -> None:
         raise ValueError("matched input requires string dictionary keys")
 
 
-def _require_exact_booleans(item: dict[object, object], boolean_fields: set[str]) -> None:
+def _require_exact_booleans(item: dict[object, object], boolean_fields: frozenset[str]) -> None:
     if any(key in boolean_fields and type(member) is not bool for key, member in item.items()):
         raise ValueError("matched Boolean fields require exact Boolean values")
 

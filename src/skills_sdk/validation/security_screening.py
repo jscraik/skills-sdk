@@ -19,8 +19,8 @@ from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.risk import SecurityFinding, SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyBlocker, PackageSafetyEvidenceReceipt
 from skills_sdk.models.validation import SkillPackageFinding
-from skills_sdk.validation.plugin_capture import capture_plugin_source
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
+from skills_sdk.validation.plugin_package import _validate_plugin_with_payloads
 from skills_sdk.validation.security_signatures import source_security_indicators
 from skills_sdk.validation.skill_package import SkillValidationPolicy, _scan_files
 
@@ -120,23 +120,12 @@ def _screen_plugin_capture(root: Path, supplied: PluginPackageValidation, policy
     candidate = supplied.candidate
     if candidate is None:
         raise ValueError("plugin candidate is unavailable")
-    if not _initial_verification_matches(root, supplied, candidate.source_revision, policy):
-        return _blocker("plugin_security_source_changed")
-    result = _read_plugin_screening(root, supplied, candidate)
+    result = _read_plugin_screening(root, supplied, candidate, policy)
     if isinstance(result, PackageSafetyBlocker):
         return result
     if not _verification_matches(root, supplied, candidate.source_revision, policy):
         return _blocker("plugin_security_source_changed")
     return result
-
-
-def _initial_verification_matches(
-    root: Path,
-    supplied: PluginPackageValidation,
-    revision: str,
-    policy: PluginValidationPolicy,
-) -> bool:
-    return _verification_matches(root, supplied, revision, policy) and supplied.policy == policy
 
 
 def _verification_matches(
@@ -147,12 +136,13 @@ def _verification_matches(
 
 
 def _read_plugin_screening(
-    root: Path, supplied: PluginPackageValidation, candidate: PackageCandidateIdentity
+    root: Path, supplied: PluginPackageValidation, candidate: PackageCandidateIdentity, policy: PluginValidationPolicy
 ) -> _Screening:
-    files, payloads, _directories = capture_plugin_source(root)
-    if files != supplied.files:
+    """Screen the confirmed inspection bytes and leave post-screen verification independent."""
+    fresh, payloads = _validate_plugin_with_payloads(root, candidate.source_revision, policy)
+    if fresh.status != "pass" or fresh != supplied or supplied.policy != policy:
         return _blocker("plugin_security_source_changed")
-    paths = tuple(item.path for item in files)
+    paths = tuple(item.path for item in fresh.files)
     return _screening_result(candidate, paths, payloads, _plugin_indicators)
 
 

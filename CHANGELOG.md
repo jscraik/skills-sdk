@@ -8,6 +8,10 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Matched evaluations reuse model metadata and parsed YAML within callbacks.
+  They check current plugin source and safety before reading provider settings
+  and again before calling the provider.
+
 - Use the [local CLI](docs/cli.md#existing-local-routes) to validate a
   standalone skill, build a receipt or check intake with supplied ownership
   information. A blocked build returns a receipt without a manifest.
