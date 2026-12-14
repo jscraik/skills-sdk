@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from contextlib import redirect_stdout
@@ -57,25 +59,63 @@ class Collection:
         self.identities = [item.nodeid for item in session.items]
 
 
-def select(identities: list[str], index: int, total: int) -> list[str]:
-    """Reject invalid partitions and preserve each collected test exactly once."""
+def select(identities: list[str], index: int, total: int, first: list[str] | None = None) -> list[str]:
+    """Partition by the agreed file plan or stripe individual IDs for a local baseline."""
     if total != 2 or index not in range(total):
         raise ValueError("SDK full CI requires two test shards, indexed 0 and 1")
     _validate_identities(identities, total)
-    groups = _group_files(identities)
-    if len(groups) == 1:
+    if first is None:
         return sorted(identities)[index::total]
-    shards: list[list[str]] = [[], []]
-    for group in sorted(groups.values(), key=len, reverse=True):
-        min(shards, key=len).extend(group)
-    return sorted(shards[index])
+    return _file_selection(identities, index, first)
 
 
-def _group_files(identities: list[str]) -> dict[str, list[str]]:
-    groups: dict[str, list[str]] = {}
-    for identity in sorted(identities):
-        groups.setdefault(identity.partition("::")[0], []).append(identity)
-    return groups
+def _file_selection(identities: list[str], index: int, first: list[str]) -> list[str]:
+    assigned = set(first)
+    if first != sorted(assigned) or not set() < assigned < _paths(identities):
+        raise ValueError("invalid timing allocation")
+    return sorted(item for item in identities if (item.partition("::")[0] in assigned) == (index == 0))
+
+
+def _paths(identities: list[str]) -> set[str]:
+    return {item.partition("::")[0] for item in identities}
+
+
+def _timing_plan(identities: list[str], index: int) -> list[str] | None:
+    paths = _paths(identities)
+    if len(paths) == 1:
+        return None
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "selection"
+        _split_files(sorted(paths), index, output)
+        lines = output.read_text().splitlines()
+    assigned = set(lines)
+    if len(assigned) != len(lines) or not set() < assigned < paths:
+        raise ValueError("invalid CircleCI file selection")
+    return sorted(assigned if index == 0 else paths - assigned)
+
+
+def _split_command(index: int) -> list[str]:
+    return [
+        "circleci",
+        "tests",
+        "run",
+        "--split-by=timings",
+        "--timings-type=file",
+        f"--index={index}",
+        "--total=2",
+        '--command=cat >> "$SDK_TIMING_SELECTION"',
+    ]
+
+
+def _split_files(paths: list[str], index: int, output: Path) -> None:
+    subprocess.run(
+        _split_command(index),
+        input="\n".join(paths) + "\n",
+        env={**os.environ, "SDK_TIMING_SELECTION": str(output)},
+        text=True,
+        timeout=120,
+        check=True,
+    )
 
 
 def _validate_identities(identities: list[str], total: int) -> None:
@@ -152,19 +192,26 @@ def read_catalog(path: Path, expected_revision: str) -> list[str]:
     return catalog["collection"]
 
 
-def run_shard(index: int, total: int, output: Path, catalog: Path) -> int:
-    """Run a verified complete collection's slice with four isolated workers."""
+def _verified_collection(catalog: Path) -> list[str]:
     identities = collect()
     if identities != read_catalog(catalog, revision()):
         raise ValueError("local collection differs from prepared collection")
-    selected = select(identities, index, total)
+    return identities
+
+
+def run_shard(index: int, total: int, output: Path, catalog: Path, timings: bool = False) -> int:
+    """Run a verified complete collection's slice with four isolated workers."""
     files = _ShardFiles(output, index)
+    files.receipt.unlink(missing_ok=True)
+    identities = _verified_collection(catalog)
+    first = _timing_plan(identities, index) if timings else None
+    selected = select(identities, index, total, first)
     _prepare_run(files, _pytest_targets(identities, selected))
     returncode = _run_pytest(files.arguments, files.junit)
     if returncode:
         return returncode
     check_results(files.junit, selected)
-    _write_receipt(files.receipt, index, total, identities, selected)
+    _write_receipt(files.receipt, index, first, identities, selected)
     return 0
 
 
@@ -195,7 +242,6 @@ def _pytest_targets(identities: list[str], selected: list[str]) -> list[str]:
 
 def _prepare_run(files: _ShardFiles, selected: list[str]) -> None:
     files.output.mkdir(parents=True, exist_ok=True)
-    files.receipt.unlink(missing_ok=True)
     files.arguments.write_text("\n".join(selected) + "\n")
     files.junit.unlink(missing_ok=True)
 
@@ -220,12 +266,13 @@ def _pytest_shard_options(arguments: Path, junit: Path) -> list[str]:
     ]
 
 
-def _write_receipt(path: Path, index: int, total: int, collection: list[str], selected: list[str]) -> None:
+def _write_receipt(path: Path, index: int, first: list[str] | None, collection: list[str], selected: list[str]) -> None:
     receipt = {
         "schema_version": 1,
         "revision": revision(),
         "index": index,
-        "total": total,
+        "total": 2,
+        "first_files": first,
         "collection": collection,
         "selected": selected,
     }
@@ -236,9 +283,11 @@ def verify(output: Path, expected_revision: str) -> None:
     """Require both current-source shards and the exact complete collection."""
     receipts = [json.loads((output / f"shard-{index}.json").read_text()) for index in range(2)]
     catalog = read_catalog(output / "collection.json", expected_revision)
+    if receipts[0].get("first_files") != receipts[1].get("first_files"):
+        raise ValueError("shards disagree on timing allocation")
     for index, receipt in enumerate(receipts):
         _check_receipt(receipt, expected_revision, index, catalog)
-        check_results(_ShardFiles(output, index).junit, select(catalog, index, 2))
+        check_results(_ShardFiles(output, index).junit, receipt["selected"])
 
 
 def _check_receipt(receipt: dict[str, Any], revision_id: str, index: int, catalog: list[str]) -> None:
@@ -247,7 +296,7 @@ def _check_receipt(receipt: dict[str, Any], revision_id: str, index: int, catalo
         raise ValueError("stale or invalid shard identity")
     if receipt["collection"] != catalog:
         raise ValueError("shards collected different test suites")
-    if receipt["selected"] != select(catalog, index, 2):
+    if receipt["selected"] != select(catalog, index, 2, receipt.get("first_files")):
         raise ValueError("missing, duplicated or foreign test selection")
 
 
@@ -258,7 +307,7 @@ def main() -> int:
         _write_catalog(args.output)
         return 0
     if args.mode == "run":
-        return run_shard(args.index, args.total, args.output, args.catalog)
+        return run_shard(args.index, args.total, args.output, args.catalog, args.timings)
     verify(args.output, revision())
     print("Both test shards cover the complete prepared revision.")
     return 0
@@ -268,6 +317,7 @@ def _parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["collect", "run", "verify"])
     parser.add_argument("--catalog", type=Path, default=Path("test-results/collection.json"))
+    parser.add_argument("--timings", action="store_true")
     parser.add_argument("--index", type=int, default=0)
     parser.add_argument("--total", type=int, default=2)
     parser.add_argument("--output", type=Path, default=Path("test-results"))

@@ -173,14 +173,15 @@ def test_partition_is_complete_balanced_and_rejects_ambiguous_inputs() -> None:
 
 
 def test_workers_collect_whole_files_without_expanding_partial_selections() -> None:
-    """Balance by case count and keep every parameter in its assigned file."""
+    """Follow historical file assignments and keep every parameter in its assigned file."""
     ids = [f"test_{name}.py::test_x[{i}]" for name, size in zip("abcd", (4, 3, 2, 1), strict=True) for i in range(size)]
-    parts = [select(ids, index, 2) for index in range(2)]
+    first = ["test_a.py", "test_b.py"]
+    parts = [select(ids, index, 2, first) for index in range(2)]
     assert sorted(parts[0] + parts[1]) == ids
-    assert [len(part) for part in parts] == [5, 5]
-    assert select(ids[::-1], 0, 2) == parts[0]
-    assert _pytest_targets(ids, parts[0]) == ["test_a.py", "test_d.py"]
-    assert _pytest_targets(ids, parts[1]) == ["test_b.py", "test_c.py"]
+    assert [len(part) for part in parts] == [7, 3]
+    assert select(ids[::-1], 0, 2, first) == parts[0]
+    assert _pytest_targets(ids, parts[0]) == first
+    assert _pytest_targets(ids, parts[1]) == ["test_c.py", "test_d.py"]
     assert _pytest_targets(ids, ids[:2]) == ids[:2]
 
 
@@ -254,3 +255,42 @@ def test_required_join_cannot_omit_a_shard_or_installed_proof() -> None:
     config = yaml.safe_load((ROOT / ".circleci/config.yml").read_text())
     config["jobs"]["tests"]["parallelism"] = 1
     assert command_contract_findings(config)
+
+
+def _timing_fixture(root: Path) -> dict[str, str]:
+    environment = _fixture_environment()
+    (root / "test_other.py").write_text("def test_other(): pass\n")
+    _initialize_fixture(root, environment)
+    _run_shard_command(root, environment, "collect", check=True)
+    cli = root / "circleci"
+    cli.write_text(
+        '#!/bin/sh\nset -eu\n[ "$1 $2 $3 $4 $6" = "tests run --split-by=timings --timings-type=file --total=2" ]\n'
+        '[ "$(cat)" = "$(printf "test_fixture.py\\ntest_other.py")" ]\n'
+        'case "$5" in --index=0) file=test_other.py;; --index=1) file=test_fixture.py;; *) exit 2;; esac\n'
+        'echo "$file" | sh -c "${7#--command=}"\n'
+    )
+    cli.chmod(0o755)
+    return {**environment, "PATH": f"{root}{os.pathsep}{environment['PATH']}"}
+
+
+def test_timing_selection_requires_agreement_and_fresh_success(tmp_path: Path) -> None:
+    environment = _timing_fixture(tmp_path)
+    for index in range(2):
+        _run_shard_command(tmp_path, environment, "run", "--timings", "--index", str(index), check=True)
+    output = tmp_path / "test-results"
+    assert (output / "shard-0.txt").read_text() == "test_other.py\n"
+    _run_shard_command(tmp_path, environment, "verify", check=True)
+    path = output / "shard-1.json"
+    receipt = json.loads(path.read_text())
+    path.write_text(json.dumps({**receipt, "first_files": ["test_fixture.py"]}))
+    with pytest.raises(ValueError, match="disagree"):
+        verify(output, receipt["revision"])
+    (tmp_path / "circleci").write_text("#!/bin/sh\nexit 3\n")
+    assert _run_shard_command(tmp_path, environment, "run", "--timings", "--index", "1").returncode
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("files", [[], ["unknown"], ["a", "a"], ["a", "b"]])
+def test_invalid_timing_plan_cannot_select_tests(files: list[str]) -> None:
+    with pytest.raises(ValueError, match="invalid timing allocation"):
+        select(["a::one", "b::two"], 0, 2, files)

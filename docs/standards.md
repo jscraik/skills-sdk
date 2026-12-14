@@ -116,10 +116,12 @@ trusted merge once, runs quality checks and builds the wheel, then distributes
 that exact revision and wheel to two test containers and one installed-proof
 container. The full baseline saves its pytest collection against that revision.
 Each test container independently collects the suite and compares it with the
-saved list. The two shards assign the largest files first to the shard with
-fewer tests. This balances case counts without predicting elapsed time.
-Each shard passes whole files to its four workers and verifies individual
-JUnit cases. A single-file suite splits by test ID instead.
+saved list. CircleCI splits the sorted file paths using historical JUnit
+durations. Without timing history CircleCI can split by name. Both containers
+record the same partition from their respective selections. The join rejects
+conflicting plans, missing or repeated cases and results from another revision.
+Each shard runs pytest once with four workers. A single file or a local shard
+run without `--timings` uses alternating sorted test IDs.
 Installed proof retains its `large` allocation and runs concurrently.
 The required `validate` check waits for both lanes and verifies complete,
 successful test receipts against the prepared revision. The full local wrapper
