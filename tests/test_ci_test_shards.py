@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.ci_test_shards import _pytest_targets, check_results, select, verify
+from scripts.ci_test_shards import _parse_selection, _pytest_targets, _timing_plan, check_results, select, verify
 from scripts.circleci_standards import command_contract_findings, validation_scheduled
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -259,15 +259,16 @@ def test_required_join_cannot_omit_a_shard_or_installed_proof() -> None:
 
 def _timing_fixture(root: Path) -> dict[str, str]:
     environment = _fixture_environment()
+    (root / "test_extra.py").write_text("def test_extra(): pass\n")
     (root / "test_other.py").write_text("def test_other(): pass\n")
     _initialize_fixture(root, environment)
     _run_shard_command(root, environment, "collect", check=True)
     cli = root / "circleci"
     cli.write_text(
         '#!/bin/sh\nset -eu\n[ "$1 $2 $3 $4 $6" = "tests run --split-by=timings --timings-type=file --total=2" ]\n'
-        '[ "$(cat)" = "$(printf "test_fixture.py\\ntest_other.py")" ]\n'
-        'case "$5" in --index=0) file=test_other.py;; --index=1) file=test_fixture.py;; *) exit 2;; esac\n'
-        'echo "$file" | sh -c "${7#--command=}"\n'
+        '[ "$(cat)" = "$(printf "test_extra.py\\ntest_fixture.py\\ntest_other.py")" ]\n'
+        'case "$5" in --index=0) echo "test_other.py test_extra.py";; --index=1) echo test_fixture.py;; *) exit 2;;\n'
+        'esac | sh -c "${7#--command=}"\n'
     )
     cli.chmod(0o755)
     return {**environment, "PATH": f"{root}{os.pathsep}{environment['PATH']}"}
@@ -278,7 +279,7 @@ def test_timing_selection_requires_agreement_and_fresh_success(tmp_path: Path) -
     for index in range(2):
         _run_shard_command(tmp_path, environment, "run", "--timings", "--index", str(index), check=True)
     output = tmp_path / "test-results"
-    assert (output / "shard-0.txt").read_text() == "test_other.py\n"
+    assert (output / "shard-0.txt").read_text() == "test_extra.py\ntest_other.py\n"
     _run_shard_command(tmp_path, environment, "verify", check=True)
     path = output / "shard-1.json"
     receipt = json.loads(path.read_text())
@@ -294,3 +295,22 @@ def test_timing_selection_requires_agreement_and_fresh_success(tmp_path: Path) -
 def test_invalid_timing_plan_cannot_select_tests(files: list[str]) -> None:
     with pytest.raises(ValueError, match="invalid timing allocation"):
         select(["a::one", "b::two"], 0, 2, files)
+
+
+@pytest.mark.parametrize("raw", ["a b", "a\nb\n", "  b\t a \r\n"])
+def test_circleci_selection_preserves_exact_file_tokens(raw: str) -> None:
+    assert _parse_selection(raw, {"a", "b", "c"}) == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [(" \n", "empty"), ("a b\na", "duplicate"), ("a foreign", "unknown"), ("a b c", "entire")],
+)
+def test_circleci_selection_rejects_invalid_tokens(raw: str, reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        _parse_selection(raw, {"a", "b", "c"})
+
+
+def test_ambiguous_path_fails_before_timing_split() -> None:
+    with pytest.raises(ValueError, match="without whitespace"):
+        _timing_plan(["test a.py::test_x", "test_b.py::test_y"], 0)

@@ -87,11 +87,25 @@ def _timing_plan(identities: list[str], index: int) -> list[str] | None:
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "selection"
         _split_files(sorted(paths), index, output)
-        lines = output.read_text().splitlines()
-    assigned = set(lines)
-    if len(assigned) != len(lines) or not set() < assigned < paths:
-        raise ValueError("invalid CircleCI file selection")
+        if not output.is_file():
+            raise ValueError("CircleCI did not write a file selection")
+        assigned = _parse_selection(output.read_text(), paths)
     return sorted(assigned if index == 0 else paths - assigned)
+
+
+def _parse_selection(raw: str, paths: set[str]) -> set[str]:
+    """Accept whitespace-separated file tokens without silently dropping duplicates."""
+    tokens = raw.split()
+    assigned = set(tokens)
+    if not assigned:
+        raise ValueError("empty CircleCI file selection")
+    if len(assigned) != len(tokens):
+        raise ValueError("duplicate CircleCI file selection")
+    if assigned - paths:
+        raise ValueError(f"unknown CircleCI files: {len(assigned - paths)} of {len(tokens)}")
+    if assigned == paths:
+        raise ValueError("CircleCI assigned the entire collection to one shard")
+    return assigned
 
 
 def _split_command(index: int) -> list[str]:
@@ -108,6 +122,8 @@ def _split_command(index: int) -> list[str]:
 
 
 def _split_files(paths: list[str], index: int, output: Path) -> None:
+    if any(path.split() != [path] for path in paths):
+        raise ValueError("CircleCI timing split requires file paths without whitespace")
     subprocess.run(
         _split_command(index),
         input="\n".join(paths) + "\n",
