@@ -13,6 +13,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 from referencing import Registry, Resource
+from referencing.exceptions import NoSuchResource
 
 from skills_sdk.core.contract_values import (
     MAX_JSON_NESTING_DEPTH as MAX_JSON_NESTING_DEPTH,
@@ -58,10 +59,12 @@ class SchemaRegistry:
         if name not in SCHEMA_NAMES:
             raise ContractError("unknown_schema", f"unsupported schema: {name}")
         if type(self) is SchemaRegistry:
-            schemas, registry = _packaged_validation_resources()
+            schema = _packaged_schema(name)
+            registry = Registry(retrieve=_retrieve_packaged_schema)
         else:
             schemas, registry = _build_validation_resources(self)
-        validator = Draft202012Validator(schemas[name], format_checker=FormatChecker(), registry=registry)
+            schema = schemas[name]
+        validator = Draft202012Validator(schema, format_checker=FormatChecker(), registry=registry)
         normalized_payload = _require_json_value(payload)
         _validate_structure(name, validator, normalized_payload)
         self._validate_registered_model(name, normalized_payload)
@@ -165,6 +168,16 @@ def _build_validation_resources(loader: SchemaRegistry) -> tuple[dict[str, dict[
 
 
 @cache
-def _packaged_validation_resources() -> tuple[dict[str, dict[str, Any]], Registry]:
-    """Reuse checked package-owned schemas, never public load results or payloads."""
-    return _build_validation_resources(SchemaRegistry())
+def _packaged_schema(name: str) -> dict[str, Any]:
+    """Share only private, checked schemas across validation calls."""
+    return SchemaRegistry().load(name)
+
+
+def _retrieve_packaged_schema(uri: str) -> Resource:
+    """Resolve external references only to known package resources."""
+    for name in SCHEMA_NAMES:
+        if uri == f"https://schemas.skills-sdk.dev/{name}.schema.json":
+            schema = _packaged_schema(name)
+            if schema["$id"] == uri:
+                return Resource.from_contents(schema)
+    raise NoSuchResource(ref=uri)

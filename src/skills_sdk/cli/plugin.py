@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from collections.abc import Callable
@@ -257,6 +256,8 @@ def _add_plugin_quality_parser(commands: Any) -> None:
 
 
 def _run_plugin_quality(arguments: argparse.Namespace, read_input: Callable[..., bytes], pairs: _PairHook) -> int:
+    import asyncio
+
     from skills_sdk.evaluation.plugin_quality import check_plugin_quality
 
     try:

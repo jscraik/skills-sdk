@@ -262,3 +262,42 @@ def test_documented_renewal_requires_expected_blocker(tmp_path: Path) -> None:
             )
             assert result.returncode == (0 if status == 2 else 1), result.stderr
             assert ("RECOVERY_REACHED" in result.stdout) == (status == 2)
+
+
+def test_discovery_skips_validation_and_evaluation_dependencies() -> None:
+    script = (
+        _DISCOVERY_SCRIPT
+        + """
+for name in ('skills_sdk.evaluation', 'skills_sdk.models', 'skills_sdk.providers', 'jsonschema', 'pydantic'):
+    assert name not in sys.modules, name
+"""
+    )
+    result = _python_script(script)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("suffix", ["", ".models", ".core", ".validation"])
+def test_deferred_exports_match_declared_imports(suffix: str) -> None:
+    from importlib import import_module
+
+    package = import_module("skills_sdk" + suffix)
+    assert set(package.__all__) <= set(dir(package))
+    for name in package.__all__:
+        assert getattr(package, name) is not None
+    assert package.__file__ is not None
+    source = ast.parse(Path(package.__file__).read_text(encoding="utf-8"))
+    _check_imports(package, source)
+
+
+def _check_imports(package: object, source: ast.Module) -> None:
+    from importlib import import_module
+
+    for node in ast.walk(source):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("skills_sdk."):
+            assert node.module is not None
+            _check_aliases(package, import_module(node.module), node.names)
+
+
+def _check_aliases(package: object, owner: object, names: list[ast.alias]) -> None:
+    for item in names:
+        assert getattr(package, item.asname or item.name) is getattr(owner, item.name)

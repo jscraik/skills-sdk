@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 from collections.abc import Callable
 from functools import partial
@@ -193,6 +192,8 @@ def _quality_input_blocker() -> LocalCheckResultV2:
 
 
 def _check_quality(arguments: argparse.Namespace, request: Any, assessment: Any) -> LocalCheckResultV2:
+    import asyncio
+
     from skills_sdk.evaluation import check_local_quality
 
     return asyncio.run(
