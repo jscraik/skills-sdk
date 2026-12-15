@@ -6,6 +6,7 @@ import asyncio
 import json
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present
 from pydantic import ValidationError
 from test_matched_execution import _matched
 
@@ -14,7 +15,6 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import execute_matched_lane
 from skills_sdk.models import MatchedExecutionReceipt
 from skills_sdk.models.matched_calibration import _dimension_digest
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 @pytest.fixture(scope="module")

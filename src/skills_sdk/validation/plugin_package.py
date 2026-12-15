@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -238,7 +239,7 @@ def _changed_source_result(policy: PluginValidationPolicy) -> PluginPackageValid
 
 
 def _bound_plugin_result(proof: _PluginProof, policy: PluginValidationPolicy) -> PluginPackageValidation:
-    status = "blocked" if _has_blocker(proof.findings) else "pass"
+    status: Literal["blocked", "pass"] = "blocked" if _has_blocker(proof.findings) else "pass"
     candidate = _plugin_candidate(proof.manifest.name, proof.revision, proof.files)
     mode_digest = canonical_json_sha256([item.model_dump(mode="json") for item in proof.files])
     return PluginPackageValidation(

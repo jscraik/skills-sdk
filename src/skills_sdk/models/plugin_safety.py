@@ -36,7 +36,7 @@ from skills_sdk.models.risk import SecurityFinding, SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyEvidenceReference, PackageSafetyReviewer
 from skills_sdk.models.validation import ValidationSeverity
 
-_PLUGIN_SAFETY_MODELS = frozenset(
+_PLUGIN_SAFETY_MODELS: frozenset[type[BaseModel]] = frozenset(
     {
         *_PLUGIN_MODELS,
         PluginPackageValidation,

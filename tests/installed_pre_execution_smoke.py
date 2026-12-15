@@ -40,7 +40,7 @@ def _host_context(root: Path) -> dict[str, object]:
     definition = load_selected_case(
         _skill(root / "simplify"), source_revision=REVISION, case_id="happy-diff", mode="release"
     )
-    payload = {"prompt": definition.scenario_set.cases[0].prompt}
+    payload: dict[str, object] = {"prompt": definition.scenario_set.cases[0].prompt}
     request = _prepared_request(definition, payload)
     output = "Preserve behavior with focused validation."
     safety = _safety_for(definition, request)

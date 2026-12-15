@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 import pytest
@@ -411,7 +412,7 @@ def test_mutation_race_requires_distinct_lock_digests() -> None:
         MutationRaceEvidence(
             expected_lock_sha256="a" * 64,
             observed_lock_sha256="a" * 64,
-            detected_at=NOW,
+            detected_at=datetime.fromisoformat(NOW),
             evidence_refs=("evidence/race.json",),
         )
 

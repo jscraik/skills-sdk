@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping, _fixture_present
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from test_local_check_cli import REVISION, _fixture
@@ -30,7 +31,6 @@ from skills_sdk.models.packaging import PackageManifestFile
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2, LocalCheckResultV2
 from skills_sdk.models.safety import PackageSafetyReviewer
 from skills_sdk.validation import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping, _fixture_present
 
 
 def _request(root: Path, intent: str = "create") -> dict[str, object]:

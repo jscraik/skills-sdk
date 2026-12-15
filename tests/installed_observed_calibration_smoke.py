@@ -466,7 +466,7 @@ def _fixture_text(value: object) -> str:
 
 def _fixture_mode(value: object) -> Literal["smoke", "release"]:
     assert value in ("smoke", "release")
-    return cast(Literal["smoke", "release"], value)
+    return "smoke" if value == "smoke" else "release"
 
 
 def _fixture_judge(probe: CalibrationProbeExecution) -> FixtureJudge:

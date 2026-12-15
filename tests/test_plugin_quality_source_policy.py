@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 from pydantic import ValidationError
 from test_plugin_quality import REVISION, _passed, _plugin
 
@@ -19,7 +20,6 @@ from skills_sdk.models.plugin_presentation import PluginPresentationCheck
 from skills_sdk.models.plugin_quality import PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 
 @pytest.mark.parametrize("defect", ["revision", "require_version", "require_description"])

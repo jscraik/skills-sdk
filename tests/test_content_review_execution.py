@@ -93,7 +93,11 @@ def test_daemon_spawn_context_blocks_and_recovers(tmp_path: Path, monkeypatch: p
 
 
 class BlockingReviewer:
-    reviewer = PackageSafetyReviewer(
+    @property
+    def reviewer(self) -> PackageSafetyReviewer:
+        return self._reviewer
+
+    _reviewer = PackageSafetyReviewer(
         adapter_id="fixture-review", adapter_version_or_digest="1", method="static_analysis"
     )
 
@@ -110,7 +114,7 @@ class SlowStartingBlockingReviewer(BlockingReviewer):
     @property
     def reviewer(self) -> PackageSafetyReviewer:
         time.sleep(2)
-        return BlockingReviewer.reviewer
+        return BlockingReviewer._reviewer
 
 
 @pytest.mark.parametrize("adapter_type", [BlockingReviewer, SlowStartingBlockingReviewer])
@@ -173,7 +177,7 @@ class StartupDelayReviewer(FixtureReviewer):
         self.finished.write_text("metadata completed")
         if self.fail:
             raise OSError("private startup diagnostic")
-        return FixtureReviewer.reviewer
+        return FixtureReviewer._reviewer
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -326,7 +330,7 @@ class BlockingMetadataReviewer(FixtureReviewer):
     @property
     def reviewer(self) -> PackageSafetyReviewer:
         time.sleep(60)
-        return FixtureReviewer.reviewer
+        return FixtureReviewer._reviewer
 
 
 @pytest.mark.parametrize("adapter_type", [NeverReturningReviewer, BlockingMetadataReviewer])

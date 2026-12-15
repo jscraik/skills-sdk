@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _invoke_untyped_fixture
 from pydantic import ValidationError
 from test_codex_judge import _events, _executable
 from test_live_selected_case import _Provider
@@ -29,7 +30,6 @@ from skills_sdk.models.observed_calibration import (
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 from skills_sdk.providers.codex_judge import CodexCalibrationJudgeAdapter, CodexJudgeAdapter, CodexJudgeSettings
-from tests.installed_observed_calibration_smoke import _fixture_instance
 
 
 async def _retain(ref: str, data: bytes) -> None:
@@ -74,7 +74,7 @@ def _replace_judge(
     executions: tuple[CalibrationProbeExecution, ...], index: int, judge: object
 ) -> tuple[CalibrationProbeExecution, ...]:
     frames = list(executions)
-    frames[index] = replace(frames[index], judge=judge)
+    frames[index] = _invoke_untyped_fixture(replace, frames[index], judge=judge)
     return tuple(frames)
 
 

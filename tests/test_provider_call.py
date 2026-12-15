@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol, TypeVar, cast
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
+from test_provider_execution_contracts import _request
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -29,8 +31,6 @@ from skills_sdk.providers import (
     ProviderCallOutcome,
     execute_provider_call,
 )
-from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
-from tests.test_provider_execution_contracts import _request
 
 _T = TypeVar("_T")
 
@@ -379,7 +379,7 @@ def test_unknown_exception_is_indeterminate_without_exception_text(failure: Exce
 @pytest.mark.parametrize(("timeout", "code"), [(30.0, "provider_call_timeout"), (5.0, "provider_idle_timeout")])
 def test_overall_and_idle_timeout_are_typed(timeout: float, code: str) -> None:
     request = _provider_request(None)
-    mode = "complete" if timeout == 30.0 else "stream"
+    mode: Literal["complete", "stream"] = "complete" if timeout == 30.0 else "stream"
     adapter = FakeAdapter(request, mode=mode, clock=FakeClock(timeout))
 
     outcome = _run(request, None, adapter)
@@ -456,11 +456,17 @@ def test_cancellation_stops_and_cleans_up_once() -> None:
     assert adapter.cleanup_calls == 1
 
 
+def _cost_observation(amount: str, currency: str) -> ProviderCostObservation:
+    return ProviderCostObservation.model_validate(
+        {"amount": amount, "currency": currency, "observed_at": "2026-09-08T10:00:00Z"}
+    )
+
+
 def test_usage_and_decimal_cost_are_preserved_as_adapter_observations() -> None:
     request = _provider_request(None)
     adapter = FakeAdapter(request)
     usage = ProviderUsageMetadata(unit_kind="tokens", input_units=2, output_units=3, total_units=5)
-    cost = ProviderCostObservation(amount="0.1250", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    cost = _cost_observation("0.1250", "USD")
     adapter.complete_value = ProviderAdapterComplete("answer", ("evidence/output.json",), usage, cost)
 
     outcome = _run(request, None, adapter)

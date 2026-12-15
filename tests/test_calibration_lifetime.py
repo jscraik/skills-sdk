@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from observed_calibration_fixtures import NumericJudge
 from test_matched_calibration import DimensionJudge, _dimensions
 from test_matched_comparison import _plan
@@ -92,9 +93,13 @@ def _defective_trial_schedule(
 ) -> tuple[CalibrationProbeExecution, ...]:
     first, last = batch[0], batch[-1]
     changes = _trial_schedule_variants(first, last.trial_adapters[0])
-    broken = (*batch[:-1], replace(last, trial_adapters=changes[problem]))
+    broken = (*batch[:-1], _invoke_untyped_fixture(replace, last, trial_adapters=changes[problem]))
     # A separate unused capability proves that schedule admission precedes metadata reads.
-    return (replace(broken[0], judge=_Unreadable()), *broken[1:]) if problem != "judge_alias" else broken
+    return (
+        (_invoke_untyped_fixture(replace, broken[0], judge=_Unreadable()), *broken[1:])
+        if problem != "judge_alias"
+        else broken
+    )
 
 
 def _trial_schedule_variants(first: CalibrationProbeExecution, pair: CalibrationTrialAdapters) -> dict[str, object]:
@@ -104,7 +109,7 @@ def _trial_schedule_variants(first: CalibrationProbeExecution, pair: Calibration
         "pair_type": (object(),),
         "provider_alias": (replace(pair, provider=first.provider),),
         "judge_alias": (replace(pair, judge=first.judge),),
-        "cross_role": (replace(pair, judge=first.provider),),
+        "cross_role": (_invoke_untyped_fixture(replace, pair, judge=first.provider),),
         "missing_provider": (_partial_pair("judge", pair.judge),),
         "missing_judge": (_partial_pair("provider", pair.provider),),
     }

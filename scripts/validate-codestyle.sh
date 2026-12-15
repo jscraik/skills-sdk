@@ -9,7 +9,7 @@ export MISE_CEILING_PATHS="$repo_root/.."
 mise exec -- uv run --frozen ruff format --check --no-cache .
 mise exec -- uv run --frozen ruff check --no-cache .
 mise exec -- uv run --frozen ruff check --no-cache --preview --select RUF055 .
-mise exec -- uv run --frozen mypy
+mise exec -- uv run --frozen --extra images mypy
 mise exec -- uv run --frozen python scripts/check_repository_standards.py
 prose_files=()
 while IFS= read -r prose_file; do

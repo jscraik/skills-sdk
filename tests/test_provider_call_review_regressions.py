@@ -7,9 +7,10 @@ from typing import Literal, TypeVar
 
 import pytest
 from pydantic import ValidationError
+from test_provider_call import FakeAdapter, _cost_observation, _provider_request, _run
 
 from skills_sdk.core.errors import ContractError
-from skills_sdk.models.provider_call import ProviderCallPublicResult, ProviderCostObservation
+from skills_sdk.models.provider_call import ProviderCallPublicResult
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import (
     ProviderAdapterChunk,
@@ -20,7 +21,6 @@ from skills_sdk.providers import (
     execute_provider_call,
 )
 from skills_sdk.providers.types import AsyncioProviderCallClock, ProviderCallOutcome
-from tests.test_provider_call import FakeAdapter, _provider_request, _run
 
 _T = TypeVar("_T")
 
@@ -298,9 +298,9 @@ def test_unpaired_surrogate_adapter_text_is_an_invalid_event(mode: Literal["comp
 @pytest.mark.parametrize("amount", ["1e3", "-0"])
 def test_cost_amount_rejects_noncanonical_wire_forms(amount: str) -> None:
     with pytest.raises(ValueError, match="decimal string"):
-        ProviderCostObservation(amount=amount, currency="USD", observed_at="2026-09-08T10:00:00Z")
+        _cost_observation(amount, "USD")
 
-    valid = ProviderCostObservation(amount="0", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    valid = _cost_observation("0", "USD")
     assert str(valid.amount) == "0"
 
 
@@ -355,7 +355,7 @@ def test_selected_adapter_hook_signature_is_validated() -> None:
 def test_nested_public_result_serialization_failure_is_typed() -> None:
     request = _provider_request(None)
     adapter = FakeAdapter(request)
-    cost = ProviderCostObservation(amount="1", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    cost = _cost_observation("1", "USD")
     result = _run(request, None, adapter).public_result
     forged_cost = cost.model_copy(update={"amount": object()})
     forged = result.model_copy(update={"cost": forged_cost})

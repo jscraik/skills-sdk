@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_present
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
+from test_provider_execution_contracts import _request
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -22,8 +24,6 @@ from skills_sdk.models.risk import SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
 from skills_sdk.packaging import build_skill_package
 from skills_sdk.validation.security_screening import screen_package_security
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_present
-from tests.test_provider_execution_contracts import _request
 
 NOW = datetime(2026, 10, 8, 9, 0, tzinfo=UTC)
 

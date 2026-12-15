@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -60,7 +60,8 @@ class SchemaRegistry:
             raise ContractError("unknown_schema", f"unsupported schema: {name}")
         if type(self) is SchemaRegistry:
             schema = _packaged_schema(name)
-            registry = Registry(retrieve=_retrieve_packaged_schema)
+
+            registry = _packaged_registry()
         else:
             schemas, registry = _build_validation_resources(self)
             schema = schemas[name]
@@ -160,6 +161,12 @@ def _validate_structure(name: str, validator: Draft202012Validator, payload: Jso
         raise ContractError("contract_validation_failed", f"{name} rejected the payload", details)
 
 
+def _packaged_registry() -> Registry:
+    # referencing wraps attrs.frozen, hiding its generated constructor from mypy.
+    registry_factory: Callable[..., Registry] = Registry
+    return registry_factory(retrieve=_retrieve_packaged_schema)
+
+
 def _build_validation_resources(loader: SchemaRegistry) -> tuple[dict[str, dict[str, Any]], Registry]:
     """Build private, prechecked schemas and their reference resolver."""
     schemas = {name: loader.load(name) for name in SCHEMA_NAMES}
@@ -180,4 +187,4 @@ def _retrieve_packaged_schema(uri: str) -> Resource:
             schema = _packaged_schema(name)
             if schema["$id"] == uri:
                 return Resource.from_contents(schema)
-    raise NoSuchResource(ref=uri)
+    raise NoSuchResource(uri)

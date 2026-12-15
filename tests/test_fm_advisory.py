@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_present
 from pydantic import ValidationError
 
 from skills_sdk.cli.main import main
@@ -20,7 +21,6 @@ from skills_sdk.providers import _fm_advisory_protocol as protocol
 from skills_sdk.providers import fm_advisory
 from skills_sdk.providers.fm_advisory import advise_with_fm
 from skills_sdk.validation import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_present
 
 
 def request_data() -> dict[str, object]:

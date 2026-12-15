@@ -9,6 +9,8 @@ from typing import cast
 
 import pytest
 import yaml
+from test_pre_execution_safety_contracts import safety_for_package
+from test_provider_execution_contracts import _request
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -26,8 +28,6 @@ from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 from skills_sdk.providers import ProviderAdapterComplete, ProviderAdapterFailure
-from tests.test_pre_execution_safety_contracts import safety_for_package
-from tests.test_provider_execution_contracts import _request
 
 REVISION = "1" * 40
 

@@ -8,11 +8,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_mapping, _fixture_present, _fixture_text
 
 from skills_sdk.cli.main import main
 from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.validation import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_present, _fixture_text
 
 REVISION = "1" * 40
 

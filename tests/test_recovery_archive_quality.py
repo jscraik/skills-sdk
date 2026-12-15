@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import Any, assert_type
 
 import pytest
+from installed_observed_calibration_smoke import (
+    _fixture_instance,
+    _fixture_list,
+    _fixture_mapping,
+    _fixture_present,
+)
 from pydantic import ValidationError
 from test_saved_release_quality import _assert_schema_valid, _refresh_binding, saved_request
 
@@ -22,12 +28,6 @@ from skills_sdk.models.intake import (
 )
 from skills_sdk.models.package import ArchiveSourceProvenance, ArchiveSourceSnapshot, SavedReleaseSnapshot
 from skills_sdk.models.plugin_quality import PluginQualityRequestV2, PluginQualityRequestV3, PluginQualityResultV3
-from tests.installed_observed_calibration_smoke import (
-    _fixture_instance,
-    _fixture_list,
-    _fixture_mapping,
-    _fixture_present,
-)
 
 _ARCHIVE_FIELDS = {
     "mode": ("root_mode_manifest_sha256", "b" * 64),

@@ -12,9 +12,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _fixture_mapping, _fixture_text
 from test_validation_performance import ROOT, _accept_main, _commit_fixture, _fixture_environment, _git, _repository
-
-from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_text
 
 
 def test_python_hook_selects_python_files_without_additional_filters() -> None:

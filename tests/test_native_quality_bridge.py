@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _fixture_present
 from pydantic import ValidationError
 from test_local_check_cli import REVISION
 from test_quality_workflow import QualityFixtureReviewer, _assessment, _request
@@ -20,11 +21,11 @@ from skills_sdk.models.observed_calibration import (
     HeldOutCalibrationProbe,
     NativeCalibrationPlan,
     NativeCalibrationReceipt,
+    ObservedCalibrationProbeResult,
 )
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2
 from skills_sdk.providers.codex_judge import CodexJudgeSettings
 from skills_sdk.validation import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 _SETTINGS = CodexJudgeSettings("gpt-6.1-sol", "0.153.4", ())
 _CALIBRATION_MINIMUMS = {
@@ -57,7 +58,7 @@ def _observation(plan: NativeCalibrationPlan) -> NativeCalibrationReceipt:
     return NativeCalibrationReceipt(
         plan=plan,
         status="pass",
-        results=results,
+        results=tuple(ObservedCalibrationProbeResult.model_validate(row) for row in results),
         judge_invocation_count=len(results),
         judge_execution_performed=True,
     )
@@ -298,7 +299,7 @@ def _invalid_observation(observed: NativeCalibrationReceipt, defect: str) -> Nat
         candidate = observed.plan.candidate.model_copy(update={"source_revision": "2" * 40})
         assert observed.plan is not None
         return observed.model_copy(update={"plan": observed.plan.model_copy(update={"candidate": candidate})})
-    overwrites = {
+    overwrites: dict[str, dict[str, object]] = {
         "partial": {"results": observed.results[:-1]},
         "failed": {"status": "blocked"},
         "copied": {"judge_invocation_count": True},

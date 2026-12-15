@@ -14,6 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import (
+    _fixture_list,
+    _fixture_mapping,
+    _fixture_present,
+)
 from pydantic import ValidationError
 from test_plugin_quality import _passed, _plugin
 
@@ -26,11 +31,6 @@ from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2
 from skills_sdk.validation.plugin_package import PluginValidationPolicy
-from tests.installed_observed_calibration_smoke import (
-    _fixture_list,
-    _fixture_mapping,
-    _fixture_present,
-)
 
 _FORK_SCRIPT = """
 import asyncio, os, select, signal, threading
@@ -232,9 +232,9 @@ def _assert_oversized_child_payloads_rejected(
             PluginQualityRequest.model_validate(value)
     envelope = result.model_copy(update={"request": copied})
     raw_envelope = {**result.model_dump(mode="json"), "request": request}
-    for value in (envelope, raw_envelope):
+    for submitted in (envelope, raw_envelope):
         with pytest.raises(ValidationError, match="child count"):
-            PluginQualityResult.model_validate(value)
+            PluginQualityResult.model_validate(submitted)
 
 
 def test_combined_retention_budget_returns_typed_blocker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _invoke_untyped_fixture
 from pydantic import ValidationError
 from test_live_selected_case import _Provider
 from test_matched_calibration import DimensionJudge, _dimensions
@@ -34,13 +35,13 @@ from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt, _di
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedComparisonRubric, MatchedVariantJudgment
 from skills_sdk.models.observed_calibration import (
     NativeCalibrationPlan,
+    NativeCalibrationReceipt,
     ObservedCalibrationPlan,
     ObservedCalibrationReceipt,
 )
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers.types import JsonValue, ProviderAdapterComplete
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
 def _native_identity(rubric: MatchedComparisonRubric) -> tuple[CodexNativeJudgeParameters, ProviderIdentityV2]:
@@ -136,8 +137,10 @@ def test_native_dimensional_producer_rejects_numeric_consumer_and_recovers(tmp_p
     assert asyncio.run(execute_matched_calibration(plan, _plan().rubric, frames)).status == "blocked"
     assert not events
     result = asyncio.run(execute_native_matched_calibration(plan, _plan().rubric, frames))
-    assert result.status == "pass" and _fixture_present(result.calibration).judge_invocation_count == 6
-    assert [row.score for row in _fixture_present(result.calibration).results] == [0.9, 0.1] * 3
+    observed = _fixture_instance(result.calibration, NativeCalibrationReceipt)
+    assert result.status == "pass" and observed.judge_invocation_count == 6
+    assert [row.score for row in observed.results] == [0.9, 0.1] * 3
+
     assert NativeMatchedCalibrationReceipt.model_validate_json(result.model_dump_json()) == result
     with pytest.raises(ValidationError):
         MatchedCalibrationReceipt.model_validate(result)
@@ -171,7 +174,7 @@ def test_late_source_mismatch_precedes_capability_access(tmp_path: Path) -> None
         def __getattribute__(self, name: str) -> object:
             raise AssertionError(f"premature capability access: {name}")
 
-    guarded = tuple(replace(frame, provider=Trap(), judge=Trap()) for frame in frames)
+    guarded = tuple(_invoke_untyped_fixture(replace, frame, provider=Trap(), judge=Trap()) for frame in frames)
     last = guarded[-1]
     guarded = (*guarded[:-1], replace(last, request=last.request.model_copy(update={"case_id": "wrong"})))
     result = asyncio.run(execute_native_matched_calibration(plan, _plan().rubric, guarded))
@@ -212,8 +215,11 @@ def test_failure_retains_honest_partial_counts_then_recovers(tmp_path: Path, fai
     plan, frames, events = _native_dimensions(tmp_path)
     _break_callback(frames[1].judge, failure)
     result = asyncio.run(execute_native_matched_calibration(plan, _plan().rubric, frames))
-    assert result.status == "blocked" and _fixture_present(result.calibration).judge_invocation_count == 2
-    assert len(result.judgments) == len(_fixture_present(result.calibration).results) == 1
+    assert (
+        result.status == "blocked"
+        and _fixture_instance(result.calibration, NativeCalibrationReceipt).judge_invocation_count == 2
+    )
+    assert len(result.judgments) == len(_fixture_instance(result.calibration, NativeCalibrationReceipt).results) == 1
     assert events.count("provider") == 2
     assert "private-marker" not in result.model_dump_json()
 
@@ -383,6 +389,7 @@ async def _cancel_in_judgment(plan: NativeCalibrationPlan, frames: tuple[Calibra
     async def wait_for_cancellation(inputs: object) -> object:
         started.set()
         await asyncio.Future()
+        raise AssertionError("unexpected wakeup")
 
     object.__setattr__(frames[0].judge, "judge", wait_for_cancellation)
     task = asyncio.create_task(execute_native_matched_calibration(plan, _plan().rubric, frames))

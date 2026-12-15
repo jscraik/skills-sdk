@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 from test_codex_judge import _events, _executable, _retain_noop
 from test_live_selected_case import _Provider, _safety_for, _setup
 
@@ -21,7 +22,6 @@ from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 from skills_sdk.providers import codex_judge
 from skills_sdk.providers.codex_judge import CodexJudgeAdapter, CodexJudgeSettings
-from tests.installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 
 _ASSERTION_MUTATIONS = {
     "mapping": (2, {"unbound": "instruction"}),
@@ -120,13 +120,17 @@ def _invalid_assertion_input(inputs: SelectedCaseJudgeInput, root: Path, malform
     if malformed == "weaker":
         return replace(inputs, assertions=inputs.assertions[:1])
     if malformed == "extra_field":
-        return replace(inputs, assertions=tuple((*item, "unbound instruction") for item in inputs.assertions))
+        return _invoke_untyped_fixture(
+            replace, inputs, assertions=tuple((*item, "unbound instruction") for item in inputs.assertions)
+        )
     field, value = _assertion_mutation(inputs, root, malformed)
     first = list(inputs.assertions[0])
     first[field] = value
     changed = (tuple(first), *inputs.assertions[1:])
     contract = [{"id": item[0], "type": item[1], "all_of": item[2], "any_of": item[3]} for item in changed]
-    return replace(inputs, assertions=changed, assertion_contract_sha256=codex_judge.canonical_json_sha256(contract))
+    return _invoke_untyped_fixture(
+        replace, inputs, assertions=changed, assertion_contract_sha256=codex_judge.canonical_json_sha256(contract)
+    )
 
 
 async def _failed_retention(ref: str, data: bytes) -> None:

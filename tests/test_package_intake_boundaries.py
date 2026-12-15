@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from pydantic import ValidationError
 from test_package_intake import FIXTURE_ROOT, _context
 
@@ -21,7 +22,6 @@ from skills_sdk.models.package import IntakeChecks, IntakeDecisionStatus
 from skills_sdk.models.packaging import PackageManifestFile
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation import SkillValidationPolicy, validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
 @pytest.mark.parametrize("attack", ("order", "dependencies", "decision"))

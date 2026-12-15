@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
 
@@ -18,7 +19,6 @@ from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope, MatchedPluginScope
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
 from skills_sdk.validation import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 
 def _capture(root: Path, count: int, revision: str) -> dict[str, object]:
@@ -268,7 +268,7 @@ def test_case_references_cannot_select_an_unselected_child(tmp_path: Path, refer
     raw = good.model_dump(mode="json")
     raw["reference_paths"] = [reference]
     if form == "copy":
-        forged = good.model_copy(update={"reference_paths": (reference,)})
+        forged: object = good.model_copy(update={"reference_paths": (reference,)})
     else:
         forged = _forged_model(good, raw, form)
     with pytest.raises(ValueError, match="selected child"):

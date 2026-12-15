@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from mypy import api as mypy_api
 
 from scripts.repository_config_standards import (
     REQUIRED_MYPY_FILES,
@@ -305,8 +306,34 @@ def test_pytest_selection_suppression_is_rejected(addopts: str) -> None:
     assert [finding.code for finding in findings] == ["test-selection"]
 
 
-def test_narrowed_mypy_target_set_is_rejected() -> None:
-    pyproject = {"tool": {"ruff": {"lint": {}}, "mypy": {"files": ["scripts/__init__.py"]}}}
+def test_mypy_discovers_new_modules_in_every_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    shutil.copyfile(REPOSITORY_ROOT / "pyproject.toml", "pyproject.toml")
+    modules = [Path("src/skills_sdk/new_source.py"), Path("scripts/new_script.py"), Path("tests/test_new.py")]
+    for module in modules:
+        module.parent.mkdir(parents=True)
+        module.write_text('value: int = "invalid"\n', encoding="utf-8")
+    stdout, stderr, status = mypy_api.run([])
+    assert status == 1, (stdout, stderr)
+    for module in modules:
+        assert f"{module}:1: error:" in stdout, (stdout, stderr)
+    assert stdout.count("[assignment]") == len(modules)
+
+
+def test_type_gates_cover_all_python_roots() -> None:
+    config = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text())
+    assert config["tool"]["mypy"]["files"] == ["src", "scripts", "tests"]
+    codestyle = (REPOSITORY_ROOT / "scripts/validate-codestyle.sh").read_text()
+    baseline = (REPOSITORY_ROOT / "scripts/validate-repository.sh").read_text()
+    assert "mise exec -- uv run --frozen --extra images mypy" in codestyle.splitlines()
+    assert "  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python .venv" in baseline.splitlines()
+
+
+@pytest.mark.parametrize("omitted", ["src", "scripts", "tests"])
+def test_narrowed_mypy_target_set_is_rejected(omitted: str) -> None:
+    pyproject = {
+        "tool": {"ruff": {"lint": {}}, "mypy": {"files": [root for root in REQUIRED_MYPY_FILES if root != omitted]}}
+    }
 
     findings = _tooling_suppression_findings(pyproject)
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from matched_execution_fixtures import MatchedFixture, MatchedProvider
 from pydantic import ValidationError
 from test_matched_execution import _matched
@@ -70,8 +71,8 @@ def test_changed_handoff_rejects_without_capability_access_then_recovers(change:
 
 
 def _guard_handoff_capabilities(pair: MatchedCaseExecution) -> MatchedCaseExecution:
-    baseline = replace(pair.baseline, provider=_NoCapabilityAccess())
-    candidate = replace(pair.candidate, judge=_NoCapabilityAccess())
+    baseline = _invoke_untyped_fixture(replace, pair.baseline, provider=_NoCapabilityAccess())
+    candidate = _invoke_untyped_fixture(replace, pair.candidate, judge=_NoCapabilityAccess())
     return replace(pair, baseline=baseline, candidate=candidate)
 
 
@@ -184,7 +185,9 @@ def _reject_bad_cloud_recovery(
 
 
 def _guard_candidate(pair: MatchedCaseExecution) -> MatchedCaseExecution:
-    candidate = replace(pair.candidate, provider=_NoCapabilityAccess(), judge=_NoCapabilityAccess())
+    candidate = _invoke_untyped_fixture(
+        replace, pair.candidate, provider=_NoCapabilityAccess(), judge=_NoCapabilityAccess()
+    )
     return replace(pair, candidate=candidate)
 
 

@@ -15,6 +15,7 @@ from typing import Any
 
 import matched_execution_fixtures as matched_fixture
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from test_matched_execution import _matched
 
 from skills_sdk.core.digests import canonical_json_sha256
@@ -149,7 +150,7 @@ def _review_expectation(
 
 
 def _defective_policy(policy: LocalReviewPolicy, defect: str) -> LocalReviewPolicy | None:
-    changes = {
+    changes: dict[str, dict[str, object]] = {
         "plan": {"plan_sha256": "0" * 64},
         "scope": {"purpose": "execute"},
         "expired": {"retrieved_at": time.time() - 700, "deadline": time.time() - 101},
@@ -159,7 +160,7 @@ def _defective_policy(policy: LocalReviewPolicy, defect: str) -> LocalReviewPoli
         "resources": {"reviews": (replace(policy.reviews[0], files_sha256="0" * 64), policy.reviews[1])},
         "boolean_completion": {"reviews": (replace(policy.reviews[0], completed_at=True), policy.reviews[1])},
     }
-    return None if defect == "missing" else replace(policy, **changes[defect])
+    return None if defect == "missing" else _invoke_untyped_fixture(replace, policy, **changes[defect])
 
 
 def _tamper_final_candidate_origin(policy: LocalReviewPolicy, host: _Host, defect: str) -> LocalReviewPolicy:
@@ -294,7 +295,9 @@ class _Access:
 
 def _observe(batch: tuple[MatchedCaseExecution, ...], accesses: list[str]) -> tuple[MatchedCaseExecution, ...]:
     def wrap(frame: MatchedVariantExecution) -> MatchedVariantExecution:
-        return replace(frame, provider=_Access(frame.provider, accesses), judge=_Access(frame.judge, accesses))
+        return _invoke_untyped_fixture(
+            replace, frame, provider=_Access(frame.provider, accesses), judge=_Access(frame.judge, accesses)
+        )
 
     return tuple(MatchedCaseExecution(wrap(pair.baseline), wrap(pair.candidate)) for pair in batch)
 

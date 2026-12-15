@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_present
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from test_plugin_presentation import _request as presentation_request
@@ -24,7 +25,6 @@ from skills_sdk.models.plugin_quality import (
     PluginQualityResult,
 )
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 def test_request_schema_and_forged_nested_child_are_revalidated(tmp_path: Path) -> None:
@@ -341,15 +341,15 @@ def _child_errors(name: str, child: object) -> list[object]:
 def test_child_selector_rejects_invalid_and_accepts_direct_paths(tmp_path: Path, path: str) -> None:
     """Model, packaged schemas, registry and public service require a direct skills/<name>."""
     root, payload, found, shown = _plugin(tmp_path)
-    children: Any = payload["children"]
-    forged = {**payload, "children": [{**children[0], "path": path}]}
+    child = {**_fixture_mapping(_fixture_list(payload["children"])[0]), "path": path}
+    forged = {**payload, "children": [child]}
     with pytest.raises(ValidationError):
         PluginQualityRequest.model_validate(forged)
-    assert all(_child_errors(n, forged["children"][0]) for n in ("plugin-quality-request.v1", "plugin-quality.v1"))
+    assert all(_child_errors(n, child) for n in ("plugin-quality-request.v1", "plugin-quality.v1"))
     with pytest.raises(ContractError):
         SchemaRegistry().validate("plugin-quality-request.v1", forged)
     blocked = asyncio.run(check_plugin_quality(root, forged, assessments=found, presentation_request=shown))
     assert blocked.blocker is not None and blocked.blocker.code == "plugin_quality_request_invalid"
     for direct in ("skills/ordinary", "skills/café-技能"):
         for n in ("plugin-quality-request.v1", "plugin-quality.v1"):
-            assert not _child_errors(n, {**children[0], "path": direct})
+            assert not _child_errors(n, {**child, "path": direct})

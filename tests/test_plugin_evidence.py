@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -15,7 +16,6 @@ from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation,
 from skills_sdk.validation import candidate_evidence as evidence_service
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 
 REVISION = "1" * 40
 
@@ -91,6 +91,7 @@ def test_invalid_raw_and_nested_copied_inputs_fail_before_source(tmp_path: Path)
     root, good = _fixture(tmp_path)
     manifest = _fixture_present(good.manifest).model_copy(update={"undeclared": True})
     malformed = good.model_copy(update={"manifest": manifest})
+    invalid: object
     for invalid in ({}, malformed, good.model_copy(update={"release_ready": True})):
         assert (
             _code(verify_plugin_package_validation(root, invalid, source_revision=REVISION))
@@ -129,6 +130,7 @@ def test_explicit_policy_survives_invalid_mismatch_and_recovery(tmp_path: Path, 
 def _assert_invalid_preserves_policy(
     root: Path, capture: PluginPackageValidation, policy: PluginValidationPolicy
 ) -> None:
+    invalid: object
     for invalid in ({}, capture.model_copy(update={"release_ready": True})):
         rejected = verify_plugin_package_validation(root, invalid, source_revision=REVISION, policy=policy)
         assert _code(rejected) == "plugin_evidence_invalid"
@@ -235,7 +237,10 @@ def test_nested_selected_settings_are_hash_bound_without_raw_retention(tmp_path:
 def _write_nested_settings(root: Path, source: str) -> dict[str, object]:
     manifest = root / "plugin.json"
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    settings = {"nested": [None, 1.5, {"execution_authorized": True}], "opaque": "SYNTHETIC-PRIVATE-VALUE"}
+    settings: dict[str, object] = {
+        "nested": [None, 1.5, {"execution_authorized": True}],
+        "opaque": "SYNTHETIC-PRIVATE-VALUE",
+    }
     metadata["extensions"]["com.openai"] = settings if source == "inline" else False
     _write_root_manifest(root, metadata)
     (root / ".codex-plugin" / "plugin.json").write_text(json.dumps(settings), encoding="utf-8")

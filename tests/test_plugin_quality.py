@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from test_plugin_presentation import _image, _manifest
@@ -29,7 +30,6 @@ from skills_sdk.models.plugin_quality import (
 )
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 REVISION = "1" * 40
 
@@ -98,7 +98,7 @@ def _plugin(root: Path) -> tuple[Path, dict[str, object], dict[str, object], dic
     child = _move_child(root, plugin)
     _write_manifest(plugin)
     path = child.relative_to(plugin).as_posix()
-    payload = {"children": [{"path": path, "request": request}]}
+    payload: dict[str, object] = {"children": [{"path": path, "request": request}]}
     _bind_request(payload, _capture(plugin))
     return plugin, payload, {path: _assessment(child)}, presentation_request(plugin)
 

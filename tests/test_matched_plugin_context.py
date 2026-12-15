@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation import matched_plugin_context as service
@@ -208,7 +209,7 @@ def test_noncanonical_selection_returns_typed_blocker_and_recovers(tmp_path: Pat
     root = _plugin(tmp_path)
     definition, context = _prepared(root, ("skills/alpha",))
     with pytest.raises(ContractError, match="invalid_matched_plugin_context"):
-        prepare_matched_plugin_context(definition, replace(context, **{field: value}))
+        prepare_matched_plugin_context(definition, _invoke_untyped_fixture(replace, context, **{field: value}))
     assert _json_object(prepare_matched_plugin_context(definition, context))["prompt"] == "Review the plugin."
 
 

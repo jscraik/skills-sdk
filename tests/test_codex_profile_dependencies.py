@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from test_codex_profile_binding import _CATALOGUE, _CLOUD, _LOCAL, _PROVIDER
 
 from skills_sdk.core.errors import ContractError
@@ -95,7 +96,7 @@ def test_native_catalogue_keeps_closed_root_validation_and_recovery(root: dict) 
 )
 def test_dependency_resolution_revalidates_selection_metadata(field: str, value: object) -> None:
     parsed = _parse_codex_profile(_LOCAL, "local")
-    forged = replace(parsed, **{field: value})
+    forged = _invoke_untyped_fixture(replace, parsed, **{field: value})
     with pytest.raises(ContractError, match="model_profile_input_changed"):
         _resolve_profile_dependencies(forged, _LOCAL, _PROVIDER, _CATALOGUE)
     assert _resolve_profile_dependencies(parsed, _LOCAL, _PROVIDER, _CATALOGUE).provider_sha256

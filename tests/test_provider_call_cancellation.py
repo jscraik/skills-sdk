@@ -10,9 +10,11 @@ import sys
 import weakref
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from test_provider_call import FakeAdapter, _provider_request
 
 from skills_sdk.providers import (
     ProviderAdapterChunk,
@@ -24,7 +26,6 @@ from skills_sdk.providers import (
     execute_provider_call,
 )
 from skills_sdk.providers.types import AsyncioProviderCallClock
-from tests.test_provider_call import FakeAdapter, _provider_request
 
 
 async def _assert_caller_cancellation(
@@ -66,11 +67,16 @@ async def _settle_test_tasks(task: asyncio.Task[Any], phase: asyncio.Task[Any]) 
 def _run_cancellation_scenario(name: str, *, timeout: float = 15) -> None:
     script = (
         "import asyncio, sys; "
-        "from tests import test_provider_call_cancellation as cases; "
+        "import test_provider_call_cancellation as cases; "
         "asyncio.run(getattr(cases, sys.argv[1])())"
     )
     result = subprocess.run(
-        [sys.executable, "-B", "-c", script, name], capture_output=True, text=True, timeout=timeout, check=False
+        [sys.executable, "-B", "-c", script, name],
+        cwd=Path(__file__).resolve().parent,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
     )
     assert result.returncode == 0, f"{name} failed:\n{result.stdout}\n{result.stderr}"
 

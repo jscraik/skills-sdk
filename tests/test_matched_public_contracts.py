@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from jsonschema import Draft202012Validator
 from matched_execution_fixtures import MatchedProvider
 from pydantic import ValidationError
@@ -27,7 +28,6 @@ from skills_sdk.evaluation.matched_handoff import prepare_matched_cloud_handoff
 from skills_sdk.models import matched_execution
 from skills_sdk.models.matched_feedback import MatchedRegressionReceipt, _failed_case_ids
 from skills_sdk.models.matched_handoff import MatchedCloudHandoff
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 _PUBLIC_SERVICES = (
     "assess_matched_pair",

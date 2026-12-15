@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from pydantic import ValidationError
 from test_content_review import REVISION, _assess, _fixture
 
@@ -28,7 +29,6 @@ from skills_sdk.models.content_review import (
 )
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation.content_review import assess_content_review
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 
 def test_large_valid_assessment_cli_matches_public_api(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
