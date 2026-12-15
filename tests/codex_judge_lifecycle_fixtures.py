@@ -12,7 +12,7 @@ from typing import Any, Never
 
 import pytest
 from test_codex_judge import _events, _executable
-from test_process_observation import ProcessObservation, assert_process_terminated, read_process
+from test_process_observation import ProcessObservation, assert_process_terminated, pid_marker_script, read_process
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.providers import _codex_judge_process, codex_judge
@@ -213,15 +213,13 @@ def _assert_scratch_setup_error(error: ContractError, parent: Path, adapter: Cod
 
 
 def _observable_adapter(root: Path) -> tuple[CodexJudgeAdapter, Path]:
+    marker = root / "judge.pid"
     executable = _executable(
         root,
-        "from pathlib import Path; import os; "
-        "marker = Path(sys.argv[0]).with_suffix('.pid'); "
-        "pending = marker.with_suffix('.pid.tmp'); "
-        "pending.write_text(str(os.getpid())); pending.replace(marker); time.sleep(30)",
+        f"import os; {pid_marker_script(marker, 'os.getpid()')}; time.sleep(30)",
     )
     adapter = CodexJudgeAdapter(executable, root, CodexJudgeSettings("model", "0.153.4", ()), "Rubric")
-    return adapter, executable.with_suffix(".pid")
+    return adapter, marker
 
 
 @dataclass(frozen=True)

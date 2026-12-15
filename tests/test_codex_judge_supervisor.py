@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_process_observation import pid_marker_script
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.providers import _codex_judge_supervisor as channel
@@ -44,7 +45,7 @@ def _delayed_spawn(entered: Path, target_pid: Path) -> str:
         f" pathlib.Path({str(entered)!r}).write_text('entered')\n"
         " time.sleep(0.2)\n"
         " child=original(*args,**kwargs)\n"
-        f" pathlib.Path({str(target_pid)!r}).write_text(str(child.pid))\n"
+        f" {pid_marker_script(target_pid, 'child.pid')}\n"
         " return child\n"
         "namespace['subprocess'].Popen=delayed\n"
     )
