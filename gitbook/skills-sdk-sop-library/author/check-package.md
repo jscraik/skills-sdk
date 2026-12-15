@@ -27,7 +27,17 @@ When instructions come from several sources, compare the authorised, observable 
 
 ## Plugin icon acceptance <a href="#plugin-icon-acceptance" id="plugin-icon-acceptance"></a>
 
-Apply this project standard to every new or updated plugin. Standalone skills do not need a separate plugin icon. If an app or host owns the artwork, preserve it, record the owner and supporting contract, and assess the visible result. Mark only the fields outside your control as not applicable.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7fdf0859abdce36323f42372d94ce55785881a3f0f5bba28d89cbfbd1f3fd967 -->
+
+Require an approved icon under this project standard only for Jamie-owned, SDK-managed plugins. Standalone skills do not need a separate plugin icon.
+
+For third-party plugins, preserve upstream artwork and its licence. An absent icon alone does not fail this project check. Apply any independent icon requirement of the selected destination separately.
+
+If an app or host owns the artwork, preserve it, record the owner and supporting contract, and assess the visible result. Mark only the fields outside your control as not applicable.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 1. **Recognise the task.** Choose a symbol that conveys the plugin’s purpose without a label. Place it beside related plugins. Keep the family’s shapes, spacing and visual weight consistent while making each silhouette distinct. Colour alone must not distinguish two plugins.
 2. **Check small sizes.** Preview the final asset at 20 and 32 pixels on light and dark backgrounds, plus the actual host size and mask where known. Check that the symbol remains recognisable, its edges stay clear of the crop and foreground details contrast with the background. Reject clipped, blurred or indistinguishable marks. These preview sizes are local review targets.
