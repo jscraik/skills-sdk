@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_mapping, _fixture_present, _invoke_untyped_fixture
 from pydantic import ValidationError
 from test_matched_plugin_scope import _fixture
 
@@ -18,7 +19,6 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation.matched_comparison import assess_matched_pair
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedPairAssessment, MatchedVariantJudgment
 from skills_sdk.validation import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_mapping, _fixture_present, _invoke_untyped_fixture
 
 
 @lru_cache(maxsize=1)

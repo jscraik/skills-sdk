@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping
 from matched_execution_fixtures import MatchedProvider
 from test_matched_comparison import _judgment, _plan
 from test_matched_execution import _matched
@@ -17,7 +18,6 @@ from test_matched_offline_cli import _execution_payload, _invoke_case, _mode_pla
 from skills_sdk.cli.main import main
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import prepare_matched_cloud_handoff
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping
 
 
 def test_matched_assessment_cli_rejects_and_recovers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

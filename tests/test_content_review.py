@@ -11,8 +11,9 @@ from types import MappingProxyType
 from typing import Any, ClassVar
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 from jsonschema import Draft202012Validator
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -26,7 +27,6 @@ from skills_sdk.models.safety import PackageSafetyReviewer
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation.content_review import assess_content_review
 from skills_sdk.validation.skill_package import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 REVISION = "1" * 40
 
@@ -130,7 +130,7 @@ def _fixture(tmp_path: Path) -> tuple[Path, dict[str, object]]:
     root = _write_review_fixture(tmp_path)
     validation = validate_skill_package(root, source_revision=REVISION)
     assert validation.candidate is not None
-    data = {
+    data: dict[str, object] = {
         "candidate": validation.candidate.model_dump(mode="json"),
         "reviewer": {"adapter_id": "fixture-review", "adapter_version_or_digest": "1", "method": "manual_review"},
         "evidence": [_file_evidence(item.path, item.sha256) for item in validation.files],
@@ -389,6 +389,7 @@ def _nested_serializer_assessment(data: dict[str, Any], field: str) -> dict[str,
     if sequence:
         typed = typed[0]
     subclass = type("CustomNestedSerializer", (type(typed),), {"model_dump": NestedSerializerFailure.model_dump})
+    assert issubclass(subclass, BaseModel)
     forged = subclass.model_validate(typed.model_dump(mode="python"))
     malformed = deepcopy(data)
     if sequence:

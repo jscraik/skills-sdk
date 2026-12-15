@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from pydantic import ValidationError
 from test_lifecycle_contracts import _bind_plan_id, _entry, _planned_payload, _reject_model_and_registry
 
@@ -12,7 +13,6 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models import RuntimeCopyComparison
 from skills_sdk.models.lifecycle import InstallPlan, RuntimeFile, RuntimeLock
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 REVISION = "a" * 40
 

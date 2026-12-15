@@ -12,9 +12,9 @@ from urllib.request import Request as HttpRequest
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _fixture_present
 
 from scripts import circleci_publisher as publisher
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = "b" * 40
@@ -22,12 +22,9 @@ NEW_FILE = (
     b"diff --git a/note.md b/note.md\nnew file mode 100644\n"
     b"--- /dev/null\n+++ b/note.md\n@@ -0,0 +1 @@\n+Publisher test\n"
 )
+PUBLICATION_EVENTS = ["prepare", "base", "mint token", "sign", "push"]
 RECEIPT_EVENTS = [
-    "prepare",
-    "base",
-    "mint token",
-    "sign",
-    "push",
+    *PUBLICATION_EVENTS,
     "verify pushed head and signature",
     "Write Dots create receipt",
     "Verify Dots create receipt",
@@ -140,22 +137,24 @@ def _fake_receipt(monkeypatch: pytest.MonkeyPatch, status: str, events: list[str
     monkeypatch.setattr(publisher.Runner, "run", run)
 
 
-def _record_draft(events: list[str]) -> dict[str, str]:
-    events.append("draft")
-    return {"pr_url": "fixture", "head_sha": HEAD}
+def _step[T](events: list[str], name: str, result: T) -> T:
+    events.append(name)
+    return result
 
 
-def _fake_publication(monkeypatch: pytest.MonkeyPatch, status: str, events: list[str]) -> None:
-    monkeypatch.setattr(publisher, "prepare", lambda *_: events.append("prepare"))
+def _fake_publication(monkeypatch: pytest.MonkeyPatch, status: str, log: list[str]) -> None:
+    monkeypatch.setattr(publisher, "prepare", lambda *_: log.append("prepare"))
     monkeypatch.setattr(publisher, "_remote_ref", lambda *_: "")
-    monkeypatch.setattr(publisher, "_require_remote_base", lambda *_: events.append("base"))
-    monkeypatch.setattr(publisher, "_installation_token", lambda *_: events.append("mint token") or "fixture")
+    monkeypatch.setattr(publisher, "_require_remote_base", lambda *_: log.append("base"))
+    monkeypatch.setattr(publisher, "_installation_token", lambda *_: _step(log, "mint token", "fixture"))
     monkeypatch.setattr(publisher, "_install_dots", lambda *_: Path("scope.json"))
-    monkeypatch.setattr(publisher, "_sign", lambda *_: events.append("sign") or HEAD)
-    monkeypatch.setattr(publisher, "_publish_branch", lambda *_: events.append("push"))
-    monkeypatch.setattr(publisher, "_verify_pushed", lambda *_: events.append("verify pushed head and signature"))
-    monkeypatch.setattr(publisher, "_open_draft", lambda *_: _record_draft(events))
-    _fake_receipt(monkeypatch, status, events)
+    monkeypatch.setattr(publisher, "_sign", lambda *_: _step(log, "sign", HEAD))
+    monkeypatch.setattr(publisher, "_publish_branch", lambda *_: log.append("push"))
+    monkeypatch.setattr(publisher, "_verify_pushed", lambda *_: log.append("verify pushed head and signature"))
+    monkeypatch.setattr(
+        publisher, "_open_draft", lambda *_: _step(log, "draft", {"pr_url": "fixture", "head_sha": HEAD})
+    )
+    _fake_receipt(monkeypatch, status, log)
 
 
 def _publish_fixture(tmp_path: Path) -> dict[str, str]:

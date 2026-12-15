@@ -6,8 +6,10 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+from test_package_archive_verification import _archive, _blocker_code, _manifest, _receipt, _sha, _write_entries
 
 from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.core.errors import ContractError
@@ -21,8 +23,6 @@ from skills_sdk.models.packaging import (
     PackageReceiptV2,
 )
 from skills_sdk.packaging import verify_package_archive
-from tests.installed_observed_calibration_smoke import _fixture_list
-from tests.test_package_archive_verification import _archive, _blocker_code, _manifest, _receipt, _sha, _write_entries
 
 
 def test_accepts_canonical_archive_and_receipt(tmp_path: Path) -> None:

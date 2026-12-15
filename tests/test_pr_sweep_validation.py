@@ -11,13 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.pr_sweep import PrSweepDirtyState, PrSweepValidationResult
 from skills_sdk.validation import pr_sweep as pr_sweep_validation
 from skills_sdk.validation import validate_pr_sweep_dirty_closeout, validate_recurring_findings
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 
 def _ledger(*, count: int = 3, validated: bool = True, eligible: bool = True) -> dict[str, object]:

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
-from package_safety_schema import MACHINE_PATH_SCHEMA_PATTERN, PUBLIC_TEXT_CREDENTIAL_SCHEMA_PATTERN
+from scripts.package_safety_schema import MACHINE_PATH_SCHEMA_PATTERN, PUBLIC_TEXT_CREDENTIAL_SCHEMA_PATTERN
 
 
 def _safe_text_constraints() -> tuple[dict[str, Any], ...]:
@@ -73,7 +74,7 @@ _INSTALL_PLAN_SCHEMA = "install-plan.v1.schema.json"
 def _append_public_text_constraints(schema: Any) -> None:
     if isinstance(schema, dict):
         _protect_runtime_fields(schema.get("title", ""), schema.get("properties", {}))
-        children = schema.values()
+        children: Iterable[Any] = schema.values()
     elif isinstance(schema, list):
         children = schema
     else:

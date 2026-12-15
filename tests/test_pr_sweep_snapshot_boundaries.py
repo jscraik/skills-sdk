@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict, Unpack
 
@@ -64,7 +65,7 @@ class _CopyOptions(TypedDict, total=False):
     should_skip: _pr_sweep_snapshot.SnapshotSkip | None
 
 
-def _copy_with_changed_ignore(ignore: Path, before: str, during: str):
+def _copy_with_changed_ignore(ignore: Path, before: str, during: str) -> Callable[..., None]:
     copy_tree = _pr_sweep_snapshot.copy_snapshot_tree
 
     def copy(src: Path, dst: Path, budget: _pr_sweep_snapshot.SnapshotBudget, **kwargs: Unpack[_CopyOptions]) -> None:
@@ -167,7 +168,7 @@ def test_snapshot_blocks_system_attributes(tmp_path: Path, monkeypatch: pytest.M
     assert result.findings[0].code == "ambient_git_config"
 
 
-def _git_with_system_attributes(attributes: Path):
+def _git_with_system_attributes(attributes: Path) -> Callable[..., subprocess.CompletedProcess[str]]:
     original_run_git = _pr_sweep_git._run_git
 
     def system_attributes_path(

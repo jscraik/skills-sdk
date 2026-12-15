@@ -7,6 +7,7 @@ from collections import UserDict
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance
 from pydantic import ValidationError
 from test_matched_calibration import DimensionJudge
 from test_matched_comparison import _judgment, _plan
@@ -19,7 +20,6 @@ from skills_sdk.models import MatchedCalibrationReceipt, MatchedExecutionReceipt
 from skills_sdk.models.matched_calibration import _dimension_digest
 from skills_sdk.models.matched_comparison import MatchedComparisonRubric
 from skills_sdk.models.matched_execution import _require_selected_result
-from tests.installed_observed_calibration_smoke import _fixture_instance
 
 
 def test_variant_input_digests_reject_tampering_and_recover(tmp_path: Path) -> None:

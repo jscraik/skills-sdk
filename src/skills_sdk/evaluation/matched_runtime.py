@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from functools import wraps
 from typing import TYPE_CHECKING, Any, cast
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from skills_sdk.evaluation.matched_execution import _RuntimeBudget
 
 
-def _callback_scope[**P, T](call: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+def _callback_scope[**P, T](call: Callable[P, Awaitable[T]]) -> Callable[P, Coroutine[object, object, T]]:
     """Reuse exact-text parsing between guards in one scheduled callback."""
 
     @wraps(call)

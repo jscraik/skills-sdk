@@ -80,7 +80,9 @@ async def _run_advisory(
     try:
         return await _run_local_model(request, cwd, deadline, state, prompt)
     except ContractError as exc:
-        reason = "execution_timeout" if exc.code == "codex_judge_timeout" else "execution_failed"
+        reason: Literal["execution_timeout", "execution_failed"] = (
+            "execution_timeout" if exc.code == "codex_judge_timeout" else "execution_failed"
+        )
         return _invocation_error(request, state, reason)
     except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return _invocation_error(request, state, "invalid_model_output")

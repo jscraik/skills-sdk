@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_mapping
 from pydantic import ValidationError
 from test_quality_workflow import _assessment, _package_path, _request
 
@@ -17,7 +18,6 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import check_local_quality
 from skills_sdk.evaluation import quality_workflow as workflow
 from skills_sdk.models import LocalCheckResultV2
-from tests.installed_observed_calibration_smoke import _fixture_mapping
 
 
 def _assert_receipt_rejected(payload: dict[str, object], match: str) -> None:

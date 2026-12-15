@@ -9,6 +9,7 @@ from collections.abc import Iterable, MutableSequence
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present
 from pydantic import ValidationError
 from test_plugin_presentation import _fixture, _request
 
@@ -20,7 +21,6 @@ from skills_sdk.models.plugin_build import PluginBuildReceipt, PluginHardeningPo
 from skills_sdk.models.plugin_presentation import PluginPresentationRequest
 from skills_sdk.packaging import build_plugin_package, build_skill_package, harden_plugin_package
 from skills_sdk.packaging import manifest as service
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 REVISION = "1" * 40
 

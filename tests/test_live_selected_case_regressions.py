@@ -175,6 +175,7 @@ class _UncooperativeJudge(_Judge):
         self.events.append("judge")
         try:
             await asyncio.Event().wait()
+            raise AssertionError("unexpected wakeup")
         except asyncio.CancelledError:
             self.progress.cancelled.set()
             await self.progress.release.wait()

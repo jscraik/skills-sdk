@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from skills_sdk.models.intake import (
     SkillPackageIntakeContext,
@@ -88,7 +89,9 @@ def _source_candidate_mismatch(context: _IntakeContext, validation: SkillPackage
     return _stored_source_mismatch(context, candidate)
 
 
-def _stored_source_mismatch(context: SkillPackageIntakeContextV2, candidate: PackageCandidateIdentity) -> bool:
+def _stored_source_mismatch(
+    context: SkillPackageIntakeContextV2 | SkillPackageIntakeContextV3, candidate: PackageCandidateIdentity
+) -> bool:
     return candidate != context.source.candidate or context.source.path != f"skills/{candidate.package_id}"
 
 
@@ -151,7 +154,8 @@ def _intake_source(context: _IntakeContext, candidate: PackageCandidateIdentity)
     if isinstance(context, SkillPackageIntakeContextV3):
         return ArchivePackageSource(package_id=candidate.package_id, provenance=context.source)
     if isinstance(context, SkillPackageIntakeContextV2):
-        return SavedReleasePackageSource(package_id=candidate.package_id, provenance=context.source)
+        saved = cast(SkillPackageIntakeContextV2, context)
+        return SavedReleasePackageSource(package_id=candidate.package_id, provenance=saved.source)
     return _repository_source(context, candidate)
 
 

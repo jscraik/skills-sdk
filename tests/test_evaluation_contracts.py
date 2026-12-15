@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+from test_evaluation_execution import _evaluate, _observations, _scenario_set
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.evaluation import EvaluationReceipt, ScenarioSet, ScorerProfile
-from tests.test_evaluation_execution import _evaluate, _observations, _scenario_set
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "evaluation"
 

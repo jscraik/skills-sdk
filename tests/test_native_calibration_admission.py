@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _invoke_untyped_fixture
 from test_native_calibration import _judge_settings, _native_batch, _owner_fixture, _replace_judge
 from test_observed_calibration import NumericJudge
 
@@ -18,7 +19,6 @@ from skills_sdk.models.observed_calibration import (
     NativeCalibrationReceipt,
 )
 from skills_sdk.providers.codex_judge import CodexCalibrationJudgeAdapter, CodexJudgeAdapter
-from tests.installed_observed_calibration_smoke import _fixture_instance
 
 
 def _owner_with_metadata_drift(folder: Path, change: str) -> CodexJudgeAdapter:
@@ -193,7 +193,7 @@ def test_native_batch_parameters_cannot_hide_behind_matching_identity(tmp_path: 
 def test_native_batch_safety_precedes_all_judge_properties(tmp_path: Path) -> None:
     """A later unsafe probe prevents even the first judge's metadata access."""
     plan, executions, events = _native_batch(tmp_path)
-    first = replace(executions[0], judge=_unreadable_capability(events, "judge_attribute"))
+    first = _invoke_untyped_fixture(replace, executions[0], judge=_unreadable_capability(events, "judge_attribute"))
     last = replace(executions[1], inputs=replace(executions[1].inputs, safety_evidence=None))
     rejected = asyncio.run(execute_native_calibration(plan, (first, last)))
 
@@ -242,7 +242,7 @@ def test_native_batch_rejects_actual_callbacks(
     if target == "direct":
         item = executions[index]
         numeric = NumericJudge(item.definition, item.request, (0.9, 0.1)[index], events)
-        judge = _direct_callback_judge(plan, numeric, callback, fault)
+        judge: object = _direct_callback_judge(plan, numeric, callback, fault)
     else:
         judge = _wrapped_callback_judge(tmp_path / f"judge{index}", callback, fault)
     rejected = asyncio.run(execute_native_calibration(plan, _replace_judge(executions, index, judge)))

@@ -275,7 +275,7 @@ def _plugin_quality_inputs(
 ) -> dict[str, Any]:
     from skills_sdk.models.plugin_quality import PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES
 
-    paths = (
+    paths: tuple[tuple[str, Path, dict[str, int]], ...] = (
         ("request", arguments.request, {}),
         ("assessments", arguments.assessments, {"max_bytes": PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES}),
         ("presentation_request", arguments.presentation_request, {}),

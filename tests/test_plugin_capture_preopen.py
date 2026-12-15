@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -118,7 +119,7 @@ def _patch_standalone_open_trap(patch: pytest.MonkeyPatch) -> list[str]:
 type _OpenPath = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 
 
-def _standalone_open_spy(opened: list[str]):
+def _standalone_open_spy(opened: list[str]) -> Callable[..., int]:
     real_open = skill_package.os.open
 
     def open_spy(path: _OpenPath, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:

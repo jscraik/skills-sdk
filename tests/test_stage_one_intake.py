@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from test_plugin_quality import _plugin, _tree_state
 from test_quality_workflow import _assessment, _package_path, _request
 
@@ -39,7 +40,6 @@ from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckRequestV2
 from skills_sdk.validation import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 _NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
 _OWNER = "sdk-tests"
