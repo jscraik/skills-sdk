@@ -148,6 +148,12 @@ instances cannot bypass the intake boundary or coerce non-boolean checks.
 Repository slugs are checked before whitespace stripping or byte decoding;
 direct model and service callers cannot normalize invalid raw locators.
 
+Local whole-plugin updates use `plugin-quality-request/v4` and
+`plugin-quality/v4`. Pass a separate prior tree with `--baseline-root`.
+Its package ID and ordered skill paths must match the current tree.
+Versions 1–3 retain their create and external-check contracts and reject
+a supplied baseline. A passing v4 result grants no release authority.
+
 The local archive-source repair adds `archive-source-snapshot/v1`,
 `archive-source-provenance/v1`, `archive-package-source/v1`,
 `normalized-package/v3`, `skill-package-intake-context/v3`,

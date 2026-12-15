@@ -127,6 +127,13 @@ producing a receipt.
 
 ### Whole-plugin quality composition
 
+For a local update, add `--baseline-root PRIOR_PLUGIN` to the command below.
+Use `plugin-quality-request/v4` with the full prior `validate-plugin` JSON
+captured with `--require-version --require-description` and its source revision
+in `baseline`. Give every child update intent and its prior skill candidate
+in `update_baseline`. Keep both trees available throughout the check.
+Missing or changed evidence blocks the update. Earlier versions reject this option.
+
 The local archive-source repair accepts `plugin-quality-request/v3` with
 `archive-source-snapshot/v1` and `local-check-request/v4` children through the
 same `check-plugin-quality` entrypoint. It represents a user-supplied recovery
@@ -152,7 +159,8 @@ Issue #92: PR #93 merged at `93526d6`:
 Keep all three inputs outside plugin source as bounded no-follow JSON. The
 `--assessments` bundle may reach 32 MiB; the other inputs keep the shared 1 MiB limit. Exit `0`
 means every child and the presentation check passed on unchanged source; `2`
-returns a typed `plugin-quality/v1` blocker. The route is read-only and its pass
+returns a typed blocker. Malformed input can return a generic v1 blocker.
+The route is read-only and its pass
 is not release, execution or installation clearance. Raster inspection requires
 the SDK `images` extra; an unavailable decoder blocks presentation. See the
 [API profile](api.md#whole-plugin-quality-composition).

@@ -21,9 +21,11 @@ from skills_sdk.models.plugin_quality import (
     PluginQualityRequest,
     PluginQualityRequestV2,
     PluginQualityRequestV3,
+    PluginQualityRequestV4,
     PluginQualityResult,
     PluginQualityResultV2,
     PluginQualityResultV3,
+    PluginQualityResultV4,
     _canonical_quality_request,
     _capture_metadata_is_safe,
     _child_metadata_is_safe,
@@ -105,6 +107,8 @@ def _parse_assessment(value: object) -> ContentReviewAssessment | None:
 
 
 def _result_model(request: object) -> type[PluginQualityResult]:
+    if isinstance(request, PluginQualityRequestV4):
+        return PluginQualityResultV4
     if isinstance(request, PluginQualityRequestV3):
         return PluginQualityResultV3
     if isinstance(request, PluginQualityRequestV2):
@@ -139,6 +143,7 @@ def _blocked_envelope(code: str, evidence: dict[str, object]) -> dict[str, objec
 _REQUEST_MODELS: dict[object, type[PluginQualityRequest]] = {
     "plugin-quality-request/v2": PluginQualityRequestV2,
     "plugin-quality-request/v3": PluginQualityRequestV3,
+    "plugin-quality-request/v4": PluginQualityRequestV4,
 }
 
 
@@ -166,6 +171,7 @@ class _PluginQualityRun:
     request: PluginQualityRequest
     initial: PluginPackageValidation
     evidence: dict[str, object]
+    baseline_root: Path | None
 
     @property
     def revision(self) -> str:
@@ -181,23 +187,41 @@ async def _check_plugin_quality(
     *,
     assessments: dict[str, object] | None = None,
     presentation_request: object = None,
+    baseline_root: Path | None = None,
 ) -> PluginQualityResult:
     """Compose candidate-bound root, child, and presentation checks."""
-    run = _prepare_quality_run(plugin_root, request, presentation_request)
+    run = _prepare_quality_run(plugin_root, request, presentation_request, baseline_root)
     if isinstance(run, PluginQualityResult):
         return run
     supplied = {} if assessments is None else assessments
     return await _check_captured_plugin(run, supplied, presentation_request)
 
 
-def _prepare_quality_run(root: Path, request: object, presentation: object) -> _PluginQualityRun | PluginQualityResult:
+def _prepare_quality_run(
+    root: Path, request: object, presentation: object, baseline: Path | None
+) -> _PluginQualityRun | PluginQualityResult:
     selected = _prepare_quality_request(request, presentation)
     if isinstance(selected, PluginQualityResult):
         return selected
+    if baseline is not None and not isinstance(selected, PluginQualityRequestV4):
+        return _block("plugin_quality_request_invalid")
     initial = _capture_quality_root(root, selected)
     if not _capture_metadata_is_safe(initial):
         return _block("plugin_quality_input_invalid")
-    return _PluginQualityRun(root, selected, initial, {"request": selected, "initial_capture": initial})
+    evidence: dict[str, object] = {"request": selected, "initial_capture": initial}
+    return _PluginQualityRun(root, selected, initial, evidence, baseline)
+
+
+def _baseline_matches(run: _PluginQualityRun) -> bool:
+    """Compare the live prior tree, including root assets and file modes."""
+    if not isinstance(run.request, PluginQualityRequestV4):
+        return True
+    prior = run.request.baseline
+    if run.baseline_root is None or prior.candidate is None:
+        return False
+    return prior == validate_plugin_package(
+        run.baseline_root, source_revision=prior.candidate.source_revision, policy=_plugin_quality_capture_policy()
+    )
 
 
 def _capture_quality_root(root: Path, request: PluginQualityRequest) -> PluginPackageValidation:
@@ -211,21 +235,31 @@ def _capture_quality_root(root: Path, request: PluginQualityRequest) -> PluginPa
 async def _check_captured_plugin(
     run: _PluginQualityRun, supplied: dict[str, object], presentation: object
 ) -> PluginQualityResult:
+    stopped = _check_run_inputs(run, supplied)
+    if stopped is None:
+        stopped = await _check_children(run, supplied)
+    if stopped is None:
+        stopped = _check_presentation(run, presentation)
+    return stopped if stopped is not None else _finish_quality_run(run)
+
+
+def _check_run_inputs(run: _PluginQualityRun, supplied: dict[str, object]) -> PluginQualityResult | None:
     if not supported_quality_root(run.request, run.initial):
         return run.block("plugin_quality_root_mismatch")
+    if not _baseline_matches(run):
+        return run.block("plugin_quality_baseline_mismatch")
     if not _assessments_within_budget(supplied, run.request):
         return run.block("plugin_quality_assessments_invalid")
-    stopped = await _check_children(run, supplied)
-    if stopped is not None:
-        return stopped
-    stopped = _check_presentation(run, presentation)
-    return stopped if stopped is not None else _finish_quality_run(run)
+    return None
 
 
 async def _check_children(run: _PluginQualityRun, supplied: dict[str, object]) -> PluginQualityResult | None:
     children: list[LocalCheckResultV2] = []
     for child in run.request.children:
-        result = await check_local_quality(run.root / child.path, child.request, assessment=supplied.get(child.path))
+        baseline = run.baseline_root / child.path if run.baseline_root is not None else None
+        result = await check_local_quality(
+            run.root / child.path, child.request, assessment=supplied.get(child.path), baseline_root=baseline
+        )
         if not _child_metadata_is_safe(result):
             return _block("plugin_quality_input_invalid")
         children.append(result)
@@ -257,6 +291,7 @@ def _presentation_passed(presentation: PluginPresentationCheck, request: PluginQ
 
 
 def _finish_quality_run(run: _PluginQualityRun) -> PluginQualityResult:
+    baseline_matches = _baseline_matches(run)
     final = validate_plugin_package(run.root, source_revision=run.revision, policy=run.initial.policy)
     if not _capture_metadata_is_safe(final):
         return _block("plugin_quality_input_invalid")
@@ -265,7 +300,7 @@ def _finish_quality_run(run: _PluginQualityRun) -> PluginQualityResult:
     run.evidence["final_capture"] = final
     if final != run.initial:
         return run.block("plugin_quality_source_changed")
-    return _passing_quality_result(run)
+    return _passing_quality_result(run, baseline_matches=baseline_matches)
 
 
 def _final_identity_changed(final: PluginPackageValidation, request: PluginQualityRequest) -> bool:
@@ -286,7 +321,11 @@ def _blocked_final_capture(policy: PluginValidationPolicy) -> PluginPackageValid
     return PluginPackageValidation(status="blocked", policy=policy, findings=(finding,))
 
 
-def _passing_quality_result(run: _PluginQualityRun) -> PluginQualityResult:
+def _passing_quality_result(run: _PluginQualityRun, *, baseline_matches: bool) -> PluginQualityResult:
+    if isinstance(run.request, PluginQualityRequestV4):
+        if not baseline_matches:
+            return run.block("plugin_quality_baseline_changed")
+        run.evidence["baseline_final_capture"] = run.request.baseline
     envelope = {**run.evidence, "status": "local_checks_passed"}
     if not _public_envelope_is_safe(envelope):
         return _block("plugin_quality_input_invalid")
@@ -297,12 +336,20 @@ def _passing_quality_result(run: _PluginQualityRun) -> PluginQualityResult:
 
 
 def _run_plugin_quality(
-    plugin_root: Path, request: object, assessments: dict[str, object] | None, presentation_request: object
+    plugin_root: Path,
+    request: object,
+    assessments: dict[str, object] | None,
+    presentation_request: object,
+    baseline_root: Path | None = None,
 ) -> PluginQualityResult:
-    """Own the sequential supplied-only workflow and its event loop in one worker."""
-    return asyncio.run(
-        _check_plugin_quality(plugin_root, request, assessments=assessments, presentation_request=presentation_request)
+    workflow = _check_plugin_quality(
+        plugin_root,
+        request,
+        assessments=assessments,
+        presentation_request=presentation_request,
+        baseline_root=baseline_root,
     )
+    return asyncio.run(workflow)
 
 
 async def check_plugin_quality(
@@ -311,24 +358,24 @@ async def check_plugin_quality(
     *,
     assessments: dict[str, object] | None = None,
     presentation_request: object = None,
+    baseline_root: Path | None = None,
 ) -> PluginQualityResult:
-    """Run read-only checks in up to two workers, each with sequential first-stop semantics.
-    Caller cancellation may leave its bounded worker to finish.
-    """
-    future = _submit_plugin_quality(plugin_root, request, assessments, presentation_request)
+    """Run in a bounded worker that can finish after caller cancellation."""
+    future = _submit_plugin_quality(plugin_root, request, assessments, presentation_request, baseline_root)
     if future is None:
         return _block("plugin_quality_capacity_exceeded")
     return await asyncio.wrap_future(future)
 
 
 def _submit_plugin_quality(
-    root: Path, request: object, assessments: dict[str, object] | None, presentation: object
+    root: Path, request: object, assessments: dict[str, object] | None, presentation: object, baseline: Path | None
 ) -> Future[PluginQualityResult] | None:
     slots, executor = _WORK_STATE.slots, _WORK_STATE.executor
     if not slots.acquire(blocking=False):
         return None
     try:
-        future = executor.submit(copy_context().run, _run_plugin_quality, root, request, assessments, presentation)
+        context = copy_context()
+        future = executor.submit(context.run, _run_plugin_quality, root, request, assessments, presentation, baseline)
     except RuntimeError:
         slots.release()
         raise

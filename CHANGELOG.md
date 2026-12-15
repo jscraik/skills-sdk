@@ -17,6 +17,10 @@ breaking contract change cannot remain compatible.
 - Start CLI commands without loading unrelated services. Receipt validation
   now loads schemas on demand.
 
+- Check an existing plugin against its previous directory with
+  [whole-plugin update checks](docs/cli.md#whole-plugin-quality-composition).
+  The v4 result records both trees and blocks changes to skill membership.
+
 - Use the [local CLI](docs/cli.md#existing-local-routes) to validate a
   standalone skill, build a receipt or check intake with supplied ownership
   information. A blocked build returns a receipt without a manifest.

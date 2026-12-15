@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Any, Literal, Self, cast
+from typing import Annotated, Literal, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from skills_sdk.models.intake import SkillPackageIntakeContextV2
 from skills_sdk.models.inventory import PortablePath, Sha256, _ContractModel, _literal_field, _model_field
@@ -17,6 +17,8 @@ from skills_sdk.models.plugin_quality_bindings import (
     _SUCCESS_EVIDENCE,
     _bind_children,
     _check_presentation_revision,
+    _has_mcp,
+    _plugin_quality_capture_policy,
     _require_blocker_stage,
     _require_success,
 )
@@ -42,9 +44,11 @@ from skills_sdk.models.quality_workflow import (
 )
 
 _PluginQualityRequestVersions = Literal[
-    "plugin-quality-request/v1", "plugin-quality-request/v2", "plugin-quality-request/v3"
+    "plugin-quality-request/v1", "plugin-quality-request/v2", "plugin-quality-request/v3", "plugin-quality-request/v4"
 ]
-_PluginQualityResultVersions = Literal["plugin-quality/v1", "plugin-quality/v2", "plugin-quality/v3"]
+_PluginQualityResultVersions = Literal[
+    "plugin-quality/v1", "plugin-quality/v2", "plugin-quality/v3", "plugin-quality/v4"
+]
 
 PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES = 32 * 1_048_576
 """Aggregate supplied-assessment budget: four maximum-sized content-review assessments."""
@@ -52,7 +56,7 @@ PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES = 32 * 1_048_576
 PLUGIN_QUALITY_REQUEST_MAX_BYTES = 1_048_576
 PLUGIN_QUALITY_RESULT_MAX_BYTES = 64 * 1_048_576
 
-_RESULT_SCHEMA_EXTRA: dict[str, Any] = {
+_RESULT_SCHEMA_EXTRA: dict[str, JsonValue] = {
     "if": {"properties": {"status": {"const": "local_checks_passed"}}, "required": ["status"]},
     "then": {
         "required": [*_SUCCESS_EVIDENCE],
@@ -197,8 +201,11 @@ class PluginQualityResult(_ContractModel):
         if self.status == "local_checks_passed":
             _require_success(self)
         else:
-            _require_blocker_stage(self)
+            self._check_blocker()
         return self
+
+    def _check_blocker(self) -> None:
+        _require_blocker_stage(self)
 
     def _bound_assessments(self) -> None:
         """Reapply the aggregate budget to the normalized assessments this envelope retains."""
@@ -308,16 +315,107 @@ class PluginQualityResultV3(PluginQualityResultV2):
     children: tuple[LocalCheckResultV4, ...] = Field(default=(), max_length=128)
 
 
+class PluginQualityChildV4(PluginQualityChild):
+    """Each retained skill needs its own supplied review and prior identity."""
+
+    request: LocalCheckRequestV2 = Field(
+        json_schema_extra={"properties": {"intent": {"const": "update"}, "content_review_mode": {"const": "supplied"}}}
+    )
+
+    @model_validator(mode="after")
+    def supported_child(self) -> Self:
+        PluginSkillBinding.direct_skill(self.path)
+        if self.request.intent != "update" or self.request.content_review_mode != "supplied":
+            raise ValueError("plugin updates require update intent and supplied review")
+        if not _public_envelope_is_safe(self):
+            raise ValueError("plugin update child metadata must be redaction-safe")
+        return self
+
+
+class PluginQualityRequestV4(PluginQualityRequest):
+    """Update an existing local plugin without adding or dropping skills."""
+
+    schema_version: Annotated[_PluginQualityRequestVersions, _literal_field("plugin-quality-request/v4")] = (
+        "plugin-quality-request/v4"
+    )
+    children: tuple[PluginQualityChildV4, ...] = Field(min_length=1, max_length=128)
+    baseline: PluginPackageValidation
+
+    @model_validator(mode="after")
+    def bind_baseline(self) -> Self:
+        prior = self.baseline
+        self._check_prior_identity()
+        if _has_mcp(prior):
+            raise ValueError("plugin updates require a skill-only baseline")
+        expected = tuple((child.path, child.request.update_baseline) for child in self.children)
+        if expected != tuple((skill.path, skill.validation.candidate) for skill in prior.skills):
+            raise ValueError("update baselines must cover the complete prior plugin in order")
+        return self
+
+    def _check_prior_identity(self) -> None:
+        prior = self.baseline
+        if prior.status != "pass" or prior.candidate is None or prior.candidate.package_id != self.candidate.package_id:
+            raise ValueError("plugin update requires the same validated plugin")
+        if prior.policy != _plugin_quality_capture_policy():
+            raise ValueError("plugin update requires a strict baseline capture")
+
+
+_UPDATE_CAPTURE_SCHEMA: dict[str, JsonValue] = {
+    "if": _RESULT_SCHEMA_EXTRA["if"],
+    "then": {
+        "required": ["baseline_final_capture"],
+        "properties": {"baseline_final_capture": {"type": "object"}},
+    },
+    "else": {"properties": {"baseline_final_capture": {"type": "null"}}},
+}
+
+
+class PluginQualityResultV4(PluginQualityResult):
+    """A passing update binds both trees before and after local checks."""
+
+    model_config = ConfigDict(json_schema_extra={"allOf": [_RESULT_SCHEMA_EXTRA, _UPDATE_CAPTURE_SCHEMA]})
+
+    schema_version: Annotated[_PluginQualityResultVersions, _literal_field("plugin-quality/v4")] = "plugin-quality/v4"
+    request: PluginQualityRequestV4
+    baseline_final_capture: PluginPackageValidation | None = None
+
+    @model_validator(mode="after")
+    def unchanged_baseline(self) -> Self:
+        expected = self.request.baseline if self.status == "local_checks_passed" else None
+        if self.baseline_final_capture != expected:
+            raise ValueError("only successful updates retain a matching final baseline")
+        return self
+
+    def _check_blocker(self) -> None:
+        assert self.blocker is not None
+        if self.blocker.code == "plugin_quality_baseline_changed":
+            _require_success(self)
+        elif self.blocker.code == "plugin_quality_baseline_mismatch":
+            self._check_baseline_stop()
+        else:
+            super()._check_blocker()
+
+    def _check_baseline_stop(self) -> None:
+        initial = self.initial_capture
+        if initial is None or not supported_quality_root(self.request, initial):
+            raise ValueError("baseline check requires a matching current plugin")
+        if any((self.children, self.presentation, self.final_capture)):
+            raise ValueError("initial baseline failure precedes child checks")
+
+
 __all__ = [
     "PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES",
     "PluginQualityChild",
     "PluginQualityChildV2",
     "PluginQualityChildV3",
+    "PluginQualityChildV4",
     "PluginQualityRequest",
     "PluginQualityRequestV2",
     "PluginQualityRequestV3",
+    "PluginQualityRequestV4",
     "PluginQualityResult",
     "PluginQualityResultV2",
     "PluginQualityResultV3",
+    "PluginQualityResultV4",
     "bounded_json_size",
 ]
