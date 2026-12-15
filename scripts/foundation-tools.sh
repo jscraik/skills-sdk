@@ -5,7 +5,7 @@ export MISE_CEILING_PATHS="$PWD/.."
 export MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml"
 source scripts/validation-environment.sh
 case "${1:-}" in
-  sync) uv sync --locked --extra images ;;
+  sync) mise exec -- uv sync --locked --extra images ;;
   python|ruff|pytest)
     tool="$1"
     shift
