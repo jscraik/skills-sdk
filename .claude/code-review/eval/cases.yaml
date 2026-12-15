@@ -1,0 +1,48 @@
+cases:
+  - name: pr-31
+    base: 5b714041bd569a7d022bb88066ca2d5b5b012c8e
+    head: 0b371a6c842aed834d979a9bc820a44050684652
+    expected_findings:
+      - file: src/skills_sdk/providers/types.py
+        line: 149
+        severity: important
+        summary: "After a timeout, wait_for cancels the task and then awaits it with no limit, so an adapter that resists cancellation holds up the result indefinitely."
+        failure_scenario: An adapter catches the cancellation and keeps waiting. A call with a 5 s deadline has still not returned after 60 s.
+      - file: src/skills_sdk/providers/call.py
+        line: 325
+        severity: important
+        summary: "The adapter's evidence_refs, usage and cost have no size limit before they are processed and serialized."
+        failure_scenario: "An adapter returns 1,000,000 evidence refs with a short answer, and the process serializes all of them."
+    source: fixed in PR 101 and PR 145
+  - name: pr-32
+    base: 0b371a6c842aed834d979a9bc820a44050684652
+    head: 1db66a4a1bd7b49141c1dff9494cec2f42a0b12b
+    expected_findings:
+      - file: src/skills_sdk/host/entrypoint.py
+        line: 240
+        severity: important
+        summary: "The backup root's owner and permissions are never checked, so private runtime files can be copied into a folder that other users can read."
+        failure_scenario: "The backup root is a shared folder with mode 0777. A repair writes a backup of a 0644 file there, and another local user reads it."
+    source: fixed in PR 142
+  - name: pr-26
+    base: d7eb05289d321c03ddd47b49c6b292b56e510463
+    head: c5b04b0116474852153a3258eb15f74befc9eb70
+    expected_findings:
+      - file: src/skills_sdk/packaging/archive_verification.py
+        line: 241
+        severity: important
+        summary: "The archive is opened without no-follow protection, so a symlink in its path is followed and another file is verified."
+        failure_scenario: release.zip is a symlink to a different archive. Verification reads the target and can pass it.
+    source: fixed in PR 146
+  - name: pr-15
+    base: 3f15cc3b342ac08fcbb0dd00237271f007f29faf
+    head: 564c5df731897f082410b9a643f518c5e301820a
+    expected_findings: []
+  - name: pr-9
+    base: 8fefa4a75178b17843c8933def4250107f016a02
+    head: 18f2536d09293840045398db0798518eed946668
+    expected_findings: []
+  - name: pr-3
+    base: a1c2a95027a9e1bbf7fd1864e289f0269e465db5
+    head: dbfb2c2a2727bbfe72eb7654c6edf989936a9ea2
+    expected_findings: []
