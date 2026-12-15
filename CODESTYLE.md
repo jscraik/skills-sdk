@@ -120,7 +120,7 @@ If the command cannot run, record the blocker and the nearest available check.
 
 The [Codestyle policy](.codestyle-policy.json) maps the selected Python
 sources and shared checks to the SDK wrappers. For the binding review,
-use Codestyle 0.14.0 with the pinned mise tools in a clean, full checkout.
+use Codestyle 0.17.0 with the pinned mise tools in a clean, full checkout.
 The [phase controls](scripts/foundation-control.sh) use disposable tool doubles
 to check failure propagation and recovery. Only real tools prove their
 individual results. Review changed pins, scripts, settings and expected
@@ -131,8 +131,8 @@ before claiming that the repository meets the shared requirements.
 Run `bash scripts/verify-community.sh check` with the reviewed values and
 the installed skill directory in `CODESTYLE_SKILL`. Review the command
 arrays before using Codestyle's separate `verify --run` command.
-The read-only check leaves commands unrun. Record longer operations through
-the SDK wrapper separately when the verifier's 120-second limit is exceeded.
+The read-only check leaves commands unrun. Follow the
+[full adoption procedure](#full-adoption-verification) for the two longer test commands.
 
 ## Enforcement
 
@@ -193,3 +193,35 @@ the diagnostic, including any recovery or cleanup path.
 
 See [Repository standards](docs/standards.md) for enforcement details and
 [Compatibility](docs/compatibility.md) for public versioning rules.
+
+## Full adoption verification
+
+Use a clean checkout and the reviewed Codestyle 0.17.0 candidate that supports
+`--allow-long-gates`. Set `CODESTYLE_SKILL` to the directory containing
+`scripts/codestyle.py`. Inspect the commands in the [policy](.codestyle-policy.json)
+before running them. Use a private directory outside the checkout for each run.
+
+```bash
+set -eu
+SKILLS_SDK_VALIDATION_DIR="$(mktemp -d)"
+export SKILLS_SDK_VALIDATION_DIR
+export UV_PROJECT_ENVIRONMENT="$SKILLS_SDK_VALIDATION_DIR/venv"
+git ls-tree -rz HEAD > "$SKILLS_SDK_VALIDATION_DIR/tree.raw"
+python3 "$CODESTYLE_SKILL/scripts/codestyle.py" verify --run --allow-long-gates --tracked --root . \
+  < "$SKILLS_SDK_VALIDATION_DIR/tree.raw" > "$SKILLS_SDK_VALIDATION_DIR/verify.json"
+```
+
+The adoption scripts use the locked Python environment. The standalone style
+check also sends caches outside the checkout. For a source export without
+Git metadata, move the project environment outside the export first.
+An export cannot establish tracked acceptance.
+
+Both full test commands have a two-hour limit. The other SDK gates keep
+their existing limits of at most 120 seconds. Without explicit consent,
+the longer commands block acceptance. Timeouts and failed audits also block it.
+
+The local test phase clears inherited pytest selectors. The fresh collection
+ignores `PYTEST_ADDOPTS`. Local and hosted checks reject an empty suite,
+missing or repeated cases, failures and all skips, including platform skips.
+Compare the receipt inventory with the complete Git tree before claiming a pass.
+This SDK policy has no approved exceptions to its 15-line callable limit.
