@@ -60,6 +60,21 @@ class ValidationDispatchTests(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}", "CAPTURE": str(self.capture)}
         self.env.pop("SKILLS_SDK_VALIDATION_DIR", None)
 
+    def test_standalone_codestyle_initialises_external_outputs(self) -> None:
+        command = ["bash", "scripts/validate-codestyle.sh"]
+        for name in ("MYPY_CACHE_DIR", "RUFF_CACHE_DIR", "PYTHONDONTWRITEBYTECODE"):
+            self.env.pop(name, None)
+        self.env["SKILLS_SDK_VALIDATION_DIR"] = str(self.root)
+        self.env["UV_PROJECT_ENVIRONMENT"] = str(self.root / "venv")
+        (self.root / "mise").write_text(
+            '#!/bin/sh\nset -eu\nbase="$SKILLS_SDK_VALIDATION_DIR"\n'
+            '[ "$MYPY_CACHE_DIR" = "$base/mypy" ] && [ "$RUFF_CACHE_DIR" = "$base/ruff" ] || exit 1\n'
+            '[ "$PYTHONDONTWRITEBYTECODE" = 1 ] && [ "$UV_PROJECT_ENVIRONMENT" = "$base/venv" ]\n'
+        )
+        self.assertEqual(_run(command, ROOT, self.env).returncode, 0)
+        (self.root / "mypy").symlink_to(ROOT, target_is_directory=True)
+        self.assertEqual(_run(command, ROOT, self.env).returncode, 2)
+
     def test_sync_uses_managed_uv_and_propagates_failure(self) -> None:
         command = ["bash", "scripts/foundation-tools.sh", "sync"]
         self.assertEqual(_run(command, ROOT, self.env).returncode, 0)
