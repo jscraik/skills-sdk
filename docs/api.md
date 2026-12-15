@@ -95,7 +95,7 @@ a release archive. Delivery state is in the [task record](projects/sdk-workflow/
 ## Whole-plugin quality composition
 
 Issue #92: PR #93 merged at `93526d6`; the asynchronous
-`await check_plugin_quality(plugin_root, request, *, assessments=None, presentation_request=None)`
+`await check_plugin_quality(plugin_root, request, *, assessments=None, presentation_request=None, baseline_root=None)`
 in `skills_sdk.evaluation` resolves to `PluginQualityResult`; calling it without
 `await` returns a coroutine, not a receipt. Omitting assessments uses an empty
 mapping and retains first-stop child semantics. If the earlier child gates pass,
@@ -103,6 +103,15 @@ missing supplied content review produces `plugin_quality_child_blocked`.
 With passing children, an omitted presentation
 request produces `plugin_quality_presentation_missing`. Two additive families carry the contract:
 `plugin-quality-request/v1` and `plugin-quality/v1`.
+
+For local in-place updates, pass a separate prior plugin directory as
+`baseline_root` and a `PluginQualityRequestV4` with its strict validation
+in `baseline`. The current and prior plugins must share a package ID and
+the same ordered skill paths. Each local v2 child request binds its own
+update baseline and supplied assessment. The service checks both roots
+before and after the child and presentation checks. A passing
+`PluginQualityResultV4` retains `baseline_final_capture`. It grants no
+release authority. Changes to skill membership remain unsupported.
 
 Each supplied-only workflow runs sequentially in one worker, keeping filesystem
 scans and child composition off the caller's event loop. Cancellation releases
@@ -152,8 +161,8 @@ and recaptures the root before success. It stops at the first blocker and retain
 the partial evidence. Changed bytes, modes, settings or images, missing or
 unrequested assessments, and a missing presentation request block.
 
-The supported profile is skill-only, create or external check, with supplied
-content review. Update intent and `mcp.json` are rejected. Other ordinary plugin
+Versions 1–3 support creation and external checks. Version 4 requires update
+intent. All versions require supplied content review and reject `mcp.json`. Other ordinary plugin
 files are captured in the root candidate, retaining paths, content digests,
 byte sizes and modes rather than raw file contents, but
 receive no quality assessment beyond the presentation images that settings

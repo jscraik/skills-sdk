@@ -174,9 +174,11 @@ if TYPE_CHECKING:
         PluginQualityRequest,
         PluginQualityRequestV2,
         PluginQualityRequestV3,
+        PluginQualityRequestV4,
         PluginQualityResult,
         PluginQualityResultV2,
         PluginQualityResultV3,
+        PluginQualityResultV4,
     )
     from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
     from skills_sdk.models.pr_sweep import PrSweepDirtyState, PrSweepFinding, PrSweepValidationResult
@@ -392,9 +394,11 @@ __all__ = [
     "PluginQualityRequest",
     "PluginQualityRequestV2",
     "PluginQualityRequestV3",
+    "PluginQualityRequestV4",
     "PluginQualityResult",
     "PluginQualityResultV2",
     "PluginQualityResultV3",
+    "PluginQualityResultV4",
     "PluginSkillBinding",
     "PluginValidationPolicy",
     "PortablePluginManifest",

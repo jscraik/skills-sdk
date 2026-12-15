@@ -251,6 +251,7 @@ def _add_plugin_quality_parser(commands: Any) -> None:
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--assessments", type=Path)
     parser.add_argument("--presentation-request", type=Path)
+    parser.add_argument("--baseline-root", type=Path)
     parser.add_argument("--json", action="store_true", dest="json_output")
     parser.add_argument("--robot", action="store_true")
 
@@ -262,6 +263,7 @@ def _run_plugin_quality(arguments: argparse.Namespace, read_input: Callable[...,
 
     try:
         inputs = _plugin_quality_inputs(arguments, read_input, pairs)
+        inputs["baseline_root"] = getattr(arguments, "baseline_root", None)
     except (OSError, ValueError, RecursionError):
         result = _invalid_plugin_quality()
     else:
