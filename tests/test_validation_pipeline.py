@@ -62,11 +62,16 @@ def test_phase_reports_failure_without_running_later_phases(tmp_path: Path) -> N
         ("pip-audit@2.10.1", "dependency-audit"),
     ],
 )
-def test_baseline_propagates_tool_failure(tmp_path: Path, argument: str, step: str) -> None:
+@pytest.mark.parametrize("external", [False, True])
+def test_baseline_propagates_tool_failure(tmp_path: Path, argument: str, step: str, external: bool) -> None:
     tool = tmp_path / "mise"
     tool.write_text('#!/bin/sh\ncase "$*" in *"$FAIL_ON"*) exit 9;; esac\n')
     tool.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "FAIL_ON": argument}
+    env.pop("SKILLS_SDK_VALIDATION_DIR", None)
+    if external:
+        env["SKILLS_SDK_VALIDATION_DIR"] = str(tmp_path)
+        env["FAIL_ON"] = argument.replace(".venv", str(tmp_path.resolve() / "venv"))
     result = _run(["bash", "scripts/validate-repository.sh", "baseline"], ROOT, env)
     assert result.returncode == 9, result.stdout + result.stderr
     assert f"finish {step} status=9 " in result.stdout.splitlines()[-1]
@@ -378,6 +383,7 @@ def _docs_fixture_environment(root: Path) -> dict[str, str]:
         "MISE_TRUSTED_CONFIG_PATHS": str(root / ".mise.toml"),
     }
     environment.pop("UV_PROJECT_ENVIRONMENT", None)
+    environment.pop("SKILLS_SDK_VALIDATION_DIR", None)
     return environment
 
 
@@ -409,3 +415,16 @@ def _assert_docs_contract_recovery(fixture: _DocsCheckout) -> None:
     prose.write_text(valid)
     recovered = fixture.run()
     assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+
+
+@pytest.mark.parametrize("in_tree", [True, False])
+def test_validation_environment_rejects_unsafe_output(tmp_path: Path, in_tree: bool) -> None:
+    workspace = tmp_path
+    if in_tree:
+        workspace = ROOT
+    else:
+        (workspace / "venv").symlink_to(ROOT, target_is_directory=True)
+    environment = {**os.environ, "SKILLS_SDK_VALIDATION_DIR": str(workspace)}
+    result = _run(["bash", "scripts/validation-environment.sh"], ROOT, environment)
+    assert result.returncode == 2
+    assert "outside the checkout" in result.stderr or "must not be a symlink" in result.stderr

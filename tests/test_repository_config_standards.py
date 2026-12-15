@@ -326,7 +326,7 @@ def test_type_gates_cover_all_python_roots() -> None:
     codestyle = (REPOSITORY_ROOT / "scripts/validate-codestyle.sh").read_text()
     baseline = (REPOSITORY_ROOT / "scripts/validate-repository.sh").read_text()
     assert "mise exec -- uv run --frozen --extra images mypy" in codestyle.splitlines()
-    assert "  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python .venv" in baseline.splitlines()
+    assert '  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python "$sdk_python_env"' in baseline.splitlines()
 
 
 @pytest.mark.parametrize("omitted", ["src", "scripts", "tests"])

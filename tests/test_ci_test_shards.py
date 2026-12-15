@@ -194,6 +194,7 @@ def test_collection_errors_in_junit_are_not_success(tmp_path: Path) -> None:
     )
     path.write_text(document.format(""))
     check_results(path, ["test_fixture.py::test_value"])
+    check_results(path, ["test_fixture.py::test_value"], full=True)
     path.write_text(document.format("<error/>"))
     with pytest.raises(ValueError):
         check_results(path, ["test_fixture.py::test_value"])
@@ -214,6 +215,8 @@ def test_only_documented_platform_skip_is_accepted(tmp_path: Path, kind: str, re
     ET.SubElement(case, "skipped", type=kind, message=reason)
     ET.ElementTree(case).write(path)
     identities = [f"tests/test_process_observation.py::{name}"]
+    with pytest.raises(ValueError, match="every test"):
+        check_results(path, identities, full=True)
     if accepted:
         check_results(path, identities)
     else:

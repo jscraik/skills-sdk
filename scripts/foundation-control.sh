@@ -13,7 +13,7 @@ mkdir "$fixture/scripts" "$fixture/bin"
 cp scripts/validate-repository.sh scripts/validate-codestyle.sh "$fixture/scripts/"
 cd "$fixture"
 export PATH="$PWD/bin:$PATH"
-unset CIRCLE_NODE_TOTAL UV_PROJECT_ENVIRONMENT
+unset CIRCLE_NODE_TOTAL UV_PROJECT_ENVIRONMENT SKILLS_SDK_VALIDATION_DIR
 
 # Only the copied wrappers see these test doubles. Unknown Git operations fail.
 cat > bin/git <<'GIT'

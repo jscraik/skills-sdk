@@ -12,6 +12,13 @@ if [[ $# -gt 1 || ! "$phase" =~ ^(all|quality|baseline|docs-tests|tests|build|in
   exit 2
 fi
 
+sdk_results=test-results
+sdk_audit_cache=.tmp/pip-audit
+sdk_python_env=.venv
+if [[ "$phase" =~ ^(all|quality|baseline|tests)$ && -n "${SKILLS_SDK_VALIDATION_DIR:-}" ]]; then
+  source scripts/validation-environment.sh
+fi
+
 # Run the labeled command, report elapsed seconds, and return its exit status.
 run_timed() {
   local label="$1" started="$SECONDS" result=0
@@ -23,7 +30,7 @@ run_timed() {
 }
 
 if [[ "$phase" == all || "$phase" == quality || "$phase" == baseline ]]; then
-  unset UV_PROJECT_ENVIRONMENT
+  if [[ -z "${SKILLS_SDK_VALIDATION_DIR:-}" ]]; then unset UV_PROJECT_ENVIRONMENT; fi
   run_timed locked-sync mise exec -- uv sync --locked --extra images
   run_timed interpreter mise exec -- uv run --frozen --extra images python -c '
 import platform
@@ -50,7 +57,7 @@ if [[ "$phase" == all || "$phase" == quality ]]; then
   run_timed diagnostic-contract mise exec -- uv run --frozen pytest tests/test_package_validation_capture.py
 fi
 if [[ "$phase" == all || "$phase" == baseline ]]; then
-  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python .venv
+  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python "$sdk_python_env"
   if [[ "${SDK_CI_SCOPE:-}" == full && -n "${SDK_CI_COLLECTION_DIR:-}" ]]; then
     run_timed collection mise exec -- uv run --frozen --extra images python scripts/ci_test_shards.py collect \
       --output "$SDK_CI_COLLECTION_DIR"
@@ -60,7 +67,7 @@ if [[ "$phase" == all || "$phase" == baseline ]]; then
   run_timed baseline-tests mise exec -- uv run --frozen --extra images pytest -q \
     tests/test_python_shape.py tests/test_ci_supply_chain.py
   run_timed dependency-audit mise exec -- uv tool run pip-audit@2.10.1 \
-    --cache-dir .tmp/pip-audit --path .venv/lib/python3.12/site-packages
+    --cache-dir "$sdk_audit_cache" --path "$sdk_python_env/lib/python3.12/site-packages"
 fi
 if [[ "$phase" == docs-tests ]]; then
   run_timed docs-tests mise exec -- uv run --frozen pytest \
@@ -72,7 +79,8 @@ if [[ "$phase" == all || "$phase" == tests ]]; then
     run_timed tests mise exec -- uv run --frozen --extra images python -m scripts.ci_dynamic run
   else
     run_timed tests mise exec -- uv run --frozen --extra images pytest -n 4 --dist load --durations=25 \
-      --durations-min=0.1 --junitxml=test-results/full.xml -o junit_family=xunit1
+      --durations-min=0.1 --junitxml="$sdk_results/full.xml" -o junit_family=xunit1
+    run_timed full-results mise exec -- uv run --frozen --extra images python -m scripts.ci_test_shards full --output "$sdk_results"
   fi
 fi
 if [[ "$phase" == all || "$phase" == build ]]; then

@@ -193,3 +193,16 @@ the diagnostic, including any recovery or cleanup path.
 
 See [Repository standards](docs/standards.md) for enforcement details and
 [Compatibility](docs/compatibility.md) for public versioning rules.
+
+## Full adoption verification
+
+Create a new private directory with `mktemp -d` outside the checkout. Export its absolute path as
+`SKILLS_SDK_VALIDATION_DIR` and use the same path for `UV_PROJECT_ENVIRONMENT` with `/venv` appended.
+Keep receipts outside the source tree. Verify a clean Git revision with the Codestyle tracked inventory.
+The checked scripts keep their existing CI locations when the dedicated directory is unset.
+The external environment holds the locked interpreter packages, type and lint caches, test reports and
+advisory cache. Every tracked file remains in scope. Run the full suite and both dependency populations.
+
+For tracked acceptance, review the commands before selecting `verify --run --allow-long-gates`.
+The two full test commands each have a two-hour limit. The local tests phase compares every
+JUnit identity with a fresh collection. Missing, repeated, failed and skipped cases block acceptance.

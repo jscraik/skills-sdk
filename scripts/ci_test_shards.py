@@ -167,14 +167,20 @@ def read_junit(path: Path) -> ET.Element:
     return parser.close()
 
 
-def check_results(path: Path, expected: list[str]) -> None:
-    """Require complete results with only the documented platform skips."""
+def check_results(path: Path, expected: list[str], *, full: bool = False) -> None:
+    """Compare all test identities. Full validation also rejects documented platform skips."""
     root = read_junit(path)
     cases = list(root.iter("testcase"))
     actual = Counter(map(_case_identity, cases))
     wanted = Counter(map(_junit_identity, expected))
     if actual != wanted or root.findall(".//failure") or root.findall(".//error"):
         raise ValueError("shard JUnit does not prove the complete successful selection")
+    _check_completeness(root, cases, full)
+
+
+def _check_completeness(root: ET.Element, cases: list[ET.Element], full: bool) -> None:
+    if full and (not cases or root.findall(".//skipped")):
+        raise ValueError("full validation requires every test to run")
     _check_skips(cases)
 
 
@@ -348,6 +354,9 @@ def _receipt_selection(catalog: list[str], index: int, first: list[str] | None) 
 def main() -> int:
     """Expose bounded native-shard execution and the required success join."""
     args = _parse_arguments()
+    if args.mode == "full":
+        check_results(args.output / "full.xml", collect(), full=True)
+        return 0
     if args.mode == "collect":
         _write_catalog(args.output)
         return 0
@@ -360,7 +369,7 @@ def main() -> int:
 
 def _parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["collect", "run", "verify"])
+    parser.add_argument("mode", choices=["collect", "run", "verify", "full"])
     parser.add_argument("--catalog", type=Path, default=Path("test-results/collection.json"))
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--index", type=int, default=0)

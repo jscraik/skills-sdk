@@ -42,6 +42,17 @@ def test_repository_standards_cli_enforces_file_size(tmp_path: Path, lines: int,
     assert (f"{relative}:1: module-size:" in result.stdout) == bool(status)
 
 
+def test_missing_tracked_python_source_blocks_validation(tmp_path: Path) -> None:
+    _initialize_standards_fixture(tmp_path)
+    source = tmp_path / "tracked.py"
+    source.write_text("value = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "tracked.py"], cwd=tmp_path, check=True)
+    source.unlink()
+    result = _run_standards_cli("--root", str(tmp_path))
+    assert result.returncode == 1
+    assert "tracked.py:1: source-coverage:" in result.stdout
+
+
 def test_standards_cli_rejects_sdk_facade_and_accepts_repair(tmp_path: Path) -> None:
     _initialize_standards_fixture(tmp_path)
     relative = "src/skills_sdk/validation/fixture.py"

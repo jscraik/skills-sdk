@@ -401,7 +401,10 @@ def _local_destination(raw_destination: str, instruction_link: bool) -> str:
 def check_repository(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for path in _python_paths(root):
-        findings.extend(_python_findings(root, path))
+        if _physical_source(root, path):
+            findings.extend(_python_findings(root, path))
+        else:
+            findings.append(Finding(_relative(root, path), 1, "source-coverage", "expected physical Python file"))
     findings.extend(_portable_text_findings(root))
     findings.extend(_instruction_findings(root))
     findings.extend(_local_link_findings(root))
@@ -409,13 +412,19 @@ def check_repository(root: Path) -> list[Finding]:
     return sorted(findings, key=lambda finding: (finding.path, finding.line, finding.code))
 
 
+def _physical_source(root: Path, path: Path) -> bool:
+    cursor = root
+    for part in path.relative_to(root).parts:
+        cursor /= part
+        if cursor.is_symlink():
+            return False
+    return path.is_file()
+
+
 def _python_paths(root: Path) -> Iterable[Path]:
-    resolved_root = root.resolve()
     if (root / ".git").exists():
-        candidates = _git_python_paths(root)
-    else:
-        candidates = {*root.glob("*.py"), *_iter_files(root, PYTHON_ROOTS, (".py",))}
-    return (path for path in sorted(candidates) if path.is_file() and path.resolve().is_relative_to(resolved_root))
+        return sorted(_git_python_paths(root))
+    return sorted(root.rglob("*.py"))
 
 
 def _git_python_paths(root: Path) -> set[Path]:
