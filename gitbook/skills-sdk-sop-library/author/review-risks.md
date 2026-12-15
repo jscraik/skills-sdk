@@ -1,0 +1,59 @@
+# SOP-04: Review security, privacy and reuse rights
+
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+
+**Form:** How-to
+
+## Purpose and scope
+
+Identify risks relevant to an intended execution or distribution decision. This procedure is scoped review guidance; it neither supplies a scanner nor certifies comprehensive security.
+
+## Before you start
+
+Have the exact candidate, intended action/audience, provenance and any baseline permission differences. Confirm what review and execution are authorised. Reuse attributable standing authorisation for routine steps within scope; selecting a skill or worker does not require asking again. Keep raw private evidence outside the distribution package.
+
+## Procedure
+
+1. **Map capabilities and origins.** Inspect declarations, scripts/hooks, dependencies, external references and intended data flows. Include contributor PR tests, package-manager lifecycle hooks and generated human-run scripts; their effects do not become read-only because the surrounding task is called a review. Review exact versions, nested references, archive paths and link destinations. **Result:** a bounded inventory and known exclusions.
+2. **Separate static and executable work.** Read candidate content as evidence. Execute subject-controlled code only in a specifically authorised environment with verified isolation: credentials withheld, network disabled for subject-code review and writes confined. **Result:** a defensible execution decision; a temporary directory, worktree, fresh context or disposable runner alone establishes none of those controls.
+3. **Inspect the full distribution.** Include root/compatibility manifests, duplicated references, examples, transcripts, icons and generated metadata. Exclude secrets, signed access URLs, raw private transcripts and unnecessary personal identifiers. **Result:** a candidate-specific privacy finding list.
+4. **Check rights independently.** Preserve required attribution and licences; establish reuse permission for teaching excerpts and other third-party content. Disclose redactions and refresh affected digests. **Result:** privacy and rights decisions remain distinct.
+5. **Review supported security evidence.** Record scanner/reviewer provenance, actual scope, exclusions and unresolved risks. Where the governing managed-release contract requires Codex Security review or final Snyk Agent Scan evidence, verify that boundary through the current owning workflow. **Result:** supported evidence only; no signature match is not comprehensive clearance.
+6. **Inspect saved output and effective access.** After an authorised save/export, read back the exact artefact for service-added metadata. Verify intended access separately; unpublished does not mean private. **Result:** local review and destination review have separate statuses.
+7. **Record the decision.** State acceptable scoped findings, required remediation and blocked dependent actions. **Result:** no execution or distribution claim exceeds the evidence.
+
+Before simplifying a prompt or execution loop, identify each permission, privacy, safety and independent assessment control and where it takes effect. Preserve its enforcement at the decision it protects. A cheaper run or a model's usual behaviour cannot replace a required control. Do not collect additional logs or private content merely to support an audit.
+
+## Original evidence and recipient-facing views
+
+When redacting or transforming evidence, use the [recipient-view checks](../reference/security-lifecycle-details.md#original-evidence-and-recipient-facing-views) to preserve the authorised original and inspect the complete derived artefact.
+
+## Declared versus used capabilities
+
+When reviewing capabilities or host grants, [compare declarations with actual uses](../reference/security-lifecycle-details.md#declared-versus-used-capabilities); metadata does not establish runtime enforcement.
+
+## Human-directed execution is still an execution boundary
+
+Before recommending a candidate-controlled install or run step, apply the [human-directed execution checks](../reference/security-lifecycle-details.md#human-directed-execution-is-still-an-execution-boundary). Asking the user to run it cannot bypass the execution boundary.
+
+## Approval must match the action and effective content
+
+Before an approval-dependent action, [bind approval to its effective content, target and scope](../reference/security-lifecycle-details.md#approval-must-match-the-action-and-effective-content). Reuse an existing valid grant; reconcile material changes before the dependent action.
+
+## Uninspectable required content cannot receive clean clearance
+
+If required content is inaccessible or cannot be inspected, [record the coverage gap and hold the dependent clearance](../reference/security-lifecycle-details.md#uninspectable-required-content-cannot-receive-clean-clearance). A genuine exclusion does not block unrelated authorised work.
+
+## Completion evidence
+
+Keep candidate identity, scoped inventory, privacy/rights findings, actual security evidence and destination-access result. Binary content, dependencies or runtime paths not inspected remain explicit exclusions.
+
+## Recovery and stop points
+
+If personal data reappears after saving, keep distribution blocked and report the supported remediation limit. If disclosure may have occurred, restrict access only within authority and establish actual exposure; removal cannot guarantee recall of downloads or caches. Do not claim compromise or public exposure without evidence.
+
+## Related guidance
+
+[Principles and requirements](../reference/active-rules.md): R20/R23/R24/R42/R46/R49/R50. [SOP-07](../evaluate/stage-release.md) applies release boundaries.
+
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
