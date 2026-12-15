@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from test_ci_test_shards import ROOT, _fixture_environment, _initialize_fixture, _run_shard_command
 
 from scripts import ci_dynamic, ci_test_shards
-from tests.test_ci_test_shards import ROOT, _fixture_environment, _initialize_fixture, _run_shard_command
 
 _QUEUE = """#!/bin/sh
 set -eu

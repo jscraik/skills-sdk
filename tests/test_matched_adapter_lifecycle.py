@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from matched_execution_fixtures import MatchedProvider
 from test_matched_calibration import DimensionJudge
 from test_matched_execution import _matched
@@ -52,19 +53,19 @@ class ClosingJudge:
 
     def __init__(self, delegate: object) -> None:
         assert isinstance(delegate, DimensionJudge)
-        self.delegate = delegate
+        self.judge_delegate = delegate
         self.identity, self.parameters = delegate.identity, delegate.parameters
         self.closed, self.calls, self.cleanups = False, 0, 0
 
     async def judge(self, inputs: DimensionalJudgeInput) -> object:
         assert not self.closed, "judge was reused after cleanup"
         self.calls += 1
-        return await self.delegate.judge(inputs)
+        return await self.judge_delegate.judge(inputs)
 
     async def cleanup(self) -> None:
         self.closed = True
         self.cleanups += 1
-        await self.delegate.cleanup()
+        await self.judge_delegate.cleanup()
 
 
 @pytest.mark.parametrize("role", ["provider", "judge"])
@@ -72,7 +73,7 @@ def test_closing_first_trial_adapter_is_not_reused(tmp_path: Path, role: str) ->
     plan, calibrations, batch, _events = _matched(tmp_path)
     adapter_type = ClosingProvider if role == "provider" else ClosingJudge
     adapter = adapter_type(getattr(batch[0].baseline, role))
-    first = replace(batch[0], baseline=replace(batch[0].baseline, **{role: adapter}))
+    first = replace(batch[0], baseline=_invoke_untyped_fixture(replace, batch[0].baseline, **{role: adapter}))
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, (first, *batch[1:])))
     assert receipt.status == "completed"
     assert receipt.provider_invocation_count == receipt.judge_invocation_count == 40
@@ -146,7 +147,7 @@ def _forged_trial_batch(batch: tuple[MatchedCaseExecution, ...], mutation: str) 
         "case": (MatchedTrialAdapters(batch[-1].candidate.provider, _HostTrap()),),
         "role": (MatchedTrialAdapters(host, host),),
     }
-    changed = replace(first, additional_trials=options[mutation])
+    changed = _invoke_untyped_fixture(replace, first, additional_trials=options[mutation])
     return (replace(batch[0], baseline=changed), *batch[1:])
 
 
@@ -252,7 +253,7 @@ def test_malformed_cleanup_return_blocks_then_valid_adapters_recover(tmp_path: P
     plan, calibrations, batch, events = _matched(tmp_path)
     first = batch[0].baseline
     adapter = _adapter_with_bad_cleanup(getattr(first, role), role, result)
-    broken = replace(batch[0], baseline=replace(first, **{role: adapter}))
+    broken = replace(batch[0], baseline=_invoke_untyped_fixture(replace, first, **{role: adapter}))
     receipt = asyncio.run(execute_matched_lane(plan, "local", calibrations, (broken, *batch[1:])))
     assert receipt.blocker is not None
     assert receipt.status == "blocked" and receipt.blocker.code == "matched_execution_incomplete"

@@ -8,8 +8,18 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import pytest
+
+
+def pid_marker_script(marker: Path, pid: Literal["p.pid", "child.pid", "os.getpid()"]) -> str:
+    """Publish a complete PID in a single-writer subprocess fixture."""
+    return (
+        f"from pathlib import Path; marker = Path({str(marker)!r}); "
+        "pending = marker.with_name(marker.name + '.tmp'); "
+        f"pending.write_text(str({pid})); pending.replace(marker)"
+    )
 
 
 @dataclass(frozen=True)

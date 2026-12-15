@@ -69,8 +69,8 @@ def test_existing_recovery_file_is_not_replaced(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(entrypoint.uuid, "uuid4", lambda: type("Operation", (), {"hex": operation})())
     assert main([*args, "--apply", "--json"]) == 2
     assert recovery.read_text() == "other actor\n"
-    recovery = [path for path in target.parent.iterdir() if path.name.startswith(".skills-sdk-stage-")]
-    assert len(recovery) == 1
+    recovered_paths = [path for path in target.parent.iterdir() if path.name.startswith(".skills-sdk-stage-")]
+    assert len(recovered_paths) == 1
 
 
 def test_replaced_recovery_reports_retained_stage(

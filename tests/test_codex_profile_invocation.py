@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_mapping
 from test_codex_profile_binding import _SOURCE, _profile_plan
 from test_matched_comparison import _judgment
 from test_provider_call import _provider_request
@@ -168,7 +169,7 @@ def _catalogue_bytes(source: CodexProfileSource) -> bytes:
 
 class _Driver:
     def __init__(self) -> None:
-        self.calls = []
+        self.calls: list[dict[str, object]] = []
         self.cleanup_calls = 0
         self.mutate: Callable[[], None] | None = None
 
@@ -196,7 +197,7 @@ def test_driver_receives_compiled_settings_and_cleanup_uses_existing_lifecycle()
     result = asyncio.run(adapter.complete(_request_for(adapter), None))
     assert result.text == "controlled answer"
     assert len(driver.calls) == 1
-    assert driver.calls[0]["options"]["model_reasoning_effort"] == "low"
+    assert _fixture_mapping(driver.calls[0]["options"])["model_reasoning_effort"] == "low"
     asyncio.run(adapter.cleanup())
     assert driver.cleanup_calls == 1
 

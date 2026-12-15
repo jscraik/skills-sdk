@@ -6,6 +6,8 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Check all SDK source, scripts and tests with mypy alongside ty.
+
 ### For SDK callers
 
 - Matched evaluations reuse model metadata and parsed YAML within callbacks.

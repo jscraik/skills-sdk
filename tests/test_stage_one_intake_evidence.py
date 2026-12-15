@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from test_quality_workflow import REVISION
 from test_stage_one_intake import (
     _NOW,
@@ -44,7 +45,6 @@ from skills_sdk.models.inventory import RightsStatus
 from skills_sdk.models.package import IntakeDecisionStatus
 from skills_sdk.models.plugin_quality import PluginQualityRequest
 from skills_sdk.validation import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
 def _modify(view: StageOneEvidenceView, index: int, **updates: object) -> StageOneEvidenceView:

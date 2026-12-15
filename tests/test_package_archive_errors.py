@@ -8,19 +8,19 @@ from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_LZMA, ZIP_STORED, ZipExtFile, Z
 
 import pytest
 from jsonschema import Draft202012Validator
-
-from skills_sdk.core.errors import ContractError
-from skills_sdk.core.receipts import parse_receipt
-from skills_sdk.core.schema_registry import SchemaRegistry
-from skills_sdk.models.packaging import PackageArchiveVerificationPolicy
-from skills_sdk.packaging import verify_package_archive
-from tests.test_package_archive_verification import (
+from test_package_archive_verification import (
     _archive,
     _blocker_code,
     _manifest,
     _receipt,
     _set_member_uncompressed_size,
 )
+
+from skills_sdk.core.errors import ContractError
+from skills_sdk.core.receipts import parse_receipt
+from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.models.packaging import PackageArchiveVerificationPolicy
+from skills_sdk.packaging import verify_package_archive
 
 
 @pytest.mark.parametrize("member", ["package-manifest.json", "SKILL.md"])

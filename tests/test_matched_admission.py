@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _invoke_untyped_fixture
 from matched_execution_fixtures import MatchedProvider
 from test_live_selected_case import _Provider
 from test_matched_calibration import DimensionJudge
@@ -33,8 +34,7 @@ from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_feedback import MatchedRegressionReceipt
 from skills_sdk.models.matched_plugin_calibration import MatchedVariantCalibrationBundle
 from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope
-from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present, _invoke_untyped_fixture
+from skills_sdk.models.observed_calibration import ObservedCalibrationPlan, ObservedCalibrationReceipt
 
 
 def _calibrated(root: Path, count: int = 6) -> tuple[MatchedComparisonPlan, MatchedVariantCalibrationBundle, list[str]]:
@@ -42,15 +42,15 @@ def _calibrated(root: Path, count: int = 6) -> tuple[MatchedComparisonPlan, Matc
     bundle = bundles[0]
     if count == 6:
         return plan, bundle, events
-    target = bundle.targets[0]
     texts = tuple(f"held-out output {index}" for index in range(count))
-    original = _fixture_instance(_fixture_present(target.receipt.calibration).plan, ObservedCalibrationPlan)
+    observed = _fixture_instance(bundle.targets[0].receipt.calibration, ObservedCalibrationReceipt)
+    original = _fixture_instance(observed.plan, ObservedCalibrationPlan)
     calibration = _calibration_plan_with_probes(original, texts)
     executions = _build_probe_frames(batch[0].baseline, calibration, texts, events)
     events.clear()
     receipt = asyncio.run(execute_matched_calibration(calibration, plan.rubric, executions))
     assert receipt.status == "pass" and events.count("dimensional_judge") == 2 * count
-    incomplete = target.model_copy(update={"receipt": receipt, "scorer": calibration.scorer})
+    incomplete = bundle.targets[0].model_copy(update={"receipt": receipt, "scorer": calibration.scorer})
     return plan, bundle.model_copy(update={"targets": (incomplete, *bundle.targets[1:])}), events
 
 
@@ -196,7 +196,7 @@ def _assert_reference_denied_by_runtime(case: MatchedPluginCaseScope, reference:
 def _assert_reference_denied_by_plan(
     good: MatchedPluginCaseScope, raw: dict[str, Any], form: str, reference: str
 ) -> None:
-    value = raw
+    value: object = raw
     if form == "copy":
         value = good.model_copy(update={"reference_paths": (reference,)})
     elif form == "construct":

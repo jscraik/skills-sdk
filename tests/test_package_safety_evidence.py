@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 
@@ -13,7 +14,6 @@ from skills_sdk.core.receipts import Receipt, parse_receipt
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.packaging import PackageReceiptV2
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "package-receipts"
 

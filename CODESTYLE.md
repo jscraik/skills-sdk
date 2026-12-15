@@ -108,8 +108,8 @@ If the command cannot run, record the blocker and the nearest available check.
 - The codestyle step runs `ruff check --no-cache .`,
   `ruff check --no-cache --preview --select RUF055 .`, and
   `ruff format --check --no-cache .` with the locked Ruff executable.
-- Keep mypy in the quality phase until a migration demonstrates equivalent
-  coverage. The baseline phase runs ty 1.4.0 against `.venv`, `pytest --collect-only` and
+- The quality phase runs `mise exec -- uv run --frozen --extra images mypy`
+  over `src`, `scripts` and `tests`. The baseline phase runs ty 1.4.0 against `.venv`, `pytest --collect-only` and
   `pytest -q tests/test_python_shape.py tests/test_ci_supply_chain.py` from
   the locked environment.
 - The wrapper runs pip-audit 2.10.1 in an isolated uv tool environment

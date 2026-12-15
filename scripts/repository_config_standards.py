@@ -32,13 +32,7 @@ ACTION_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 CONTAINER_ACTION_RE = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 PR_TEMPLATE_VALIDATOR = ".github/scripts/validate_pr_template_body.py"
 PR_TEMPLATE_BOOTSTRAP_BASE = "564c5df731897f082410b9a643f518c5e301820a"
-REQUIRED_MYPY_FILES = (
-    "scripts/check_repository_standards.py",
-    "tests/test_python_shape.py",
-    "tests/test_repository_config_standards.py",
-    "tests/test_repository_dependency_boundaries.py",
-    "tests/test_repository_prose_standards.py",
-)
+REQUIRED_MYPY_FILES = ("src", "scripts", "tests")
 
 
 def _dependency_version(requirements: Sequence[str], package: str) -> str | None:

@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 from skills_sdk.cli.main import main
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginValidationPolicy
 from skills_sdk.validation import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 REVISION = "1" * 40
 

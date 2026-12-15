@@ -95,7 +95,7 @@ def test_field_obligations_require_field_aware_assertions(tmp_path: Path) -> Non
 
 
 def _assess_single_case(root: Path, case: dict[str, object]) -> ScenarioQualityReceipt | ScenarioQualityReceiptV2:
-    payload = {"schema_version": "2.0", "skill_name": root.name, "cases": [case]}
+    payload: dict[str, object] = {"schema_version": "2.0", "skill_name": root.name, "cases": [case]}
     return assess_scenario_quality(_skill(root, payload), source_revision=REVISION)
 
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
 
@@ -27,7 +28,6 @@ from skills_sdk.models.scorer_quality import (
     ScorerQualityReceipt,
 )
 from skills_sdk.validation import validate_skill_package
-from tests.installed_observed_calibration_smoke import _fixture_instance
 
 _PROBES = (
     "obvious_correct",

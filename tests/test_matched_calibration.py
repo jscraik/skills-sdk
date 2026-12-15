@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance
 from observed_calibration_fixtures import NumericJudge
 from pydantic import ValidationError
 from test_live_selected_case import _Provider
@@ -17,18 +18,27 @@ from test_matched_comparison import _plan
 from test_observed_calibration import _batch
 from test_selected_case_evaluation import _evidence
 
+from skills_sdk.evaluation import SelectedCaseDefinition
 from skills_sdk.evaluation.matched_calibration import DimensionalJudgeInput, execute_matched_calibration
 from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution, CalibrationTrialAdapters
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
-from skills_sdk.models.matched_comparison import MatchedRubricDimension, MatchedVariantJudgment
+from skills_sdk.models.matched_comparison import (
+    MatchedDimensionJudgment,
+    MatchedRubricDimension,
+    MatchedVariantJudgment,
+)
 from skills_sdk.models.native_judge import CodexNativeJudgeParameters
-from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
+from skills_sdk.models.observed_calibration import ObservedCalibrationPlan, ObservedCalibrationReceipt
 from skills_sdk.models.provider import ProviderIdentityV2
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.scorer_quality import ScorerJudgeParameters
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 
 class DimensionJudge[P: ScorerJudgeParameters | CodexNativeJudgeParameters]:
+    identity: ProviderIdentityV2
+    definition: SelectedCaseDefinition
+    request: ProviderExecutionRequest
+
     def __init__(
         self, numeric: NumericJudge | DimensionJudge | SimpleNamespace, score: float, events: list[str], parameters: P
     ) -> None:
@@ -45,7 +55,9 @@ class DimensionJudge[P: ScorerJudgeParameters | CodexNativeJudgeParameters]:
         return MatchedVariantJudgment(
             evidence=evidence,
             confidence="medium",
-            dimensions=tuple(self._dimension(item) for item in inputs.rubric.dimensions),
+            dimensions=tuple(
+                MatchedDimensionJudgment.model_validate(self._dimension(item)) for item in inputs.rubric.dimensions
+            ),
         )
 
     def _dimension(self, item: MatchedRubricDimension) -> dict[str, object]:
@@ -106,7 +118,10 @@ def test_six_dimensional_callbacks_retain_recomputable_scores(tmp_path: Path) ->
     result = asyncio.run(execute_matched_calibration(plan, _plan().rubric, batch))
     assert result.status == "pass" and len(result.judgments) == 6
     assert events.count("dimensional_judge") == 6
-    assert [item.score for item in _fixture_present(result.calibration).results] == [0.9, 0.1] * 3
+    assert [item.score for item in _fixture_instance(result.calibration, ObservedCalibrationReceipt).results] == [
+        0.9,
+        0.1,
+    ] * 3
     assert not result.promotion_authorized and not result.external_authenticity_verified
     assert MatchedCalibrationReceipt.model_validate_json(result.model_dump_json()) == result
 

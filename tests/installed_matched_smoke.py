@@ -357,8 +357,8 @@ def _read_input(root: Path, name: str) -> dict[str, object]:
 def _run_cli_modes(root: Path, payloads: tuple[dict[str, object], ...]) -> None:
     """Exercise both installed generator protocols with the same supplied fixtures."""
     for mode in ("complete", "stream"):
-        inputs = (provider_mode(payload, mode) for payload in payloads)
-        check_cli_workflow(root, *inputs, _feedback_api)
+        local, numeric, cloud = (provider_mode(payload, mode) for payload in payloads)
+        check_cli_workflow(root, local, numeric, cloud, _feedback_api)
 
 
 if __name__ == "__main__":

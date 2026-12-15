@@ -163,7 +163,7 @@ def _calibration_case(arguments: argparse.Namespace, item: dict[str, object]) ->
         arguments.package_root,
         source_revision=arguments.source_revision,
         case_id=case_id,
-        mode=cast(Literal["smoke", "release"], mode),
+        mode="smoke" if mode == "smoke" else "release",
     )
 
 

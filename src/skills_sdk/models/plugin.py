@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Literal, Self, cast
+from typing import Final, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -14,7 +14,7 @@ from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity, _
 from skills_sdk.models.packaging import PackageFileRole, PackageManifestFile, _file_role
 from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
 
-PLUGIN_SCHEMA_URI = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+PLUGIN_SCHEMA_URI: Final = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 PLUGIN_MANIFEST_MAX_BYTES = 1_048_576
 
 
@@ -365,7 +365,7 @@ class PluginPackageValidation(_ContractModel):
         _validate_retained_findings(self.manifest, self.policy, paths, self.skills, self.findings)
 
 
-_PLUGIN_MODELS = frozenset(
+_PLUGIN_MODELS: frozenset[type[BaseModel]] = frozenset(
     {
         PortablePluginManifest,
         PluginCapturedFile,

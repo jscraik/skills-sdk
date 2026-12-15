@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present
 from test_live_selected_case import _Judge, _Provider, _setup
 from test_selected_case_evaluation import _evidence, _safety_for
 
@@ -22,7 +23,6 @@ from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
 from skills_sdk.providers import ProviderAdapterComplete
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 @dataclass(slots=True)

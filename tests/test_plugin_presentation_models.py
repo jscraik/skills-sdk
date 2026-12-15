@@ -326,7 +326,7 @@ def _validate_forged_candidate(good: PluginPresentationCopyApproval, raw: dict[s
     if form == "json":
         PluginPresentationCopyApproval.model_validate_json(json.dumps(raw))
         return
-    value = raw
+    value: object = raw
     if form == "copy":
         value = good.model_copy(update={"candidate": good.candidate.model_copy(update=raw["candidate"])})
     elif form == "construct":
@@ -340,7 +340,7 @@ def test_padded_finding_code_rejects_and_canonical_input_recovers(form: str) -> 
     raw = good.model_dump(mode="json")
     finding = {**raw["findings"][0], "code": " presentation_invalid "}
     if form == "copy":
-        entry = good.findings[0].model_copy(update=finding)
+        entry: object = good.findings[0].model_copy(update=finding)
     elif form == "construct":
         entry = SkillPackageFinding.model_construct(None, **finding)
     else:

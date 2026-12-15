@@ -10,6 +10,17 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import BaseModel, ValidationError
+from test_runtime_execution_evidence import (
+    _blocker,
+    _installation,
+    _observation_chain,
+    _observation_schemas,
+    _outcome,
+    _plan,
+    _removal_entry,
+    _rollback_journal,
+    _successful_rollback,
+)
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -28,17 +39,6 @@ from skills_sdk.models.runtime_evidence import (
     RollbackOutcome,
     RuntimeEvidenceBlocker,
     RuntimeOutcomeReceipt,
-)
-from tests.test_runtime_execution_evidence import (
-    _blocker,
-    _installation,
-    _observation_chain,
-    _observation_schemas,
-    _outcome,
-    _plan,
-    _removal_entry,
-    _rollback_journal,
-    _successful_rollback,
 )
 
 _FORBIDDEN_HOST_DEPENDENCIES = (

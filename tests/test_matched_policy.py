@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 from skills_sdk.models.matched_policy import (
     MatchedLaneSummary,
@@ -10,7 +11,6 @@ from skills_sdk.models.matched_policy import (
     MatchedSelectionPolicy,
     build_matched_lane_summary,
 )
-from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 
 def _policy(**changes: object) -> MatchedSelectionPolicy:
@@ -91,7 +91,7 @@ def _assert_lane_summary_round_trip(good: MatchedLaneSummary, raw: dict, form: s
     if form == "json":
         assert MatchedLaneSummary.model_validate_json(good.model_dump_json()) == good
         return
-    value = raw
+    value: object = raw
     if form == "copy":
         value = good.model_copy(update=raw)
     elif form == "construct":

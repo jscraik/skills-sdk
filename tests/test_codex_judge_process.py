@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from test_codex_judge import _events, _executable
-from test_process_observation import ProcessObservation, assert_process_terminated, read_process
+from test_process_observation import ProcessObservation, assert_process_terminated, pid_marker_script, read_process
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.providers import _codex_judge_process, codex_judge
@@ -130,10 +130,9 @@ def test_timeout_cleans_launcher_descendants_that_keep_output_pipes_open(tmp_pat
     """A successful launcher exit must not leave its native child running."""
     marker = tmp_path / "grandchild.pid"
     script = (
-        "import subprocess,sys,pathlib; "
+        "import subprocess,sys; "
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
-        f"marker=pathlib.Path({str(marker)!r}); pending=marker.with_suffix('.pid.tmp'); "
-        "pending.write_text(str(p.pid)); pending.replace(marker)"
+        f"{pid_marker_script(marker, 'p.pid')}"
     )
 
     asyncio.run(_assert_launcher_timeout_terminates_child(tmp_path, marker, script))

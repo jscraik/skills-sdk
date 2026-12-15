@@ -54,13 +54,9 @@ testpaths = ["tests"]
 
 [tool.mypy]
 python_version = "3.12"
-files = [
-  "scripts/check_repository_standards.py",
-  "tests/test_python_shape.py",
-  "tests/test_repository_config_standards.py",
-  "tests/test_repository_dependency_boundaries.py",
-  "tests/test_repository_prose_standards.py",
-]
+files = ["src", "scripts", "tests"]
+mypy_path = ["src", "tests"]
+explicit_package_bases = true
 check_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_untyped_defs = true

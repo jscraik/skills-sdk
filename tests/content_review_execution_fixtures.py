@@ -135,7 +135,11 @@ def _assert_nonreturning_timeout(
 class FixtureReviewer:
     """Test-only review of one known semantic mismatch in supplied fixture bytes."""
 
-    reviewer = PackageSafetyReviewer(
+    @property
+    def reviewer(self) -> PackageSafetyReviewer:
+        return self._reviewer
+
+    _reviewer = PackageSafetyReviewer(
         adapter_id="fixture-review", adapter_version_or_digest="1", method="static_analysis"
     )
 
@@ -163,6 +167,7 @@ class WaitingReviewer(FixtureReviewer):
     async def review(self, inputs: ContentReviewInput) -> object:
         self.started.write_text("started")
         await asyncio.Event().wait()
+        raise AssertionError("unexpected wakeup")
 
 
 class NeverReturningReviewer(FixtureReviewer):

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping
 from test_matched_calibration import _dimensions
 from test_matched_comparison import _plan
 from test_matched_execution import _matched
@@ -21,11 +22,10 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation.matched_admission import MatchedCaseExecution, MatchedVariantExecution
 from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution
-from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedVariantJudgment
+from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedDimensionJudgment, MatchedVariantJudgment
 from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, ProviderCallOutcome, execute_provider_call
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping
 
 
 @pytest.mark.parametrize("provider_mode", ["complete", "stream"])
@@ -127,7 +127,7 @@ def _judge_payload(item: Any, rubric: Any) -> dict[str, Any]:
     judgment = MatchedVariantJudgment(
         evidence=_evidence(item.definition, item.request, item.provider.text),
         confidence="medium",
-        dimensions=_dimensions_payload(item, rubric),
+        dimensions=tuple(MatchedDimensionJudgment.model_validate(row) for row in _dimensions_payload(item, rubric)),
     )
     return {
         "identity": item.judge.identity.model_dump(mode="json"),

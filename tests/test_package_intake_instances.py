@@ -6,8 +6,10 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+from test_package_intake import FIXTURE_ROOT, _context
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -20,8 +22,6 @@ from skills_sdk.models.package import (
     PackageCandidateIdentity,
     PackageOwner,
 )
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
-from tests.test_package_intake import FIXTURE_ROOT, _context
 
 
 def test_top_level_typed_intake_instances_are_revalidated() -> None:

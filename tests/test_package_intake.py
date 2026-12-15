@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
@@ -21,7 +22,6 @@ from skills_sdk.models.inventory import SourceProvenance
 from skills_sdk.models.package import IntakeChecks, IntakeDecisionStatus, PackageOwner, PackageSourceKind
 from skills_sdk.packaging import build_skill_package
 from skills_sdk.validation import SkillValidationPolicy
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "synthetic-skill"
 

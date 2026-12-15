@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_present, _invoke_untyped_fixture
 from pydantic import ValidationError
 from test_plugin_quality import _passed, _plugin, _PluginFixture
 
@@ -25,7 +26,6 @@ from skills_sdk.models.plugin_quality import (
     PluginQualityResult,
     bounded_json_size,
 )
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_present, _invoke_untyped_fixture
 
 
 def test_cli_accepts_blocks_and_recovers_with_json_evidence(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
