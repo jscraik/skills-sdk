@@ -94,6 +94,13 @@ def _timing_plan(identities: list[str], index: int) -> list[str] | None:
 
 
 def _parse_selection(raw: str, paths: set[str]) -> set[str]:
+    assigned = batch_paths(raw, paths)
+    if assigned == paths:
+        raise ValueError("CircleCI assigned the entire collection to one shard")
+    return assigned
+
+
+def batch_paths(raw: str, paths: set[str]) -> set[str]:
     """Accept whitespace-separated file tokens without silently dropping duplicates."""
     tokens = raw.split()
     assigned = set(tokens)
@@ -103,8 +110,6 @@ def _parse_selection(raw: str, paths: set[str]) -> set[str]:
         raise ValueError("duplicate CircleCI file selection")
     if assigned - paths:
         raise ValueError(f"unknown CircleCI files: {len(assigned - paths)} of {len(tokens)}")
-    if assigned == paths:
-        raise ValueError("CircleCI assigned the entire collection to one shard")
     return assigned
 
 
@@ -145,9 +150,26 @@ def _valid_identity(identity: str) -> bool:
     return bool(identity) and "\n" not in identity and "\r" not in identity
 
 
+class _JUnitBuilder(ET.TreeBuilder):
+    """Reject document type declarations before processing any entities."""
+
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        """JUnit output from pytest never needs a DTD."""
+        raise ValueError("unexpected JUnit document type")
+
+
+def read_junit(path: Path) -> ET.Element:
+    """Use the same restricted parser for batches, uploads and the final join."""
+    parser = ET.XMLParser(target=_JUnitBuilder())
+    with path.open("rb") as stream:
+        while chunk := stream.read(65536):
+            parser.feed(chunk)
+    return parser.close()
+
+
 def check_results(path: Path, expected: list[str]) -> None:
     """Require complete results with only the documented platform skips."""
-    root = ET.parse(path).getroot()
+    root = read_junit(path)
     cases = list(root.iter("testcase"))
     actual = Counter(map(_case_identity, cases))
     wanted = Counter(map(_junit_identity, expected))
@@ -312,8 +334,15 @@ def _check_receipt(receipt: dict[str, Any], revision_id: str, index: int, catalo
         raise ValueError("stale or invalid shard identity")
     if receipt["collection"] != catalog:
         raise ValueError("shards collected different test suites")
-    if receipt["selected"] != select(catalog, index, 2, receipt.get("first_files")):
+    if receipt["selected"] != _receipt_selection(catalog, index, receipt.get("first_files")):
         raise ValueError("missing, duplicated or foreign test selection")
+
+
+def _receipt_selection(catalog: list[str], index: int, first: list[str] | None) -> list[str]:
+    """A shared queue can drain on one node. Both plans must still match."""
+    if first == [] or first == sorted(_paths(catalog)):
+        return sorted(catalog) if bool(first) == (index == 0) else []
+    return select(catalog, index, 2, first)
 
 
 def main() -> int:

@@ -37,6 +37,8 @@ breaking contract change cannot remain compatible.
 
 ### For maintainers
 
+- Trial dynamic test batches on two CircleCI nodes with full revision checks.
+
 - [Preview publisher branch cleanup](docs/circleci-publisher.md#retire-a-merged-branch)
   before approving the removal of a merged branch at its reviewed commit.
 
