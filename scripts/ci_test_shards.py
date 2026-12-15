@@ -19,34 +19,6 @@ from typing import Any
 import pytest
 from _pytest.junitxml import bin_xml_escape, mangle_test_address
 
-_PLATFORM_SKIPS = {
-    "tests/test_entrypoint_maintenance.py::test_non_regular_lock_is_rejected_without_blocking": {
-        "FIFO creation is unavailable",
-    },
-    "tests/test_plugin_quality_handoff_bounds.py::test_warmed_workers_recover_after_process_fork": {
-        "POSIX fork boundary",
-    },
-    "tests/test_pr_sweep_snapshot_boundaries.py::test_snapshot_blocks_symlinked_object_alternates_before_open": {
-        "FIFO support is unavailable on this host",
-    },
-    "tests/test_pr_sweep_snapshot_boundaries.py::test_snapshot_matches_source_status_for_untracked_fifo": {
-        "FIFO support is unavailable on this host",
-    },
-    "tests/test_pr_sweep_worktree_snapshot.py::test_snapshot_rejects_file_replaced_by_fifo_before_open": {
-        "nonblocking FIFO inspection is unavailable on this host",
-    },
-    "tests/test_process_observation.py::test_native_linux_zombie_is_dead_even_while_pid_probe_succeeds": {
-        "requires native Linux procfs zombie observation",
-    },
-    "tests/test_skill_package_capture.py::test_fifo_is_rejected_without_blocking": {
-        "FIFO creation is unavailable on this platform",
-    },
-    "tests/test_skill_package_capture.py::test_undecodable_filename_is_a_typed_blocker": {
-        "surrogateescape filename proof requires POSIX",
-        "filesystem rejects undecodable byte names",
-    },
-}
-
 
 class Collection:
     """Capture the actual pinned pytest collection without running tests."""
@@ -167,41 +139,26 @@ def read_junit(path: Path) -> ET.Element:
     return parser.close()
 
 
-def check_results(path: Path, expected: list[str], *, full: bool = False) -> None:
-    """Compare all test identities. Full validation also rejects documented platform skips."""
+def check_results(path: Path, expected: list[str], *, idle_node: bool = False) -> None:
+    """Require the complete successful selection in both local and hosted results."""
     root = read_junit(path)
     cases = list(root.iter("testcase"))
     actual = Counter(map(_case_identity, cases))
     wanted = Counter(map(_junit_identity, expected))
     if actual != wanted or root.findall(".//failure") or root.findall(".//error"):
         raise ValueError("shard JUnit does not prove the complete successful selection")
-    _check_completeness(root, cases, full)
+    _check_completeness(root, cases, idle_node)
 
 
-def _check_completeness(root: ET.Element, cases: list[ET.Element], full: bool) -> None:
-    if full and (not cases or root.findall(".//skipped")):
-        raise ValueError("full validation requires every test to run")
-    _check_skips(cases)
+def _check_completeness(root: ET.Element, cases: list[ET.Element], idle_node: bool) -> None:
+    if not cases and not idle_node:
+        raise ValueError("empty test report")
+    if root.findall(".//skipped"):
+        raise ValueError("unexpected skip in JUnit")
 
 
 def _case_identity(case: ET.Element) -> tuple[str, str]:
     return case.get("classname", ""), case.get("name", "")
-
-
-def _check_skips(cases: list[ET.Element]) -> None:
-    platform_skips = {_junit_identity(node_id): reasons for node_id, reasons in _PLATFORM_SKIPS.items()}
-    for case in cases:
-        skipped = case.findall("skipped")
-        identity = _case_identity(case)
-        if skipped and not _allows_skip(skipped, platform_skips.get(identity, set())):
-            raise ValueError(f"unexpected skip in shard JUnit: {identity[0]}::{identity[1]}")
-
-
-def _allows_skip(skipped: list[ET.Element], reasons: set[str]) -> bool:
-    if len(skipped) != 1:
-        return False
-    outcome = skipped[0]
-    return outcome.get("type") == "pytest.skip" and outcome.get("message") in reasons
 
 
 def _junit_identity(identity: str) -> tuple[str, str]:
@@ -340,7 +297,7 @@ def verify(output: Path, expected_revision: str) -> None:
         raise ValueError("shards disagree on timing allocation")
     for index, receipt in enumerate(receipts):
         _check_receipt(receipt, expected_revision, index, catalog)
-        check_results(_ShardFiles(output, index).junit, receipt["selected"])
+        check_results(_ShardFiles(output, index).junit, receipt["selected"], idle_node=not receipt["selected"])
 
 
 def _check_receipt(receipt: dict[str, Any], revision_id: str, index: int, catalog: list[str]) -> None:
@@ -364,7 +321,7 @@ def main() -> int:
     """Expose bounded native-shard execution and the required success join."""
     args = _parse_arguments()
     if args.mode == "full":
-        check_results(args.output / "full.xml", collect(), full=True)
+        check_results(args.output / "full.xml", collect())
         return 0
     if args.mode == "collect":
         _write_catalog(args.output)

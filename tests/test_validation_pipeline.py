@@ -428,3 +428,39 @@ def test_validation_environment_rejects_unsafe_output(tmp_path: Path, in_tree: b
     result = _run(["bash", "scripts/validation-environment.sh"], ROOT, environment)
     assert result.returncode == 2
     assert "outside the checkout" in result.stderr or "must not be a symlink" in result.stderr
+
+
+def test_missing_extensionless_script_blocks_adoption(tmp_path: Path) -> None:
+    tool = tmp_path / "run"
+    tool.write_text("#!/usr/bin/env bash\ntrue\n")
+    command = ["bash", str(ROOT / "scripts/adoption.sh"), "shell"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "run"], cwd=tmp_path, check=True)
+    tool.unlink()
+    missing = _run(command, tmp_path)
+    assert missing.returncode == 1 and "Missing or unreadable tracked file: run" in missing.stderr
+    tool.write_text("#!/usr/bin/env bash\nif\n")
+    assert _run(command, tmp_path).returncode != 0
+    tool.write_text("#!/usr/bin/env bash\ntrue\n")
+    assert _run(command, tmp_path).returncode == 0
+
+
+def test_sync_uses_managed_uv(tmp_path: Path) -> None:
+    tools = _failing_mise(tmp_path)
+    env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+    result = _run(["bash", "scripts/foundation-tools.sh", "sync"], ROOT, env)
+    assert result.returncode == 7
+    assert "exec -- uv sync --locked --extra images" in result.stdout
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_docs_phase_report_location(tmp_path: Path, external: bool) -> None:
+    tools = _failing_mise(tmp_path)
+    env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("SKILLS_SDK_VALIDATION_DIR", None)
+    if external:
+        env["SKILLS_SDK_VALIDATION_DIR"] = str(tmp_path)
+    result = _run(["bash", "scripts/validate-repository.sh", "docs-tests"], ROOT, env)
+    report = tmp_path.resolve() / "results/docs.xml" if external else Path("test-results/docs.xml")
+    assert result.returncode == 7
+    assert f"--junitxml={report}" in result.stdout

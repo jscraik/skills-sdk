@@ -19,7 +19,7 @@ fi
 sdk_results=test-results
 sdk_audit_cache=.tmp/pip-audit
 sdk_python_env=.venv
-if [[ "$phase" =~ ^(all|quality|baseline|tests)$ && -n "${SKILLS_SDK_VALIDATION_DIR:-}" ]]; then
+if [[ "$phase" =~ ^(all|quality|baseline|docs-tests|tests)$ && -n "${SKILLS_SDK_VALIDATION_DIR:-}" ]]; then
   source scripts/validation-environment.sh
 fi
 
@@ -76,7 +76,7 @@ fi
 if [[ "$phase" == docs-tests ]]; then
   run_timed docs-tests mise exec -- uv run --frozen pytest \
     tests/test_public_repository_boundary.py tests/test_skill_validation_architecture.py --durations=10 \
-    --junitxml=test-results/docs.xml -o junit_family=xunit1
+    --junitxml="$sdk_results/docs.xml" -o junit_family=xunit1
 fi
 if [[ "$phase" == all || "$phase" == tests ]]; then
   if [[ -n "${CIRCLE_NODE_TOTAL:-}" && "${CIRCLE_NODE_TOTAL}" != 1 ]]; then

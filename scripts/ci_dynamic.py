@@ -63,7 +63,7 @@ def _finish(directory: Path, index: int, ids: list[str], files: shards._ShardFil
     assigned = _merge(directory, files.junit, paths)
     first = sorted(assigned if index == 0 else paths - assigned)
     selected = shards._receipt_selection(ids, index, first)
-    shards.check_results(files.junit, selected)
+    shards.check_results(files.junit, selected, idle_node=not selected)
     shards._write_receipt(files.receipt, index, first, ids, selected)
 
 

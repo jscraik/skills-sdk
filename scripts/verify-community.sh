@@ -29,5 +29,5 @@ export CODESTYLE_GITHUB_DEFAULTS_SHA="$shared"
 export CODESTYLE_SHARED_CODE_OF_CONDUCT="https://github.com/jscraik/.github/blob/$shared/CODE_OF_CONDUCT.md"
 unset CODESTYLE_SHARED_SECURITY CODESTYLE_SHARED_CONTRIBUTING
 echo "Shared defaults at $shared" >&2
-exec python3 "${CODESTYLE_SKILL:?Set the trusted Codestyle 0.14.0 skill directory}/scripts/codestyle.py" \
+exec python3 "${CODESTYLE_SKILL:?Set the trusted Codestyle 0.17.0 skill directory}/scripts/codestyle.py" \
   "$mode" --root "$root" --policy .codestyle-policy.json --require-community
