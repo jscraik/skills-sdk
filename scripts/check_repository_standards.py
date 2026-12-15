@@ -399,6 +399,9 @@ def _local_destination(raw_destination: str, instruction_link: bool) -> str:
 
 
 def check_repository(root: Path) -> list[Finding]:
+    if not (root / ".git").exists() and (root / ".venv" / "pyvenv.cfg").is_file():
+        message = "move the Python environment outside this source export and rerun validation"
+        return [Finding(".venv", 1, "source-coverage", message)]
     findings: list[Finding] = []
     for path in _python_paths(root):
         if _physical_source(root, path):

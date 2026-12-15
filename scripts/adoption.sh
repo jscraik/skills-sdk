@@ -15,7 +15,7 @@ case "${1:-}" in
     ;;
   verify)
     bash scripts/adoption.sh shell
-    python3 scripts/check_repository_standards.py
+    bash scripts/foundation-tools.sh python scripts/check_repository_standards.py
     bash scripts/foundation-tools.sh pytest tests/test_python_shape.py
     ;;
   reject|repair)
@@ -32,10 +32,10 @@ case "${1:-}" in
       git -C "$tree" add over.py
     fi
     if [[ "$1" == repair ]]; then
-      python3 scripts/check_repository_standards.py --root "$tree"
+      bash scripts/foundation-tools.sh python scripts/check_repository_standards.py --root "$tree"
     else
       status=0
-      output=$(python3 scripts/check_repository_standards.py --root "$tree" 2>&1) || status=$?
+      output=$(bash scripts/foundation-tools.sh python scripts/check_repository_standards.py --root "$tree" 2>&1) || status=$?
       [[ "$status" == 1 && "$output" == *"over.py:1: function-size:"* ]] || exit 2
       [[ "$output" == *"scripts/AGENTS.md:1: missing-instructions:"* ]] || exit 2
       printf "%s\n" "$output"

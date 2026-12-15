@@ -340,3 +340,17 @@ def test_standards_cli_rejects_empty_handler_and_accepts_repair(tmp_path: Path) 
     source.write_text(prefix + "    raise\n", encoding="utf-8")
     repaired = _run_standards_cli("--root", str(tmp_path))
     assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+
+
+def test_export_requires_dependencies_outside_the_source_tree(tmp_path: Path) -> None:
+    _initialize_standards_fixture(tmp_path)
+    shutil.rmtree(tmp_path / ".git")
+    environment = tmp_path / ".venv"
+    environment.mkdir()
+    (environment / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (environment / "dependency.py").write_text("broken syntax")
+    result = _run_standards_cli("--root", str(tmp_path))
+    assert result.returncode == 1 and ".venv:1: source-coverage:" in result.stdout
+    assert "dependency.py" not in result.stdout
+    shutil.rmtree(environment)
+    assert _run_standards_cli("--root", str(tmp_path)).returncode == 0

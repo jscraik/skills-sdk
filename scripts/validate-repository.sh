@@ -12,6 +12,10 @@ if [[ $# -gt 1 || ! "$phase" =~ ^(all|quality|baseline|docs-tests|tests|build|in
   exit 2
 fi
 
+# Full local runs must not inherit a test selector from the calling shell.
+if [[ "$phase" == all || "$phase" == baseline || "$phase" == tests ]]; then
+  unset PYTEST_ADDOPTS
+fi
 sdk_results=test-results
 sdk_audit_cache=.tmp/pip-audit
 sdk_python_env=.venv

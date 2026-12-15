@@ -214,12 +214,21 @@ def revision() -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 
 
+def _collect_unfiltered(collection: Collection) -> int:
+    inherited = os.environ.pop("PYTEST_ADDOPTS", None)
+    try:
+        return pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider"], plugins=[collection])
+    finally:
+        if inherited is not None:
+            os.environ["PYTEST_ADDOPTS"] = inherited
+
+
 def collect() -> list[str]:
     """Collect the complete pinned suite, failing on collection errors."""
     collection = Collection()
     captured = io.StringIO()
     with redirect_stdout(captured):
-        status = pytest.main(["--collect-only", "-q"], plugins=[collection])
+        status = _collect_unfiltered(collection)
     if status != 0:
         print(captured.getvalue(), file=sys.stderr)
         raise ValueError("full pytest collection failed")

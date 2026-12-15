@@ -317,3 +317,14 @@ def test_circleci_selection_rejects_invalid_tokens(raw: str, reason: str) -> Non
 def test_ambiguous_path_fails_before_timing_split() -> None:
     with pytest.raises(ValueError, match="without whitespace"):
         _timing_plan(["test a.py::test_x", "test_b.py::test_y"], 0)
+
+
+def test_collection_ignores_inherited_selection_and_restores_it(tmp_path: Path) -> None:
+    source = tmp_path / "test_selection.py"
+    source.write_text("def test_first(): pass\ndef test_second(): pass\n")
+    code = "import os; from scripts.ci_test_shards import collect; print(collect(), os.environ['PYTEST_ADDOPTS'])"
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]), PYTEST_ADDOPTS="-k first")
+    result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "test_selection.py::test_second" in result.stdout
+    assert result.stdout.strip().endswith("-k first")
