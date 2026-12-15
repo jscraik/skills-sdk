@@ -149,9 +149,13 @@ two nodes with four pytest workers each. Each node checks every batch and
 combines its results before the existing full collection check. Dynamic
 splitting can incur charges beyond the included test allowance.
 Missing, failed, stale or inconsistent shard evidence fails validation.
-The shard verifier permits platform skips only for the test IDs and reasons
-listed in [the shard runner](../scripts/ci_test_shards.py). Unexpected skips
-and expected failures fail validation.
+The [shard runner](../scripts/ci_test_shards.py) compares every JUnit case
+with the collected selection. A skipped case, an expected failure reported
+as skipped, or a missing result fails validation. An idle node can return
+an empty report only when its assignment is empty. Both nodes must agree
+on the allocation and together cover every collected test.
+If the runner lacks a required
+platform capability, rerun on a compatible host. Keep the failed result.
 
 ### Diagnose an installed-package check
 
@@ -234,7 +238,7 @@ as documentation-only rather than as a full aggregate result.
 ### Community verification
 
 Run `bash scripts/verify-community.sh` from the repository root with GitHub
-CLI read access. Set `CODESTYLE_SKILL` to the trusted Codestyle 0.14.0
+CLI read access. Set `CODESTYLE_SKILL` to the trusted Codestyle 0.17.0
 skill directory containing `scripts/codestyle.py`. This separate account
 check needs no local plugin path in the SDK or its CircleCI configuration.
 

@@ -194,34 +194,37 @@ def test_collection_errors_in_junit_are_not_success(tmp_path: Path) -> None:
     )
     path.write_text(document.format(""))
     check_results(path, ["test_fixture.py::test_value"])
-    check_results(path, ["test_fixture.py::test_value"], full=True)
     path.write_text(document.format("<error/>"))
     with pytest.raises(ValueError):
         check_results(path, ["test_fixture.py::test_value"])
 
 
 @pytest.mark.parametrize(
-    ("kind", "reason", "accepted"),
+    ("kind", "reason"),
     [
-        ("pytest.skip", "requires native Linux procfs zombie observation", True),
-        ("pytest.skip", "unexpected environment failure", False),
-        ("pytest.xfail", "requires native Linux procfs zombie observation", False),
+        ("pytest.skip", "requires native Linux procfs zombie observation"),
+        ("pytest.skip", "unexpected environment failure"),
+        ("pytest.xfail", "requires native Linux procfs zombie observation"),
     ],
 )
-def test_only_documented_platform_skip_is_accepted(tmp_path: Path, kind: str, reason: str, accepted: bool) -> None:
+def test_all_skips_block_validation(tmp_path: Path, kind: str, reason: str) -> None:
     path = tmp_path / "result.xml"
     name = "test_native_linux_zombie_is_dead_even_while_pid_probe_succeeds"
     case = ET.Element("testcase", classname="tests.test_process_observation", name=name)
     ET.SubElement(case, "skipped", type=kind, message=reason)
     ET.ElementTree(case).write(path)
     identities = [f"tests/test_process_observation.py::{name}"]
-    with pytest.raises(ValueError, match="every test"):
-        check_results(path, identities, full=True)
-    if accepted:
+    with pytest.raises(ValueError, match="unexpected skip"):
         check_results(path, identities)
-    else:
-        with pytest.raises(ValueError, match="unexpected skip"):
-            check_results(path, identities)
+
+
+def test_empty_report_cannot_prove_coverage(tmp_path: Path) -> None:
+    path = tmp_path / "result.xml"
+    path.write_text("<testsuite/>")
+    with pytest.raises(ValueError, match="empty test report"):
+        check_results(path, [])
+    with pytest.raises(ValueError, match="complete successful selection"):
+        check_results(path, ["test_fixture.py::test_value"], idle_node=True)
 
 
 def test_equal_count_wrong_junit_and_shared_omissions_fail(tmp_path: Path) -> None:

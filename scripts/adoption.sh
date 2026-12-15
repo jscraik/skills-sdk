@@ -8,8 +8,8 @@ case "${1:-}" in
     trap 'rm -f "$list"' EXIT
     git ls-files -z > "$list"
     while IFS= read -r -d '' path; do
-      if [[ ! -e "$path" || ! -r "$path" ]]; then
-        printf 'Tracked file is missing or unreadable: %s\n' "$path" >&2
+      if [[ ! -f "$path" || ! -r "$path" || -L "$path" ]]; then
+        printf "Missing or unreadable tracked file: %s\n" "$path" >&2
         exit 1
       fi
       if [[ "$path" == *.sh || "$path" == *.bash ]] || head -n 1 "$path" | grep -aE '^#!.*[ /]bash([[:space:]]|$)' >/dev/null; then
