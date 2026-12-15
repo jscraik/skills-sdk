@@ -153,6 +153,10 @@ def _hidden_class(calls: list[str]) -> object:
             calls.append("class property")
             return dict
 
+        @__class__.setter
+        def __class__(self, value: type) -> None:
+            raise AttributeError("read only")
+
     return HiddenClass()
 
 

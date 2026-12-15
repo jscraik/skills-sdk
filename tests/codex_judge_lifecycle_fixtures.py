@@ -41,6 +41,7 @@ def _stall_process_creation(monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Ev
         try:
             entered.set()
             await asyncio.Event().wait()
+            raise AssertionError("unexpected wakeup")
         finally:
             exited.append(True)
 
@@ -358,7 +359,7 @@ def _patch_pending_assessment(
     async def pending(*args: object) -> object:
         started.set()
         try:
-            await asyncio.Event().wait()
+            return await asyncio.Event().wait()
         finally:
             await asyncio.sleep(0.01)
             stopped.set()

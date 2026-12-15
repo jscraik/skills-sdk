@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present
 from observed_calibration_fixtures import (
     BooleanScoreJudge,
     CallbackFailureJudge,
@@ -46,7 +47,6 @@ from skills_sdk.models.observed_calibration import (
     _audit_copied_members,
 )
 from skills_sdk.models.package import PackageCandidateIdentity
-from tests.installed_observed_calibration_smoke import _fixture_present
 
 
 def _assert_copied_plan_rejected(plan: ObservedCalibrationPlan) -> None:
@@ -294,7 +294,7 @@ def test_final_trial_failure_retains_complete_invocation_count(tmp_path: Path) -
     raw["parameters"]["trial_count"] = 2
     plan = ObservedCalibrationPlan.model_validate(raw)
     judge = LastTrialFailureJudge(executions[1].definition, executions[1].request, 0.1, events)
-    changed = (executions[0], replace(executions[1], judge=judge))
+    changed: tuple[CalibrationProbeExecution, ...] = (executions[0], replace(executions[1], judge=judge))
     changed = _repeat_trials(plan, changed)
     blocked = asyncio.run(execute_scorer_calibration(plan, changed))
     assert blocked.status == "blocked" and blocked.judge_invocation_count == 4 and len(blocked.results) == 3

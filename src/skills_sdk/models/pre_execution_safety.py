@@ -36,7 +36,7 @@ SafetyCheckId = Literal[
     "dependencies_and_binaries",
     "tools_and_privileges",
 ]
-SAFETY_CHECK_IDS = (
+SAFETY_CHECK_IDS: tuple[SafetyCheckId, ...] = (
     "content_and_injection",
     "secrets_and_privacy",
     "filesystem_and_subprocess",

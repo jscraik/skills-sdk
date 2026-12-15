@@ -9,6 +9,8 @@ from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError, model_serializer
+from test_pre_execution_safety_contracts import NOW, _bind_checklist_digest, _rebind_review, _set_reference_digest
+from test_pre_execution_safety_contracts import _bound as _bound
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.evaluation.pre_execution_safety import assess_pre_execution_safety
@@ -16,8 +18,6 @@ from skills_sdk.models.pre_execution_safety import CapabilitySafetyReview, PreEx
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.risk import SecurityFinding
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
-from tests.test_pre_execution_safety_contracts import NOW, _bind_checklist_digest, _rebind_review, _set_reference_digest
-from tests.test_pre_execution_safety_contracts import _bound as _bound
 
 
 class _MaskedFinding(SecurityFinding):
@@ -248,12 +248,12 @@ def _declared_finding_fields(finding: SecurityFinding, update: dict[str, Any]) -
 
 def _nested_screening_forgery(screening: dict[str, Any], mutation: str) -> tuple[dict[str, Any], dict[str, Any]]:
     if mutation == "numeric_flag":
-        changes = {"mutation_performed": 0}
+        changes: dict[str, object] = {"mutation_performed": 0}
         return changes, {**screening, **changes}
     finding = _synthetic_finding()
     cyclic: list[object] = []
     cyclic.append(cyclic)
-    updates = {
+    updates: dict[str, dict[str, object]] = {
         "unknown": {"unknown": True},
         "bytes": {"message": b"Synthetic fixture."},
         "cycle": {"evidence_refs": cyclic},

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
@@ -31,7 +32,7 @@ def assess_content_review(package_root: Path, *, source_revision: str, assessmen
         findings.append(_finding("invalid_content_review", "supplied review must match the closed assessment contract"))
     elif validation.status == "pass":
         findings.extend(_review_findings(validation, review))
-    status = "blocked" if findings else "pass"
+    status: Literal["blocked", "pass"] = "blocked" if findings else "pass"
     return ContentReviewResult(
         candidate=validation.candidate, status=status, assessment=review, findings=tuple(findings)
     )

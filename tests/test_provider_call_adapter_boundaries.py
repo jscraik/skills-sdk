@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Awaitable, Iterator
 from typing import Literal, cast
 
 import pytest
+from test_provider_call import FakeAdapter, FakeClock, _provider_request, _run
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.models.provider_call import ProviderCostObservation
@@ -21,7 +22,6 @@ from skills_sdk.providers import (
     ProviderCallLimits,
     execute_provider_call,
 )
-from tests.test_provider_call import FakeAdapter, FakeClock, _provider_request, _run
 
 
 class _SelectedModeAdapter:
@@ -105,7 +105,7 @@ def test_adapter_clock_property_is_never_read() -> None:
 
 
 class _BypassClock(FakeClock):
-    async def wait_for(self, awaitable: Awaitable[object], timeout_seconds: float) -> object:
+    async def wait_for[T](self, awaitable: Awaitable[T], timeout_seconds: float) -> T:
         return await awaitable
 
 
@@ -288,7 +288,9 @@ def test_unserializable_forged_adapter_evidence_is_redacted(
 
 def _fixture_cost_and_usage() -> tuple[ProviderUsageMetadata, ProviderCostObservation]:
     usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    cost = ProviderCostObservation.model_validate(
+        {"amount": "0.25", "currency": "USD", "observed_at": "2026-09-08T10:00:00Z"}
+    )
     return usage, cost
 
 

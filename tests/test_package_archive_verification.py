@@ -5,6 +5,7 @@ import json
 import os
 import struct
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -85,8 +86,8 @@ def _receipt(manifest: PackageManifest) -> PackageReceiptV2:
         candidate=manifest.candidate,
         lane="validation",
         status="built",
-        started_at="2026-01-01T00:00:00Z",
-        finished_at="2026-01-01T00:00:01Z",
+        started_at=datetime.fromisoformat("2026-01-01T00:00:00Z"),
+        finished_at=datetime.fromisoformat("2026-01-01T00:00:01Z"),
         evidence=tuple(item.path for item in manifest.files),
         package_digest=canonical_json_sha256(manifest.model_dump(mode="json")),
         manifest=manifest,

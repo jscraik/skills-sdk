@@ -10,9 +10,9 @@ from collections.abc import Mapping, Sequence
 from typing import IO, Literal
 
 import pytest
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 from skills_sdk.validation.plugin_images import inspect_plugin_image
-from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 
 def _raster(image_format: str, size: tuple[int, int] = (48, 48)) -> bytes:

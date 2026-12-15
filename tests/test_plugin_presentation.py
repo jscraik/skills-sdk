@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from PIL import Image
 
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginCapturedFile
@@ -20,7 +21,6 @@ from skills_sdk.models.plugin_presentation import PluginPresentationCheck, Plugi
 from skills_sdk.validation import plugin_presentation as service
 from skills_sdk.validation.plugin_package import validate_plugin_package
 from skills_sdk.validation.plugin_presentation import check_plugin_presentation
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 REVISION = "1" * 40
 PRIVATE_COPY = "Synthetic PRIVATE-COPY-DO-NOT-ECHO description."
@@ -35,7 +35,9 @@ def _image(path: Path, size: tuple[int, int] = (48, 48)) -> None:
 
 
 def _manifest(root: Path, interface: dict[str, object], *, inline: bool = True) -> None:
-    settings = {"interface": {key: value for key, value in interface.items() if key != "onboardingSkill"}}
+    settings: dict[str, object] = {
+        "interface": {key: value for key, value in interface.items() if key != "onboardingSkill"}
+    }
     if "onboardingSkill" in interface:
         settings["onboardingSkill"] = interface["onboardingSkill"]
     payload: dict[str, object] = {"$schema": PLUGIN_SCHEMA_URI, "name": "presentation-fixture"}
@@ -132,12 +134,13 @@ def _pass(root: Path, request: PluginPresentationRequest | dict[str, Any]) -> Pl
 @pytest.mark.parametrize("typed", [False, True])
 def test_padded_request_identity_blocks_and_recovers(tmp_path: Path, field: str, typed: bool) -> None:
     root, _ = _fixture(tmp_path)
-    request = _request(root)
+    request: dict[str, Any] | PluginPresentationRequest = _request(root)
     if typed:
         request = PluginPresentationRequest.model_validate(request)
         candidate = request.candidate.model_copy(update={field: " " + getattr(request.candidate, field) + " "})
         request = request.model_copy(update={"candidate": candidate})
     else:
+        assert isinstance(request, dict)
         request["candidate"][field] = " " + request["candidate"][field] + " "
     result = check_plugin_presentation(root, source_revision=REVISION, request=request)
     assert result.status == "blocked"
@@ -149,7 +152,7 @@ def test_padded_request_identity_blocks_and_recovers(tmp_path: Path, field: str,
 @pytest.mark.parametrize("typed", [False, True])
 def test_shared_icon_json_and_typed_acceptance(tmp_path: Path, typed: bool) -> None:
     root, _ = _fixture(tmp_path)
-    request = _request(root)
+    request: dict[str, Any] | PluginPresentationRequest = _request(root)
     if typed:
         request = PluginPresentationRequest.model_validate(request)
     result = _pass(root, request)

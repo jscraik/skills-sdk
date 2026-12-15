@@ -10,12 +10,12 @@ from types import SimpleNamespace
 from typing import Literal
 
 import pytest
+from test_matched_execution import _matched
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.evaluation import matched_execution as service
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
-from tests.test_matched_execution import _matched
 
 
 class Clock:

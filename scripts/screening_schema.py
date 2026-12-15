@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from skills_sdk.core.paths import PORTABLE_PATH_CONTROL_PATTERN
@@ -20,7 +21,7 @@ def append_portable_path_constraints(schema: Any, pattern: str = PORTABLE_PATH_P
     if isinstance(schema, dict):
         if schema.pop("x-skills-sdk-portable-path", False):
             schema["pattern"] = pattern
-        children = schema.values()
+        children: Iterable[Any] = schema.values()
     elif isinstance(schema, list):
         children = schema
     else:

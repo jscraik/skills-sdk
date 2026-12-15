@@ -10,6 +10,7 @@ from typing import Never
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from jsonschema import Draft202012Validator
 from test_selected_case_evaluation import REVISION, _adapter, _case, _evidence, _prepared_request, _safety_for, _skill
 
@@ -23,7 +24,6 @@ from skills_sdk.models.evaluation_v2 import EvaluationReceiptV2
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 from skills_sdk.providers import JsonValue, TextProviderAdapter
-from tests.installed_observed_calibration_smoke import _invoke_untyped_fixture
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ from operator import attrgetter
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_list, _fixture_mapping
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from test_matched_calibration import DimensionJudge, _dimensions
@@ -32,7 +33,6 @@ from skills_sdk.models.observed_calibration import ObservedCalibrationPlan
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation
 from skills_sdk.providers.types import JsonValue
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_instance, _fixture_list, _fixture_mapping
 
 
 def _bundle(

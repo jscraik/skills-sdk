@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 from pydantic import ValidationError
 from test_plugin_quality import REVISION, _passed, _plugin
 
@@ -20,7 +21,6 @@ from skills_sdk.models.plugin import PluginPackageValidation, PluginValidationPo
 from skills_sdk.models.plugin_quality import PluginQualityRequest, PluginQualityResult
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from tests.installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 
 
 def _check_with_inputs(

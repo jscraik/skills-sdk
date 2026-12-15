@@ -140,7 +140,7 @@ _RESULT = {
 }
 
 
-_RESULT_CHANGES = {
+_RESULT_CHANGES: dict[str, dict[str, object]] = {
     "failed": {
         "output_sha256": None,
         "error": {

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _invoke_untyped_fixture
 from matched_execution_fixtures import MatchedFixture, MatchedProvider, build_matched
 from pydantic import ValidationError
 from test_matched_calibration import DimensionJudge
@@ -89,8 +90,8 @@ def _guard_mismatched_batch(batch: tuple[MatchedCaseExecution, ...]) -> tuple[Ma
     """Guard every capability and change the final request to an unbound case."""
     guarded = tuple(
         MatchedCaseExecution(
-            replace(pair.baseline, provider=CapabilityTrap(), judge=CapabilityTrap()),
-            replace(pair.candidate, provider=CapabilityTrap(), judge=CapabilityTrap()),
+            _invoke_untyped_fixture(replace, pair.baseline, provider=CapabilityTrap(), judge=CapabilityTrap()),
+            _invoke_untyped_fixture(replace, pair.candidate, provider=CapabilityTrap(), judge=CapabilityTrap()),
         )
         for pair in batch
     )
