@@ -75,7 +75,7 @@ class ValidationDispatchTests(unittest.TestCase):
         self.assertIn("--junitxml=test-results/docs.xml", self.capture.read_text().splitlines())
         self.env["SKILLS_SDK_VALIDATION_DIR"] = str(self.root)
         self.assertEqual(_run(command, ROOT, self.env).returncode, 0)
-        self.assertIn(f"--junitxml={self.root}/results/docs.xml", self.capture.read_text().splitlines())
+        self.assertIn(f"--junitxml={self.root.resolve()}/results/docs.xml", self.capture.read_text().splitlines())
         (self.root / "results").symlink_to(ROOT, target_is_directory=True)
         self.assertEqual(_run(command, ROOT, self.env).returncode, 2)
 
