@@ -9,7 +9,8 @@ case "${1:-}" in
   python|ruff|pytest)
     tool="$1"
     shift
-    "$sdk_python_env/bin/$tool" "$@"
+    tool_dir="$(CDPATH= cd "$sdk_python_env/bin" && pwd -P)"
+    PATH="$tool_dir:$PATH" "$tool_dir/$tool" "$@"
     ;;
   git) git --version | grep -E '^git version [2-9][.][0-9]+[.][0-9]+' ;;
   uv) mise exec -- uv --version | awk '{print $1, $2}' ;;

@@ -75,6 +75,20 @@ class ValidationDispatchTests(unittest.TestCase):
         (self.root / "mypy").symlink_to(ROOT, target_is_directory=True)
         self.assertEqual(_run(command, ROOT, self.env).returncode, 2)
 
+    def test_pytest_children_use_the_selected_sdk_after_changing_directory(self) -> None:
+        self.env["SKILLS_SDK_VALIDATION_DIR"] = str(self.root)
+        tools = self.root / "venv" / "bin"
+        tools.mkdir(parents=True)
+        for target, body in (
+            (self.root / "skills-sdk", "exit 19"),
+            (tools / "skills-sdk", "exit 0"),
+            (tools / "pytest", 'cd "$SKILLS_SDK_VALIDATION_DIR" && skills-sdk'),
+        ):
+            target.write_text(f"#!/bin/sh\n{body}\n")
+            target.chmod(0o755)
+        command = ["bash", "scripts/foundation-tools.sh", "pytest"]
+        self.assertEqual(_run(command, ROOT, self.env).returncode, 0)
+
     def test_sync_uses_managed_uv_and_propagates_failure(self) -> None:
         command = ["bash", "scripts/foundation-tools.sh", "sync"]
         self.assertEqual(_run(command, ROOT, self.env).returncode, 0)
