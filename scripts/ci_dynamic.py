@@ -25,16 +25,26 @@ def _discover() -> None:
 
 def _batch(junit: Path, raw: str) -> None:
     ids = shards.read_catalog(_catalog(), shards.revision())
-    paths = shards._parse_selection(raw, shards._paths(ids))
-    expected = shards.select(ids, 0, 2, sorted(paths))
+    if not raw.strip():
+        junit.parent.mkdir(parents=True, exist_ok=True)
+        junit.write_text("<testsuites/>")
+        return
+    paths = shards.batch_paths(raw, shards._paths(ids))
+    expected = shards._receipt_selection(ids, 0, sorted(paths))
     directory = Path(tempfile.mkdtemp(dir=os.environ["SDK_BATCH_DIR"]))
     arguments = directory / "files.txt"
     arguments.write_text("\n".join(sorted(paths)) + "\n")
+    _execute(arguments, junit, expected)
+
+
+def _execute(arguments: Path, junit: Path, expected: list[str]) -> None:
+    report = arguments.with_name("report.xml")
+    status = shards._run_pytest(arguments, report)
     junit.parent.mkdir(parents=True, exist_ok=True)
-    if shards._run_pytest(arguments, junit):
+    ET.ElementTree(shards.read_junit(report)).write(junit, encoding="utf-8")
+    if status:
         raise ValueError("pytest batch failed")
-    shards.check_results(junit, expected)
-    (directory / "report.xml").write_bytes(junit.read_bytes())
+    shards.check_results(report, expected)
 
 
 def _merge(directory: Path, output: Path, paths: set[str]) -> set[str]:
@@ -42,8 +52,8 @@ def _merge(directory: Path, output: Path, paths: set[str]) -> set[str]:
     tokens = []
     for batch in sorted(directory.iterdir()):
         tokens.extend((batch / "files.txt").read_text().splitlines())
-        combined.extend(ET.parse(batch / "report.xml").getroot().findall("testsuite"))
-    assigned = shards._parse_selection("\n".join(tokens), paths)
+        combined.extend(shards.read_junit(batch / "report.xml").findall("testsuite"))
+    assigned = shards.batch_paths("\n".join(tokens), paths) if tokens else set()
     ET.ElementTree(combined).write(output, encoding="utf-8")
     return assigned
 
@@ -52,9 +62,30 @@ def _finish(directory: Path, index: int, ids: list[str], files: shards._ShardFil
     paths = shards._paths(ids)
     assigned = _merge(directory, files.junit, paths)
     first = sorted(assigned if index == 0 else paths - assigned)
-    selected = shards.select(ids, index, 2, first)
+    selected = shards._receipt_selection(ids, index, first)
     shards.check_results(files.junit, selected)
     shards._write_receipt(files.receipt, index, first, ids, selected)
+
+
+def _run_queue(index: int, ids: list[str], files: shards._ShardFiles) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        env = {**os.environ, "SDK_BATCH_DIR": directory}
+        try:
+            subprocess.run(["circleci", "testsuite", "run", "sdk"], env=env, check=True)
+            _finish(Path(directory), index, ids, files)
+        finally:
+            if not files.receipt.exists():
+                _preserve_reports(Path(directory), files.junit)
+
+
+def _preserve_reports(directory: Path, output: Path) -> None:
+    combined = ET.Element("testsuites")
+    for path in sorted(directory.glob("*/report.xml")):
+        try:
+            combined.extend(shards.read_junit(path).findall("testsuite"))
+        except (ET.ParseError, ValueError, OSError):
+            print("Skipping invalid diagnostic report", file=sys.stderr)
+    ET.ElementTree(combined).write(output, encoding="utf-8")
 
 
 def _run() -> None:
@@ -65,10 +96,7 @@ def _run() -> None:
     files.receipt.unlink(missing_ok=True)
     files.junit.parent.mkdir(parents=True, exist_ok=True)
     ids = shards._verified_collection(_catalog())
-    with tempfile.TemporaryDirectory() as directory:
-        env = {**os.environ, "SDK_BATCH_DIR": directory}
-        subprocess.run(["circleci", "testsuite", "run", "sdk"], env=env, check=True)
-        _finish(Path(directory), index, ids, files)
+    _run_queue(index, ids, files)
 
 
 if __name__ == "__main__":
