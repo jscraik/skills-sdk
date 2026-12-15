@@ -291,6 +291,7 @@ def _presentation_passed(presentation: PluginPresentationCheck, request: PluginQ
 
 
 def _finish_quality_run(run: _PluginQualityRun) -> PluginQualityResult:
+    baseline_matches = _baseline_matches(run)
     final = validate_plugin_package(run.root, source_revision=run.revision, policy=run.initial.policy)
     if not _capture_metadata_is_safe(final):
         return _block("plugin_quality_input_invalid")
@@ -299,7 +300,7 @@ def _finish_quality_run(run: _PluginQualityRun) -> PluginQualityResult:
     run.evidence["final_capture"] = final
     if final != run.initial:
         return run.block("plugin_quality_source_changed")
-    return _passing_quality_result(run)
+    return _passing_quality_result(run, baseline_matches=baseline_matches)
 
 
 def _final_identity_changed(final: PluginPackageValidation, request: PluginQualityRequest) -> bool:
@@ -320,9 +321,9 @@ def _blocked_final_capture(policy: PluginValidationPolicy) -> PluginPackageValid
     return PluginPackageValidation(status="blocked", policy=policy, findings=(finding,))
 
 
-def _passing_quality_result(run: _PluginQualityRun) -> PluginQualityResult:
+def _passing_quality_result(run: _PluginQualityRun, *, baseline_matches: bool) -> PluginQualityResult:
     if isinstance(run.request, PluginQualityRequestV4):
-        if not _baseline_matches(run):
+        if not baseline_matches:
             return run.block("plugin_quality_baseline_changed")
         run.evidence["baseline_final_capture"] = run.request.baseline
     envelope = {**run.evidence, "status": "local_checks_passed"}

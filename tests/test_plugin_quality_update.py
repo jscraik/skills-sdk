@@ -17,6 +17,7 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import check_plugin_quality
 from skills_sdk.evaluation import plugin_quality as service
+from skills_sdk.models.plugin import PluginPackageValidation, PluginValidationPolicy
 from skills_sdk.models.plugin_presentation import PluginPresentationCheck, PluginPresentationRequest
 from skills_sdk.models.plugin_quality import PluginQualityResult
 
@@ -104,6 +105,32 @@ def test_update_detects_prior_root_change_during_checks(tmp_path: Path, monkeypa
     monkeypatch.setattr(service, "check_plugin_presentation", change_prior)
     result = _run(fixture, baseline)
     assert result.blocker and result.blocker.code == "plugin_quality_baseline_changed"
+
+
+def _change_current_during_final_prior_scan(monkeypatch: pytest.MonkeyPatch, baseline: Path, changed: Path) -> None:
+    validate = service.validate_plugin_package
+    prior_scans = 0
+
+    def change_current(root: Path, *, source_revision: str, policy: PluginValidationPolicy) -> PluginPackageValidation:
+        nonlocal prior_scans
+        capture = validate(root, source_revision=source_revision, policy=policy)
+        if root == baseline:
+            prior_scans += 1
+            if prior_scans == 2:
+                changed.write_text("Changed during the final prior-tree scan.\n")
+        return capture
+
+    monkeypatch.setattr(service, "validate_plugin_package", change_current)
+
+
+def test_update_detects_current_root_change_during_final_prior_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, baseline = _update(tmp_path)
+    _change_current_during_final_prior_scan(monkeypatch, baseline, fixture.root / "assets" / "concurrent.txt")
+    result = _run(fixture, baseline)
+    assert result.blocker and result.blocker.code == "plugin_quality_source_changed"
+    assert result.initial_capture != result.final_capture
 
 
 def test_unexpected_baseline_keeps_original_contract(tmp_path: Path) -> None:

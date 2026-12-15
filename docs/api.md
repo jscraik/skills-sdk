@@ -104,14 +104,23 @@ With passing children, an omitted presentation
 request produces `plugin_quality_presentation_missing`. Two additive families carry the contract:
 `plugin-quality-request/v1` and `plugin-quality/v1`.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7b84db9a742b0e104be1cb9e99b677f814a5917c578088e742cd1937dfa30c3e -->
+
 For local in-place updates, pass a separate prior plugin directory as
 `baseline_root` and a `PluginQualityRequestV4` with its strict validation
 in `baseline`. The current and prior plugins must share a package ID and
 the same ordered skill paths. Each local v2 child request binds its own
 update baseline and supplied assessment. The service checks both roots
-before and after the child and presentation checks. A passing
-`PluginQualityResultV4` retains `baseline_final_capture`. It grants no
-release authority. Changes to skill membership remain unsupported.
+before and after the child and presentation checks. It scans the prior tree
+before the final current-root capture. The checks are separate scans, so a
+change to the prior tree after its final scan may go undetected. Keep both
+trees stable throughout the check. A passing `PluginQualityResultV4` retains
+`baseline_final_capture`. It grants no release authority. Changes to skill
+membership remain unsupported.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Each supplied-only workflow runs sequentially in one worker, keeping filesystem
 scans and child composition off the caller's event loop. Cancellation releases
