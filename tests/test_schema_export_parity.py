@@ -1,11 +1,11 @@
 """Keep generated contracts, packaged resources and lazy exports in sync."""
 
 import ast
+from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel
 
 from skills_sdk import models
 from skills_sdk.core import schema_models
@@ -49,13 +49,13 @@ def test_schema_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     _check_models(generated)
 
 
-def _check_models(generated: dict[str, type[BaseModel]]) -> None:
+def _check_models(generated: Mapping[str, type[object]]) -> None:
     exported = {name for name, model in generated.items() if model.__name__ in models.__all__}
     assert generated.keys() - exported == MODULE_ONLY
     _check_bindings(generated, exported)
 
 
-def _check_bindings(generated: dict[str, type[BaseModel]], exported: set[str]) -> None:
+def _check_bindings(generated: Mapping[str, type[object]], exported: set[str]) -> None:
     for name, model in generated.items():
         if name in schema_models._MODEL_BINDINGS:
             assert schema_models.schema_model(name) is model, name
