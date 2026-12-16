@@ -21,6 +21,10 @@ hours. If the prepared evidence expires, rerun the validation workflow from
 expired receipt. The baseline continues to require the installed-environment
 pip-audit run.
 
+The standalone OSV verifier uses only the Python standard library. It runs
+through pyenv in the pinned `cimg/python:3.12.12` image so the verification
+job can check evidence without installing the mise project environment.
+
 The [scope classifier](#ordinary-prose-validation) permits the shorter route
 only for allowlisted ordinary prose. Source, configuration, contributor
 instructions and validation policy require the full hosted route. A full
