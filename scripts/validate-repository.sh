@@ -72,6 +72,10 @@ if [[ "$phase" == all || "$phase" == baseline ]]; then
     tests/test_python_shape.py tests/test_ci_supply_chain.py
   run_timed dependency-audit mise exec -- uv tool run pip-audit@2.10.1 \
     --cache-dir "$sdk_audit_cache" --path "$sdk_python_env/lib/python3.12/site-packages"
+  mkdir -p "$sdk_results"
+  sdk_osv_parent="$(mktemp -d "$sdk_results/osv.XXXXXX")"
+  run_timed osv-audit mise exec -- python -I -B scripts/osv_audit.py scan \
+    "${SDK_CI_OSV_EVIDENCE:-$sdk_osv_parent/evidence}"
 fi
 if [[ "$phase" == docs-tests ]]; then
   run_timed docs-tests mise exec -- uv run --frozen pytest \

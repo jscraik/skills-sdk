@@ -115,6 +115,11 @@ If the command cannot run, record the blocker and the nearest available check.
 - The wrapper runs pip-audit 2.10.1 in an isolated uv tool environment
   against the project's installed site-packages. Allow access to the package
   index and advisory service for this check.
+- The same baseline scans every locked PyPI dependency with pinned
+  OSV-Scanner. It requires an advisory snapshot updated within 24 hours and
+  records the candidate and tested revision, lock digest and complete
+  package inventory. CircleCI checks this evidence in `osv-audit` before
+  the required `validate` job can pass.
 
 ### Review Codestyle bindings and community defaults
 

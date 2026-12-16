@@ -6,6 +6,7 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Require fresh OSV lockfile evidence in CircleCI alongside pip-audit.
 - Check all SDK source, scripts and tests with mypy alongside ty.
 
 ### For SDK callers

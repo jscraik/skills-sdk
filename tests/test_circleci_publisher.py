@@ -371,7 +371,8 @@ def test_only_the_dedicated_publisher_webhook_skips_validation() -> None:
         "prepare",
         {"tests": {"requires": ["prepare"]}},
         {"installed": {"requires": ["prepare"]}},
-        {"validate": {"requires": ["tests", "installed"]}},
+        {"osv-audit": {"requires": ["prepare"]}},
+        {"validate": {"requires": ["tests", "installed", "osv-audit"]}},
     ]
 
 
