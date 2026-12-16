@@ -820,7 +820,7 @@
           "scripts/validate-codestyle.sh": "e3059f5e15e83b6c936d11c0351270f259cffabc3128cab75e708006b8416566",
           "scripts/check-python-hook.sh": "321fa2423b2ecd81c978c5efd14b84b00ea5fcfc335c8d974b1f33ac3b38b3f9",
           "scripts/foundation-control.sh": "858d33be4418135f36855e3d25fba989e7463e063bbe027e390f57c4f533368f",
-          "scripts/foundation-tools.sh": "42c9377fb629123655eca8d8e8ed22ad2c52c150129082434fade71c5302c340",
+          "scripts/foundation-tools.sh": "7db77b16a69c435001f0c757021eb4febe91d34002022ada574f2c2196557fa6",
           "scripts/validation-environment.sh": "cc71b0f168a2c8d2ab59d685d5cd2c41af0cb70b753a1f27f8096856f51d2264",
           "tests/test_validation_pipeline.py": "5d275040d8ef7a927370e6665fbb2b286e964ea79471698fa391cb6551c40b3b",
           "tests/test_repository_config_standards.py": "02db12eb5fafab6b6b5736ccfba5467fcfa03c7d05731b3fbb631acddf94adcc",
@@ -847,7 +847,7 @@
         ],
         "control": "reject",
         "repair": "repair",
-        "binding_sha256": "71dc3c921276be71ff1c2dfac3cdd8c8e5d88241e9931962ee14895c4a6ec185"
+        "binding_sha256": "2e32d7226d45b676dd5e89cb3a0bc03134c5e06df06e9a8d6c76a8164715524b"
       },
       {
         "id": "standards",
@@ -864,7 +864,7 @@
           "scripts/repository_config_standards.py": "275c35f3d81b8b02cedaf89b12197a16d3c779fa29b9308ec9eb3e5a7c68b30e",
           "tests/test_python_shape.py": "6653b74ff0990d874731cd310dcce6459f6fc08630ad5366662f1085b1b619c9",
           "scripts/validation-environment.sh": "cc71b0f168a2c8d2ab59d685d5cd2c41af0cb70b753a1f27f8096856f51d2264",
-          "scripts/foundation-tools.sh": "42c9377fb629123655eca8d8e8ed22ad2c52c150129082434fade71c5302c340",
+          "scripts/foundation-tools.sh": "7db77b16a69c435001f0c757021eb4febe91d34002022ada574f2c2196557fa6",
           "tests/test_validation_pipeline.py": "5d275040d8ef7a927370e6665fbb2b286e964ea79471698fa391cb6551c40b3b",
           "tests/test_repository_config_standards.py": "02db12eb5fafab6b6b5736ccfba5467fcfa03c7d05731b3fbb631acddf94adcc",
           "scripts/ci_test_shards.py": "1a8487f0f0d91cbf13900fa08d136ab3581f4f201c892384549031c99f73cf74",
@@ -879,7 +879,7 @@
         ],
         "control": "reject-shape",
         "repair": "repair-shape",
-        "binding_sha256": "9ab401851e00a9ce13b4e32e5504d7c4ed2b392f97030ec2b05dc4bb8adf5eba"
+        "binding_sha256": "6f5e56f2a963bd2dfe9bef789c491909aa7e7d0e79593d5b64d555988cc335c1"
       }
     ]
   },
