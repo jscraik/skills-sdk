@@ -206,8 +206,11 @@ def _osv_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
         f'test "$(git rev-parse HEAD)" = "$(cat {workspace}/revision)"\n'
         f"PYENV_VERSION=3.12.12 pyenv exec python -I -B scripts/osv_audit.py verify {workspace}/osv-audit"
     )
-    if not any(command.strip() == expected for command in _job_commands(job)):
-        yield "ci-validation", "missing revision-bound OSV evidence verification"
+    for step in job.get("steps", []):
+        run = _active_run(step)
+        if run is not None and run.get("background", False) is False and run.get("command", "").strip() == expected:
+            return
+    yield "ci-validation", "missing revision-bound OSV evidence verification"
 
 
 def _verification_scheduled(job: dict[str, Any]) -> bool:

@@ -31,6 +31,17 @@ def test_osv_verification_and_acceptance_dependency_are_required() -> None:
     assert not validation_scheduled(config)
 
 
+def test_osv_verification_must_run_in_foreground() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    assert command_contract_findings(config) == []
+
+    steps = config["jobs"]["osv-audit"]["steps"]
+    index = _named_run_index(steps, "Verify current dependency audit evidence")
+    steps[index]["run"]["background"] = True
+
+    assert ("ci-validation", "missing revision-bound OSV evidence verification") in command_contract_findings(config)
+
+
 @pytest.mark.parametrize("job", ["prepare", "tests", "installed", "validate"])
 def test_each_isolated_job_requires_its_own_pinned_tooling(job: str) -> None:
     """Another job's installation cannot satisfy this execution environment."""
