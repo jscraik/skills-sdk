@@ -829,8 +829,8 @@
           "tests/test_python_shape.py": "6653b74ff0990d874731cd310dcce6459f6fc08630ad5366662f1085b1b619c9",
           "scripts/ci_dynamic.py": "13f1fa29950d032543e8c08e4fcd1ca2dcbfe73a92a3803ac759781d81188ec3",
           ".circleci/config.yml": "9a1fed4f4780abb235719eba3a0da8bda922dd370e25dc2c80f1c7be258fc76a",
-          "scripts/osv_audit.py": "445056a9f765755f60ec32737b9d384bfb075b99ac3ff424a8913d6cf10f3dc9",
-          "tests/test_osv_audit.py": "3dbfb4cc17dcec805cd9b616d550d605153cb186b48b77e6e104ebab617d5ba6"
+          "scripts/osv_audit.py": "093cb67c81399703ef6b0c35d4b8777e799ea65f4b98859528a7c7055f55512f",
+          "tests/test_osv_audit.py": "982c4d7a0913037fe82e591ad4538f56a7947d282a0fcde1bba7cb15f0dae286"
         },
         "requirements": [
           "python.environment",
@@ -850,7 +850,7 @@
         ],
         "control": "reject",
         "repair": "repair",
-        "binding_sha256": "e18df2a75ad2cd40588e3424a938521541a201b613f85e108666410acc8681b8"
+        "binding_sha256": "f250a43d43f9fbfc61d8090a133544ee54757ca1e0d7a01344e8b82a1458b527"
       },
       {
         "id": "standards",

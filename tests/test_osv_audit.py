@@ -1,8 +1,10 @@
 """Regression coverage for local and hosted OSV evidence consumption."""
 
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -38,6 +40,17 @@ def make_report(tmp_path: Path, lock: Path) -> dict[str, str | int]:
 
 def test_accepts_complete_evidence(evidence: Path) -> None:
     assert osv_audit.verify(evidence / "uv.lock", evidence) == 1
+
+
+def test_download_has_a_deadline_and_uses_final_response_headers(tmp_path: Path) -> None:
+    updated = "Wed, 16 Dec 2026 08:33:38 GMT"
+    headers = f"HTTP/2 302\nLast-Modified: ignored\n\nHTTP/2 200\nLast-Modified: {updated}\n\n"
+    with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, headers)) as run:
+        assert osv_audit.download(osv_audit.DATABASE, tmp_path / "snapshot.zip") == updated
+    command = run.call_args.args[0]
+    assert command[command.index("--max-time") + 1] == "300"
+    assert run.call_args.kwargs["timeout"] == 310
+    assert run.call_args.kwargs["check"] is True
 
 
 @pytest.mark.parametrize("name", ["receipt.json", "report.json"])

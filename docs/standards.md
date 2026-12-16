@@ -16,8 +16,9 @@ The OSV job verifies the lockfile audit stored by `prepare` against the PR
 head and the prepared revision. Missing, incomplete or stale evidence fails
 the job and blocks `validate`. PR readiness requires an authenticated
 `ci/circleci: osv-audit` success for the current head posted within six
-hours. A rerun must refresh the advisory data if the prepared evidence has
-expired. The baseline continues to require the installed-environment
+hours. If the prepared evidence expires, rerun the validation workflow from
+`prepare` to collect a fresh snapshot. Rerunning only `osv-audit` reuses the
+expired receipt. The baseline continues to require the installed-environment
 pip-audit run.
 
 The [scope classifier](#ordinary-prose-validation) permits the shorter route

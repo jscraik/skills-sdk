@@ -11,10 +11,9 @@ import tempfile
 import tomllib
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from email.parser import Parser
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from shutil import copyfileobj
-from urllib.request import urlopen
 
 OSV_VERSION = "2.7.1"
 DATABASE = "https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip"
@@ -47,9 +46,12 @@ def identity(lock: Path) -> dict[str, str]:
 
 
 def download(url: str, path: Path) -> str:
-    with urlopen(url, timeout=30) as response, path.open("wb") as stream:
-        copyfileobj(response, stream)
-        return response.headers.get("Last-Modified", "")
+    protocols = ("--proto", "=https", "--proto-redir", "=https")
+    limits = ("--connect-timeout", "30", "--max-time", "300")
+    command = ("curl", "-q", "-fsSL", *protocols, *limits, "--dump-header", "-", "--output", str(path), url)
+    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, timeout=310)
+    headers = result.stdout.strip().split("\n\n")[-1].partition("\n")[2]
+    return Parser().parsestr(headers).get("Last-Modified", "")
 
 
 def timestamp(value: str) -> datetime:

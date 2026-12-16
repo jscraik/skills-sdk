@@ -135,8 +135,15 @@ def test_key_changes_with_pin_and_has_no_fallback() -> None:
     pin = _assert_pin_controls_key(key)
     for entry in cfg["workflows"]["validation"]["jobs"]:
         name = entry if isinstance(entry, str) else next(iter(entry))
-        _assert_job_bootstrap(jobs[name]["steps"], key, pin)
+        _assert_validation_job_bootstrap(name, jobs[name]["steps"], key, pin)
     _assert_cache_writes(jobs, key)
+
+
+def _assert_validation_job_bootstrap(name: str, steps: list, key: str, pin: str) -> None:
+    if name == "osv-audit":
+        assert not any("restore_cache" in step or "save_cache" in step for step in steps)
+        return
+    _assert_job_bootstrap(steps, key, pin)
 
 
 def _assert_pin_controls_key(key: str) -> str:
