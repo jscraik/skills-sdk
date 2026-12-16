@@ -204,7 +204,7 @@ def _osv_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
         f"git fetch {workspace}/source.bundle HEAD\n"
         "git checkout --detach FETCH_HEAD\n"
         f'test "$(git rev-parse HEAD)" = "$(cat {workspace}/revision)"\n'
-        f"python3 -I -B scripts/osv_audit.py verify {workspace}/osv-audit"
+        f"PYENV_VERSION=3.12.12 pyenv exec python -I -B scripts/osv_audit.py verify {workspace}/osv-audit"
     )
     if not any(command.strip() == expected for command in _job_commands(job)):
         yield "ci-validation", "missing revision-bound OSV evidence verification"

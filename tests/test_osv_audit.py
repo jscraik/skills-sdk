@@ -1,7 +1,7 @@
 """Regression coverage for local and hosted OSV evidence consumption."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -53,7 +53,7 @@ def test_missing_evidence_blocks(evidence: Path, name: str) -> None:
         ("candidate", "c" * 40, "does not match"),
         ("revision", "c" * 40, "does not match"),
         ("lock_sha256", "0" * 64, "does not match"),
-        ("database_updated", (datetime.now(UTC) - timedelta(hours=25)).isoformat(), "stale"),
+        ("database_updated", "2020-01-01T00:00:00+00:00", "stale"),
     ],
 )
 def test_invalid_receipt_blocks(evidence: Path, field: str, value: str, reason: str) -> None:

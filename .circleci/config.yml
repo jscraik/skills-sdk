@@ -196,7 +196,7 @@ jobs:
             git fetch /tmp/sdk-ci/source.bundle HEAD
             git checkout --detach FETCH_HEAD
             test "$(git rev-parse HEAD)" = "$(cat /tmp/sdk-ci/revision)"
-            python3 -I -B scripts/osv_audit.py verify /tmp/sdk-ci/osv-audit
+            PYENV_VERSION=3.12.12 pyenv exec python -I -B scripts/osv_audit.py verify /tmp/sdk-ci/osv-audit
 
   tests:
     docker:
