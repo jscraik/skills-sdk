@@ -141,7 +141,11 @@ jobs:
           name: Shared Python baseline
           environment:
             SDK_CI_COLLECTION_DIR: /tmp/sdk-ci/test-results
+            SDK_CI_OSV_EVIDENCE: /tmp/sdk-ci/osv-audit
           command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh baseline
+      - store_artifacts:
+          path: /tmp/sdk-ci/osv-audit
+          destination: osv-audit
       - run:
           name: Documentation-dependent contract tests
           command: |
@@ -176,7 +180,23 @@ jobs:
             fi
       - persist_to_workspace:
           root: /tmp/sdk-ci
-          paths: [source.bundle, revision, scope, dist, wheel.sha256, test-results]
+          paths: [source.bundle, revision, scope, dist, wheel.sha256, test-results, osv-audit]
+
+  osv-audit:
+    docker:
+      - image: cimg/python:3.12.12
+    resource_class: small
+    steps:
+      - attach_workspace: &attach-source
+          at: /tmp/sdk-ci
+      - run:
+          name: Verify current dependency audit evidence
+          command: |
+            git init .
+            git fetch /tmp/sdk-ci/source.bundle HEAD
+            git checkout --detach FETCH_HEAD
+            test "$(git rev-parse HEAD)" = "$(cat /tmp/sdk-ci/revision)"
+            python3 -I -B scripts/osv_audit.py verify /tmp/sdk-ci/osv-audit
 
   tests:
     docker:
@@ -184,8 +204,7 @@ jobs:
     resource_class: large
     parallelism: 2
     steps:
-      - attach_workspace: &attach-source
-          at: /tmp/sdk-ci
+      - attach_workspace: *attach-source
       - run: &restore-source
           name: Restore the exact prepared revision
           command: |
@@ -347,5 +366,7 @@ workflows:
           requires: [prepare]
       - installed:
           requires: [prepare]
+      - osv-audit:
+          requires: [prepare]
       - validate:
-          requires: [tests, installed]
+          requires: [tests, installed, osv-audit]

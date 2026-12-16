@@ -23,6 +23,14 @@ def test_short_form_join_step_does_not_crash_or_replace_verification() -> None:
     assert ("ci-validation", "missing complete shard evidence verification") in command_contract_findings(config)
 
 
+def test_osv_verification_and_acceptance_dependency_are_required() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["jobs"]["osv-audit"]["steps"].pop()
+    assert ("ci-validation", "missing revision-bound OSV evidence verification") in command_contract_findings(config)
+    config["workflows"]["validation"]["jobs"][-1]["validate"]["requires"].remove("osv-audit")
+    assert not validation_scheduled(config)
+
+
 @pytest.mark.parametrize("job", ["prepare", "tests", "installed", "validate"])
 def test_each_isolated_job_requires_its_own_pinned_tooling(job: str) -> None:
     """Another job's installation cannot satisfy this execution environment."""

@@ -155,6 +155,7 @@ def command_contract_findings(config: Any) -> list[tuple[str, str]]:
     findings.extend(_phase_findings(commands))
     if "prepare" in _jobs(config):
         findings.extend(_shard_findings(_jobs(config)))
+        findings.extend(_osv_findings(_jobs(config)))
         findings.extend(_prepare_security_findings(_jobs(config)["prepare"], commands))
     return findings
 
@@ -193,6 +194,20 @@ def _shard_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
     join = jobs.get("validate", {})
     if not _verification_scheduled(join):
         yield "ci-validation", "missing complete shard evidence verification"
+
+
+def _osv_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
+    job = jobs.get("osv-audit", {})
+    workspace = "/".join(("", "tmp", "sdk-ci"))
+    expected = (
+        "git init .\n"
+        f"git fetch {workspace}/source.bundle HEAD\n"
+        "git checkout --detach FETCH_HEAD\n"
+        f'test "$(git rev-parse HEAD)" = "$(cat {workspace}/revision)"\n'
+        f"python3 -I -B scripts/osv_audit.py verify {workspace}/osv-audit"
+    )
+    if not any(command.strip() == expected for command in _job_commands(job)):
+        yield "ci-validation", "missing revision-bound OSV evidence verification"
 
 
 def _verification_scheduled(job: dict[str, Any]) -> bool:
@@ -265,7 +280,8 @@ def _native_graph_scheduled(definition: object, publisher: dict[str, Any] | None
         "prepare",
         {"tests": {"requires": ["prepare"]}},
         {"installed": {"requires": ["prepare"]}},
-        {"validate": {"requires": ["tests", "installed"]}},
+        {"osv-audit": {"requires": ["prepare"]}},
+        {"validate": {"requires": ["tests", "installed", "osv-audit"]}},
     ]
     return (
         isinstance(definition, dict)

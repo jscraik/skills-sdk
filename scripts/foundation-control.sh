@@ -63,6 +63,7 @@ check_phase quality 'gitleaks dir'
 check_phase quality 'gitleaks git'
 check_phase baseline 'ty@1.4.0 check'
 check_phase baseline 'pip-audit@2.10.1'
+check_phase baseline 'scripts/osv_audit.py scan'
 check_phase tests 'pytest -n 4'
 echo "SDK phase checks observed status $expected"
 exit "$expected"
