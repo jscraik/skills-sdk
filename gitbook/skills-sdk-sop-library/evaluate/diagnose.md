@@ -8,12 +8,12 @@
 
 Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
 
-1. **Classify the symptom.** The stage to inspect: discovery, selection or delivered guidance.
-2. **Inspect action and result.** Observations kept separate from inferred causes.
-3. **Inspect misleading checks.** Candidate violations told apart from checker failures.
-4. **Choose the smallest diagnostic.** A safe diagnostic, with hypotheses kept as hypotheses.
-5. **Repair the owning defect when authorised.** A new candidate identity and stale evidence marked.
-6. **Recheck affected claims and close.** Recovery claimed only for the exercised scope.
+1. **Classify the symptom.** The failing stage named: discovery, selection, delivered guidance, tool use or checker.
+2. **Inspect action and result.** Observations and inferred causes recorded in separate lists.
+3. **Inspect misleading checks.** Each finding labelled as candidate violation, checker failure, unsupported check or heuristic warning.
+4. **Choose the smallest diagnostic.** A diagnostic chosen and recorded, with every untested cause kept as a hypothesis.
+5. **Repair the owning defect when authorised.** A new candidate revision, with dependent evidence marked stale.
+6. **Recheck affected claims and close.** Each affected claim rechecked or marked stale, with the next evidence needed named.
 
 ## Purpose and scope
 
@@ -27,12 +27,12 @@ If a package check blocks, use [Fix a blocked SDK validation](../start/fix-block
 
 ## Procedure
 
-1. **Classify the symptom.** For a missing catalogue entry, inspect discovery, eligibility and list limits. For wrong selection, inspect the prompt, description and near misses. For incomplete guidance, inspect delivered content and required reads.
-2. **Inspect action and result.** Compare delivered instructions, constraints and artefact. For tool failure, inspect inputs, errors, dependencies, permissions and side effects. In composed workflows, compare producer output and identity with what the consumer received, including skipped prerequisites and stale inputs. Separate observations from inferred causes.
-3. **Inspect misleading checks.** Examine checker assumptions and coverage. Distinguish candidate violations, parser/dependency failures, unsupported checks and heuristic warnings. Inspect saved artefacts and performed checks before accepting completion; an unresolved mandatory gate blocks only its dependent action.
-4. **Choose the smallest diagnostic.** Prefer safe source/configuration comparison and continue static diagnosis when reproduction is unavailable. Retain hypotheses as hypotheses. Executable checks need current authority and verified isolation; behavioural cases need their evaluation grant.
-5. **Repair the owning defect when authorised.** Preserve unrelated work and guards. Record the changed candidate identity and stale dependent evidence. Use the [correction procedure](../reference/evaluation-recovery-details.md#improve-from-observed-results) before changing guidance or a checker.
-6. **Recheck affected claims and close.** Preserve [run and repair lineage](run-evaluation.md#preserve-first-runs-and-repair-lineage). A reduced fixture closes only its exercised scope; apply the [original-task rules](diagnose.md#return-from-the-reproducer-to-the-original-task) before claiming recovery. Retain unknowns, consequential omissions and the specific next evidence needed.
+1. **Classify the symptom.** For a missing catalogue entry, inspect discovery, eligibility and list limits. For wrong selection, inspect the prompt, description and near misses. For incomplete guidance, inspect delivered content and required reads. **Result:** the failing stage named: discovery, selection, delivered guidance, tool use or checker.
+2. **Inspect action and result.** Compare delivered instructions, constraints and artefact. For tool failure, inspect inputs, errors, dependencies, permissions and side effects. In composed workflows, compare producer output and identity with what the consumer received, including skipped prerequisites and stale inputs. Separate observations from inferred causes. **Result:** observations and inferred causes recorded in separate lists.
+3. **Inspect misleading checks.** Examine checker assumptions and coverage. Distinguish candidate violations, parser/dependency failures, unsupported checks and heuristic warnings. Inspect saved artefacts and performed checks before accepting completion; an unresolved mandatory gate blocks only its dependent action. **Result:** each finding labelled as candidate violation, checker failure, unsupported check or heuristic warning.
+4. **Choose the smallest diagnostic.** Prefer safe source/configuration comparison and continue static diagnosis when reproduction is unavailable. Retain hypotheses as hypotheses. Executable checks need current authority and verified isolation; behavioural cases need their evaluation grant. **Result:** a diagnostic chosen and recorded, with every untested cause kept as a hypothesis.
+5. **Repair the owning defect when authorised.** Preserve unrelated work and guards. Record the changed candidate identity and stale dependent evidence. Use the [correction procedure](../reference/evaluation-recovery-details.md#improve-from-observed-results) before changing guidance or a checker. **Result:** a new candidate revision, with dependent evidence marked stale.
+6. **Recheck affected claims and close.** Preserve [run and repair lineage](run-evaluation.md#preserve-first-runs-and-repair-lineage). A reduced fixture closes only its exercised scope; apply the [original-task rules](diagnose.md#return-from-the-reproducer-to-the-original-task) before claiming recovery. Retain unknowns, consequential omissions and the specific next evidence needed. **Result:** each affected claim rechecked or marked stale, with the next evidence needed named.
 
 Locate the first divergence between the expected and observed paths. Check the instruction, model response, execution loop, environment and evaluator separately where relevant. Use the [runtime checks](../reference/release-runtime-details.md#trace-a-runtime-decision) to distinguish lost output from incomplete work. Preserve competing explanations when evidence is insufficient.
 

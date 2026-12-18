@@ -1,0 +1,65 @@
+"""Enforce the mechanical SOP writing rules in reference/governance.md#write-sop-text."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+LIBRARY = ROOT / "gitbook" / "skills-sdk-sop-library"
+SOPS = sorted(
+    path for folder in ("author", "evaluate") for path in (LIBRARY / folder).glob("*.md") if path.name != "README.md"
+)
+STEP = re.compile(r"^(\d+)\. \*\*([^*]+)\*\*(.*)$")
+DATED_EXAMPLE_LIMIT = 60
+
+
+def _section(text: str, heading: str) -> str:
+    match = re.search(rf"^## {re.escape(heading)}[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert match, f"missing section: {heading}"
+    return match.group(1)
+
+
+def _steps(section: str) -> list[tuple[str, str]]:
+    return [(match.group(2), match.group(3)) for line in section.splitlines() if (match := STEP.match(line))]
+
+
+def _ids(paths: list[Path]) -> list[str]:
+    return [path.relative_to(LIBRARY).as_posix() for path in paths]
+
+
+def test_every_sop_is_checked() -> None:
+    assert len(SOPS) == 11
+
+
+@pytest.mark.parametrize("page", SOPS, ids=_ids(SOPS))
+def test_every_procedure_step_ends_in_a_result(page: Path) -> None:
+    steps = _steps(_section(page.read_text(encoding="utf-8"), "Procedure"))
+    assert steps, "the procedure has no numbered steps"
+    missing = [label for label, body in steps if "**Result:**" not in body]
+    assert missing == [], f"steps without a Result: {missing}"
+
+
+@pytest.mark.parametrize("page", SOPS, ids=_ids(SOPS))
+def test_at_a_glance_lists_every_procedure_step(page: Path) -> None:
+    text = page.read_text(encoding="utf-8")
+    glance = [label for label, _ in _steps(_section(text, "At a glance"))]
+    procedure = [label for label, _ in _steps(_section(text, "Procedure"))]
+    assert [label for label in glance if label in procedure] == procedure
+
+
+@pytest.mark.parametrize("page", SOPS, ids=_ids(SOPS))
+def test_how_to_pages_hold_no_long_dated_examples(page: Path) -> None:
+    text = page.read_text(encoding="utf-8")
+    blocks = re.findall(r"^#+ Dated example[^\n]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    long_blocks = [len(block.split()) for block in blocks if len(block.split()) > DATED_EXAMPLE_LIMIT]
+    assert long_blocks == [], "move long dated examples to a reference page and link to them"
+
+
+def test_every_r_rule_has_a_name() -> None:
+    register = (LIBRARY / "reference" / "active-rules.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| (R\d+)\s*\| ([^|]*)\|", register, re.M)
+    assert len(rows) == 40
+    assert [rule for rule, name in rows if not name.strip() or name.strip().startswith("Active")] == []

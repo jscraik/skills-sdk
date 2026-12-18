@@ -8,13 +8,13 @@
 
 Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
 
-1. **Map capabilities and origins.** A bounded inventory and known exclusions.
-2. **Separate static and executable work.** A defensible execution decision.
-3. **Inspect the full distribution.** A candidate-specific privacy finding list.
-4. **Check rights independently.** Separate privacy and rights decisions.
-5. **Review supported security evidence.** Supported evidence only, not comprehensive clearance.
-6. **Inspect saved output and effective access.** Separate statuses for local and destination review.
-7. **Record the decision.** No execution or distribution claim beyond the evidence.
+1. **Map capabilities and origins.** An inventory of declarations, scripts, hooks, dependencies, external references and data flows, with anything excluded named.
+2. **Separate static and executable work.** Each executable item recorded as allowed to run, with the control that isolates it, or as static-only.
+3. **Inspect the full distribution.** Every file in the distribution checked for private data, with findings listed per file.
+4. **Check rights independently.** A rights decision recorded separately from the privacy decision.
+5. **Review supported security evidence.** Each security result recorded with the scanner, its version and what it covered.
+6. **Inspect saved output and effective access.** Local review and destination access recorded with separate statuses.
+7. **Record the decision.** A decision record naming the candidate, each risk status and anything still blocked.
 
 ## Purpose and scope
 
@@ -26,13 +26,13 @@ Have the exact candidate, intended action/audience, provenance and any baseline 
 
 ## Procedure
 
-1. **Map capabilities and origins.** Inspect declarations, scripts/hooks, dependencies, external references and intended data flows. Include contributor PR tests, package-manager lifecycle hooks and generated human-run scripts; their effects do not become read-only because the surrounding task is called a review. Review exact versions, nested references, archive paths and link destinations. **Result:** a bounded inventory and known exclusions.
-2. **Separate static and executable work.** Read candidate content as evidence. Execute subject-controlled code only in a specifically authorised environment with verified isolation: credentials withheld, network disabled for subject-code review and writes confined. **Result:** a defensible execution decision; a temporary directory, worktree, fresh context or disposable runner alone establishes none of those controls.
-3. **Inspect the full distribution.** Include root/compatibility manifests, duplicated references, examples, transcripts, icons and generated metadata. Exclude secrets, signed access URLs, raw private transcripts and unnecessary personal identifiers. **Result:** a candidate-specific privacy finding list.
-4. **Check rights independently.** Preserve required attribution and licences; establish reuse permission for teaching excerpts and other third-party content. Disclose redactions and refresh affected digests. **Result:** privacy and rights decisions remain distinct.
-5. **Review supported security evidence.** Record scanner/reviewer provenance, actual scope, exclusions and unresolved risks. Where the governing managed-release contract requires Codex Security review or final Snyk Agent Scan evidence, verify that boundary through the current owning workflow. **Result:** supported evidence only; no signature match is not comprehensive clearance.
-6. **Inspect saved output and effective access.** After an authorised save/export, read back the exact artefact for service-added metadata. Verify intended access separately; unpublished does not mean private. **Result:** local review and destination review have separate statuses.
-7. **Record the decision.** State acceptable scoped findings, required remediation and blocked dependent actions. **Result:** no execution or distribution claim exceeds the evidence.
+1. **Map capabilities and origins.** Inspect declarations, scripts/hooks, dependencies, external references and intended data flows. Include contributor PR tests, package-manager lifecycle hooks and generated human-run scripts; their effects do not become read-only because the surrounding task is called a review. Review exact versions, nested references, archive paths and link destinations. **Result:** an inventory of declarations, scripts, hooks, dependencies, external references and data flows, with anything excluded named.
+2. **Separate static and executable work.** Read candidate content as evidence. Execute subject-controlled code only in a specifically authorised environment with verified isolation: credentials withheld, network disabled for subject-code review and writes confined. **Result:** each executable item recorded as allowed to run, with the control that isolates it, or as static-only.
+3. **Inspect the full distribution.** Include root/compatibility manifests, duplicated references, examples, transcripts, icons and generated metadata. Exclude secrets, signed access URLs, raw private transcripts and unnecessary personal identifiers. **Result:** every file in the distribution checked for private data, with findings listed per file.
+4. **Check rights independently.** Preserve required attribution and licences; establish reuse permission for teaching excerpts and other third-party content. Disclose redactions and refresh affected digests. **Result:** a rights decision recorded separately from the privacy decision.
+5. **Review supported security evidence.** Record scanner/reviewer provenance, actual scope, exclusions and unresolved risks. Where the governing managed-release contract requires Codex Security review or final Snyk Agent Scan evidence, verify that boundary through the current owning workflow. **Result:** each security result recorded with the scanner, its version and what it covered.
+6. **Inspect saved output and effective access.** After an authorised save/export, read back the exact artefact for service-added metadata. Verify intended access separately; unpublished does not mean private. **Result:** local review and destination access recorded with separate statuses.
+7. **Record the decision.** State acceptable scoped findings, required remediation and blocked dependent actions. **Result:** a decision record naming the candidate, each risk status and anything still blocked.
 
 Before simplifying a prompt or execution loop, identify each permission, privacy, safety and independent assessment control and where it takes effect. Preserve its enforcement at the decision it protects. A cheaper run or a model's usual behaviour cannot replace a required control. Do not collect additional logs or private content merely to support an audit.
 

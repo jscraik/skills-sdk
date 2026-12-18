@@ -8,12 +8,12 @@
 
 Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
 
-1. **Record the target and baseline.** A known subject and recovery starting point.
-2. **Check installation prerequisites if needed.** A safe authorised action or a blocked installation.
-3. **Install only if requested and supported.** Installation evidence, not activation or task success.
-4. **Inspect discovery and invocation separately.** Bounded observations for this host and version.
-5. **Check delivered guidance and behaviour only within authority.** Separate delivery and behaviour evidence.
-6. **Close against the requested outcome.** No portability claim from one session.
+1. **Record the target and baseline.** The target host and version, candidate revision and recovery baseline recorded.
+2. **Check installation prerequisites if needed.** The installation recorded as allowed with its recovery plan, or as blocked.
+3. **Install only if requested and supported.** An installation record naming the host, version and candidate, or a recorded decision not to install.
+4. **Inspect discovery and invocation separately.** Discovery and invocation recorded as separate observations for this host and version.
+5. **Check delivered guidance and behaviour only within authority.** Delivery and behaviour recorded as separate observations.
+6. **Close against the requested outcome.** A result stated for the requested outcome on this host only.
 
 ## Purpose and scope
 
@@ -25,12 +25,12 @@ Have the exact release identity, host/version, authorised verification scope and
 
 ## Procedure
 
-1. **Record the target and baseline.** Capture release identity, host/model version, relevant configuration and prior working state without storing secrets. Where consequential, identify the actual endpoint, account and session or stack; a “local” label does not bind them. **Result:** the test subject and recovery starting point are known.
-2. **Check installation prerequisites if needed.** If installation or a change is needed, verify the supported route, permissions, dependencies and applicable security evidence. **Result:** a safe authorised action or a blocked installation; read-only verification can continue independently.
-3. **Install only if requested and supported.** Read back the installed identity and actual result. **Result:** installation evidence, not automatic activation or task success.
-4. **Inspect discovery and invocation separately.** Determine whether the host discovers the skill, exposes it in the relevant catalogue and permits the intended explicit or automatic route. Check the [invocation decision](../author/draft-skill.md#choose-how-each-skill-is-invoked) against the installed release. For explicit-only skills, verify that the skill stays enabled, leaves the automatic catalogue and loads the intended instructions when selected explicitly. Compare fresh sessions on the same host and model with the same catalogue budget. Record each observation separately. Catalogue absence alone cannot establish explicit access. For plugins, inspect the installed icon in the picker and detail view wherever supported. Compare it with the accepted artwork in light and dark themes. Record the host, release, observed size and any fallback, clipping or stale image in the [icon check record](../reference/templates.md#plugin-icon-record). If a view is unavailable, mark that view unverified. **Result:** bounded observations for this host/version.
-5. **Check delivered guidance and behaviour only within authority.** Compare the loaded identity, complete body and required references with the intended release, then check the promised action/output if authorised. Record fresh versus warm context conditions where material. **Result:** separate delivery and behaviour evidence.
-6. **Close against the requested outcome.** Record unchecked branches, host-specific limits and any required next decision. **Result:** no portability claim based on one session.
+1. **Record the target and baseline.** Capture release identity, host/model version, relevant configuration and prior working state without storing secrets. Where consequential, identify the actual endpoint, account and session or stack; a “local” label does not bind them. **Result:** the target host and version, candidate revision and recovery baseline recorded.
+2. **Check installation prerequisites if needed.** If installation or a change is needed, verify the supported route, permissions, dependencies and applicable security evidence. **Result:** the installation recorded as allowed with its recovery plan, or as blocked.
+3. **Install only if requested and supported.** Read back the installed identity and actual result. **Result:** an installation record naming the host, version and candidate, or a recorded decision not to install.
+4. **Inspect discovery and invocation separately.** Determine whether the host discovers the skill, exposes it in the relevant catalogue and permits the intended explicit or automatic route. Check the [invocation decision](../author/draft-skill.md#choose-how-each-skill-is-invoked) against the installed release. For explicit-only skills, verify that the skill stays enabled, leaves the automatic catalogue and loads the intended instructions when selected explicitly. Compare fresh sessions on the same host and model with the same catalogue budget. Record each observation separately. Catalogue absence alone cannot establish explicit access. For plugins, inspect the installed icon in the picker and detail view wherever supported. Compare it with the accepted artwork in light and dark themes. Record the host, release, observed size and any fallback, clipping or stale image in the [icon check record](../reference/templates.md#plugin-icon-record). If a view is unavailable, mark that view unverified. **Result:** discovery and invocation recorded as separate observations for this host and version.
+5. **Check delivered guidance and behaviour only within authority.** Compare the loaded identity, complete body and required references with the intended release, then check the promised action/output if authorised. Record fresh versus warm context conditions where material. **Result:** delivery and behaviour recorded as separate observations.
+6. **Close against the requested outcome.** Record unchecked branches, host-specific limits and any required next decision. **Result:** a result stated for the requested outcome on this host only.
 
 ## Verify the loaded identity, not only the saved label
 

@@ -9,12 +9,12 @@
 Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
 
 1. **Run the managed plugin checklist.** Draft, Blocked or Ready for staging, for a Jamie-owned plugin.
-2. **Identify applicable requirements.** A scoped checklist for the selected contract.
-3. **Inspect files statically.** Located structure findings without running subject code.
-4. **Assess the checker.** An authorised safe check or an execution blocker.
-5. **Run only permitted checks.** Actual outcomes limited to what the checker covers.
-6. **Check delivery only when authorised.** Bounded delivery evidence or a recorded not-run status.
-7. **Review meaning separately.** Semantic findings kept apart from structural passes.
+2. **Identify the requirements that apply.** Every requirement marked mandatory or advisory.
+3. **Inspect the files without running them.** Every finding located by file and field; no candidate code run.
+4. **Check the checker.** The checker recorded as safe to run, or the run recorded as blocked.
+5. **Run the permitted checks.** A command, exit code and candidate revision for every check.
+6. **Check delivery when the task authorises it.** Delivery recorded for each stage, or not run with the reason.
+7. **Review meaning separately.** Semantic findings recorded apart from structural results.
 
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
@@ -59,12 +59,14 @@ A missing, failed, blocked or stale row prevents **Ready for staging**. Do not d
 
 ## Procedure <a href="#procedure" id="procedure"></a>
 
-1. **Identify applicable requirements.** Determine package type, intended operation and host/version. Name the selected conformance profile and distinguish mandatory requirements from advisory heuristics using the existing contract register. **Result:** a scoped checklist; unknown contracts leave only the corresponding claim blocked.
-2. **Inspect files statically.** Check names, frontmatter, manifests, required references, dependency declarations and nested paths against that contract. Separate required bundled resources, external prerequisites and optional guidance. Inspect archive members and link destinations for escape or unexpected origins. For plugins, complete the [plugin icon acceptance check](check-package.md#plugin-icon-acceptance) below. **Result:** located structure findings without executing subject code.
-3. **Assess the checker.** Verify its owner, version, inputs, coverage and side effects. Inspect which field types, paths and dependencies it actually checks. An allowed-key check does not establish value-type conformance; reference-text parsing does not establish dependency closure. Distinguish an independently trusted structural checker from candidate-controlled code. **Result:** an authorised safe check or an explicit execution blocker.
-4. **Run only permitted checks.** In the verified environment, record the exact command or action, time, exit/result and candidate binding, including the selected profile and relevant check inputs. Complete the applicable developer metadata check below alongside structural validation. **Result:** actual outcomes limited to the checker contract; per-skill passes do not establish whole-plugin acceptance.
-5. **Check delivery only when authorised.** Inspect the selected body and all required guidance actually delivered to the target host. Separate initial catalogue visibility, explicit invocation and later context/delegation delivery. **Result:** bounded delivery evidence; if the check cannot proceed, record its actual not-run or blocked status and the specific missing prerequisite.
-6. **Review meaning separately.** Compare the candidate with source constraints and intended output, including consistency between descriptions, UI metadata, instructions, references and current operator guidance. Verify claimed authorship, adaptation and revision-specific review against the actual source and evidence; populated credit fields do not establish truth. Preserve material exceptions, source scope and meaningful code boundaries in summaries and captured examples. **Result:** semantic findings are not hidden behind a structural pass or confused with observed runtime behaviour.
+Each result below proves only what [What a check proves](../start/concepts.md#what-a-check-proves) says. Run a validator, script or hook only inside the [safe-execution boundary](../reference/status-evidence.md#safe-execution-boundary).
+
+1. **Identify the requirements that apply.** Name the package type, the operation, the host and its version, and the conformance profile. Mark each requirement mandatory or advisory using the [contract register](../reference/contracts-gates.md), because only mandatory requirements block. **Result:** a list where every requirement is marked mandatory or advisory; an unknown contract appears as blocked for the claims that depend on it.
+2. **Inspect the files without running them.** Check names, frontmatter, manifests, references, dependency declarations and nested paths against the contract. Sort resources into bundled, external prerequisite and optional. Check archive members and link targets for paths that leave the package root. For plugins, run the [plugin icon acceptance check](#plugin-icon-acceptance). Reading first keeps candidate code from running before you know it is safe. **Result:** every finding names a file and a field, and no candidate code has run.
+3. **Check the checker.** Record its owner, version, inputs, what it covers, its side effects and whether the candidate controls it. A checker proves only what it inspects: an allowed-keys check says nothing about value types, and a reference parser says nothing about dependency closure. **Result:** the checker is recorded as safe to run, or the run is recorded as blocked with its reason.
+4. **Run the permitted checks.** In the verified environment, record each command, its time, exit code, candidate revision, profile and inputs. Run the [developer metadata check](#check-developer-metadata-for-jamie-owned-packages) alongside structural validation. **Result:** every check has a recorded command, exit code and candidate revision. One skill's pass covers only that skill.
+5. **Check delivery when the task authorises it.** Inspect what the target host actually delivered, recording catalogue visibility, explicit invocation and later context loading separately, because a skill can appear in one stage and be missing in the next. **Result:** delivery is recorded for each stage, or recorded as not run with the missing prerequisite named.
+6. **Review meaning separately.** Compare the candidate with its sources and intended output. Descriptions, UI metadata, instructions, references and operator guidance must agree, and claimed authorship must match the source and evidence. A structural pass cannot catch a wrong instruction. **Result:** semantic findings recorded apart from structural results, each with its location.
 
 When instructions come from several sources, compare the authorised, observable combination of entry point, selected references, project guidance, tool descriptions and injected reminders. Check for conflicting directions, misleading tool contracts and missing conditions. Record unavailable layers. A source inventory alone cannot establish what the host delivered. Use the [runtime checks](../reference/release-runtime-details.md#trace-a-runtime-decision) for claims about execution.
 

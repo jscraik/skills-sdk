@@ -58,6 +58,21 @@ The nine responsibility groups are a navigation map, not an exhaustive lifecycle
 
 ## What a check proves
 
+Each result answers one question. The SOPs link here instead of repeating these limits at every step, so when a step says "record the result", read it as "record the result, which proves only what this table says".
+
+| Result | Proves | Needs its own evidence |
+| ------ | ------ | ---------------------- |
+| Structural pass (`validate`, `validate-plugin`) | The files match the selected format at that revision | Meaning, delivery, behaviour, benefit |
+| Metadata or presentation pass | The checked fields and assets match the supplied profile or approval | Rights, visual quality, host display |
+| Build receipt | That exact candidate was built read-only | Release approval, installation |
+| Delivery observation | The named guidance reached the model in that host and version | That the model followed it |
+| Adherence observation | The instructions were followed in that run | Improvement over a baseline |
+| Matched comparison | A difference against the baseline under frozen conditions | Results in other conditions or hosts |
+| Publication readback | The destination holds the artefact with the access you read back | Installation or runtime behaviour |
+| Installed observation | That host loaded that candidate | Other hosts, later versions |
+
+A result stays bound to the candidate revision it ran on. Any edit makes it stale until rerun.
+
 Package validity concerns structure. Delivery concerns what actually reached the model. Adherence concerns applicable instructions followed in actions and output. Benefit concerns improvement against a suitable comparison, including costs and regressions. Installation, publication and effective reader access each require their own observations.
 
 For example, release notes may preserve every supplied warning yet offer no detected improvement over a baseline. A successful format check cannot resolve that question. Unknown host details limit host-specific conformance claims; they do not prevent drafting useful general guidance.

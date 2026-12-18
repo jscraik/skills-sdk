@@ -8,12 +8,12 @@
 
 Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
 
-1. **Define the decision.** Outcome, benefit, forbidden regressions and stopping conditions, set before results.
-2. **Bind the subjects and inputs.** A frozen candidate, baseline, fixtures, criteria and checker.
-3. **Choose cases.** Real distinctions, near misses, valid neighbours and invalid controls.
-4. **Design judging.** Predicates and criteria with a calibration plan.
-5. **Specify execution prerequisites.** Recorded authority, isolation, settings, budget and evidence.
-6. **Review coverage and scope.** Handoff to SOP-06, or a retained blocker.
+1. **Define the decision.** A written decision rule, with benefit, forbidden regressions and stopping conditions, dated before any result.
+2. **Bind the subjects and inputs.** Candidate, baseline, fixtures, criteria and checker each recorded with a revision or digest.
+3. **Choose cases.** A case list that labels each case as task, near miss, valid neighbour or invalid control, with held-out cases stored apart.
+4. **Design judging.** Every criterion written as a binary predicate or an anchored scale, with a calibration plan.
+5. **Specify execution prerequisites.** Authority, isolation, settings, budget and required evidence each recorded as met, blocked or not run.
+6. **Review coverage and scope.** A go or no-go for SOP-06, with the reason for any blocker.
 
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
@@ -25,12 +25,12 @@ Have the candidate, claim, permitted scope and any baseline needed for the compa
 
 ## Procedure <a href="#procedure" id="procedure"></a>
 
-1. **Define the decision.** State the outcome, meaningful benefit, forbidden regressions and stopping conditions before observing results.
-2. **Bind the subjects and inputs.** Freeze the candidate, any comparison baseline, relevant configuration, fixtures, criteria, required instructions and checker. Record source provenance and constraints in the existing check record.
-3. **Choose cases.** Include real task distinctions, genuine near misses, valid neighbours and known invalid controls. Keep hidden criteria and claimed held-out cases separate from exposed development examples; label reused or reconstructed cases accurately. Use the [selectable task recipes](../reference/evaluation-recovery-details.md#selectable-task-verification-recipes) when current-state research, session continuation, requested mode or conditional guidance affects the decision.
-4. **Design judging.** Use binary predicates for binary facts and anchored semantic criteria for judgement. Plan calibration against labelled errors, including false passes and false holds. Use the [judging and cost guidance](../reference/evaluation-recovery-details.md#judging-visibility-and-cost-accounting) before a judged or cost comparison; do not invent a universal threshold or assume judge reliability.
-5. **Specify execution prerequisites.** Record authority, security/isolation, host/model settings, endpoints, data, budget and required evidence. Static preparation may precede security review; execution cannot skip required review. Give reasons for blocked or not-run prerequisites.
-6. **Review coverage and scope.** Check retention and what would make the result inconclusive. Proceed to SOP-06 only when its comparison is authorised and its prerequisites are met; otherwise retain the dependent blocker or finish the requested planning work.
+1. **Define the decision.** State the outcome, meaningful benefit, forbidden regressions and stopping conditions before observing results. **Result:** a written decision rule, with benefit, forbidden regressions and stopping conditions, dated before any result.
+2. **Bind the subjects and inputs.** Freeze the candidate, any comparison baseline, relevant configuration, fixtures, criteria, required instructions and checker. Record source provenance and constraints in the existing check record. **Result:** candidate, baseline, fixtures, criteria and checker each recorded with a revision or digest.
+3. **Choose cases.** Include real task distinctions, genuine near misses, valid neighbours and known invalid controls. Keep hidden criteria and claimed held-out cases separate from exposed development examples; label reused or reconstructed cases accurately. Use the [selectable task recipes](../reference/evaluation-recovery-details.md#selectable-task-verification-recipes) when current-state research, session continuation, requested mode or conditional guidance affects the decision. **Result:** a case list that labels each case as task, near miss, valid neighbour or invalid control, with held-out cases stored apart.
+4. **Design judging.** Use binary predicates for binary facts and anchored semantic criteria for judgement. Plan calibration against labelled errors, including false passes and false holds. Use the [judging and cost guidance](../reference/evaluation-recovery-details.md#judging-visibility-and-cost-accounting) before a judged or cost comparison; do not invent a universal threshold or assume judge reliability. **Result:** every criterion written as a binary predicate or an anchored scale, with a calibration plan.
+5. **Specify execution prerequisites.** Record authority, security/isolation, host/model settings, endpoints, data, budget and required evidence. Static preparation may precede security review; execution cannot skip required review. Give reasons for blocked or not-run prerequisites. **Result:** authority, isolation, settings, budget and required evidence each recorded as met, blocked or not run.
+6. **Review coverage and scope.** Check retention and what would make the result inconclusive. Proceed to SOP-06 only when its comparison is authorised and its prerequisites are met; otherwise retain the dependent blocker or finish the requested planning work. **Result:** a go or no-go for SOP-06, with the reason for any blocker.
 
 ## Choose the evidence purpose before interpreting results <a href="#choose-the-evidence-purpose-before-interpreting-results" id="choose-the-evidence-purpose-before-interpreting-results"></a>
 
