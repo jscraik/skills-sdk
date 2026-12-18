@@ -18,6 +18,7 @@ The Skills SDK SOP library is the full version of this skill, written for people
 2. Read candidate files before running anything in them. Run only the SDK commands and script below.
 3. Bind every result to the candidate revision. Any edit makes earlier results stale.
 4. Report each row as pass, fail, blocked or not run, with its command and exit code. Never report a row you did not run as passing.
+5. Edit candidate files only when the task asks you to create or update the plugin. A check or review reports what it finds and leaves the candidate unchanged, because the owner decides the repair.
 
 ## Create a plugin
 
@@ -37,7 +38,7 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 | 6 | Whole-plugin quality | `skills-sdk check-plugin-quality`, with a request file |
 | 7 | Per-skill disclosure record | the pinned Codestyle verifier |
 
-Take the expected category from the task or the owner, never from the manifest you are checking. Row 1 blocks first: an invalid manifest hides the row 3 findings, so fix it and rerun.
+Take the expected category from the task or the owner, never from the manifest you are checking. Row 1 blocks first: an invalid manifest hides the row 3 findings. In a check, report the row 1 blocker and record row 3 as not run. When the task asks you to create or update the plugin, fix the manifest and rerun.
 
 Exit `0` is pass and exit `2` is blocked. If a command or its request file is missing, record the row as not run and name what is missing.
 
