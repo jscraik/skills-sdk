@@ -4,6 +4,17 @@
 
 **Form:** How-to
 
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Define the decision.** Outcome, benefit, forbidden regressions and stopping conditions, set before results.
+2. **Bind the subjects and inputs.** A frozen candidate, baseline, fixtures, criteria and checker.
+3. **Choose cases.** Real distinctions, near misses, valid neighbours and invalid controls.
+4. **Design judging.** Predicates and criteria with a calibration plan.
+5. **Specify execution prerequisites.** Recorded authority, isolation, settings, budget and evidence.
+6. **Review coverage and scope.** Handoff to SOP-06, or a retained blocker.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Prepare a bounded plan for the decision and evidence you need. Ordinary task acceptance does not by itself require a managed comparison. Use SOP-06 when the authorised plan calls for that comparison; applicable gates still govern. Carry valid task authority forward without expanding it or requesting it again.
@@ -57,7 +68,7 @@ Before a judged or cost comparison, define assessor access, calibration, blindin
 
 For a separately assessed visual task, give the reviewer the actual requirements, applicable exceptions, candidate output and evidence needed to judge them. A shortened brief is suitable only if it preserves every acceptance-relevant constraint. Withhold the builder's rationale, self-assessment and proposed verdict until the reviewer records initial findings; then retain the subsequent response or adjudication separately. Record remaining identity cues and unavailable evidence rather than claiming complete blinding.
 
-This selectively adapts [StageShow's fresh-eye review](../reference/governance.md#2-november-stageshow-review-and-amendment). It is intended to limit anchoring without hiding what the user asked for. Teaching examples remain separate from claimed held-out cases under the rules above. A fresh-eye acceptance review does not by itself establish calibrated judging, comparative improvement or release approval.
+This selectively adapts [StageShow's fresh-eye review](../reference/changelog.md#2-november-stageshow-review-and-amendment). It is intended to limit anchoring without hiding what the user asked for. Teaching examples remain separate from claimed held-out cases under the rules above. A fresh-eye acceptance review does not by itself establish calibrated judging, comparative improvement or release approval.
 
 ## Dated example: a ceiling is not measured improvement <a href="#dated-example-a-ceiling-is-not-measured-improvement" id="dated-example-a-ceiling-is-not-measured-improvement"></a>
 
@@ -75,4 +86,4 @@ Resolve missing inputs needed for the selected decision, including a baseline fo
 
 [Principles and requirements](../reference/active-rules.md): R5/R23/R25/R34/R37/R49/R52. [SOP-06](run-evaluation.md) covers authorised execution.
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). For a Jamie-owned, SDK-managed plugin and its skills, the [default roles](../reference/decision-authority.md#default-roles-for-jamie-owned-plugins) apply: the author does the work and keeps the evidence with the candidate, and Jamie approves. For other packages, operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.

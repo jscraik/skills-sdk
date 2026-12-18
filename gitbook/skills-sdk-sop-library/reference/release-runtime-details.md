@@ -46,7 +46,7 @@ Apply SOP-04 to the actual recipient-facing evidence view. Retained originals, r
 
 Use the [release-record fields](templates.md) to name the actual readback scope and denominator, content-comparison method, missing paths, binary exclusions and service transformations. Bind every batch to the same saved release. An inventory or retained size is not a content hash; a text-only check is not an all-file check. Use exact-byte comparison where applicable, and a documented parsed/canonical comparison where a supported transformation changes serialization. Do not relax a governing contract that requires fuller verification; partial readback leaves that dependent gate unresolved.
 
-**Dated examples from retained reports:** Technical Writer 0.3.0 reports all 98 saved text files matching its prepared package. Isometric Atlas 0.15.0 reports the 174-file inventory plus seven selected file contents, not an all-file hash readback. Hemmingway 0.2.0 reports a service-normalised compatibility manifest matching as parsed JSON rather than identical bytes. These are different verification claims, not interchangeable “readback passes”. They are supplied historical evidence; see the [source register](governance.md).
+**Dated examples from retained reports:** Technical Writer 0.3.0 reports all 98 saved text files matching its prepared package. Isometric Atlas 0.15.0 reports the 174-file inventory plus seven selected file contents, not an all-file hash readback. Hemmingway 0.2.0 reports a service-normalised compatibility manifest matching as parsed JSON rather than identical bytes. These are different verification claims, not interchangeable “readback passes”. They are supplied historical evidence; see the [source register](changelog.md).
 
 Destination readback still does not prove consumer installation, loaded guidance, automatic selection, rendered icons or useful behaviour. Hand off the actual evidence and exclusions to SOP-08.
 
@@ -103,7 +103,7 @@ When the authorised task produces an artefact, verify the properties actually pr
 
 ### Dated example: Harvard Referencing 0.1.2 <a href="#dated-example-harvard-referencing-012" id="dated-example-harvard-referencing-012"></a>
 
-The retained 27 October refinement report records nine saved text files matching version 0.1.2 while the same chat's skill-resource read still returned 0.1.1. The successful update was not repeated. The report therefore supports saved-source verification but leaves fresh-chat discovery, invocation and behaviour unverified. This is supplied historical evidence, not a current claim about this host or a rerun. See [source identity and limits](governance.md).
+The retained 27 October refinement report records nine saved text files matching version 0.1.2 while the same chat's skill-resource read still returned 0.1.1. The successful update was not repeated. The report therefore supports saved-source verification but leaves fresh-chat discovery, invocation and behaviour unverified. This is supplied historical evidence, not a current claim about this host or a rerun. See [source identity and limits](changelog.md).
 
 A future authorised mismatch case should establish that the record preserves “stored correctly” and “loaded version differs” without borrowing the stored identity for a runtime-pass claim.
 

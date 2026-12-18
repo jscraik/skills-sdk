@@ -31,7 +31,7 @@ Keep authorised acquisition evidence separate from recipient-facing redacted vie
 
 For an operational skill, distinguish target capability from action authority and observed availability from a declaration. Identify agent execution, authorised handoff or decision steps, with a safe supported fallback for unavailable capability. A reference skill does not need an artificial operational matrix. Where missing visual material or a late qualification limits the source, retain the gap and dependency instead of inventing values or treating an earlier passage as the whole account. Choose creation, a bounded update or no new skill according to the reusable task; do not force every transcript into an executable procedure.
 
-The retained Transcript to Skill 0.3.0 record supplies the review-binding and redacted-view examples. Its 84 offline tests, actual local redaction smoke and bounded three-condition comparison establish different things; the comparison tied, and its new missing-visual/long-source behavioural scenarios were authored but not separately executed. These are historical report claims, not runs for this SOP. See [source identities and limits](governance.md).
+The retained Transcript to Skill 0.3.0 record supplies the review-binding and redacted-view examples. Its 84 offline tests, actual local redaction smoke and bounded three-condition comparison establish different things; the comparison tied, and its new missing-visual/long-source behavioural scenarios were authored but not separately executed. These are historical report claims, not runs for this SOP. See [source identities and limits](changelog.md).
 
 ## Completion and limits
 

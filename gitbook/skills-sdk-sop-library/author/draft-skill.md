@@ -4,6 +4,18 @@
 
 **Form:** How-to
 
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Define the job.** A bounded brief, with only consequential gaps clarified.
+2. **Choose the body shape.** An outline that suits the job.
+3. **Write selection metadata.** A clear selection boundary.
+4. **Write decisions and exceptions together.** Instructions that handle the evidence without invented facts.
+5. **Add useful resources.** Located dependencies and explicit unresolved pointers.
+6. **Review the actual draft.** Located findings and honest check statuses.
+7. **Return the draft and gaps.** A usable draft with a bounded claim of completion.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Produce a reviewable skill draft for one recognisable job. This route ends before installation, publication, external execution or behavioural evaluation.
@@ -65,7 +77,7 @@ When examples help the task, distinguish their roles:
 | Catalogue or specimen | A way to find available parts or options; it need not demonstrate a complete successful composition.                                                                                          |
 | Evaluation case       | A task with declared criteria and a recorded role in an authorised assessment. A prepared case has no observed outcome until run.                                                             |
 
-One resource may serve more than one purpose, but record that reuse honestly. Exposed exemplars and teaching pairs are not held-out cases. These are optional authoring choices, adapted from the [StageShow source review](../reference/governance.md#2-november-stageshow-review-and-amendment); they add no required folder layout or example count.
+One resource may serve more than one purpose, but record that reuse honestly. Exposed exemplars and teaching pairs are not held-out cases. These are optional authoring choices, adapted from the [StageShow source review](../reference/changelog.md#2-november-stageshow-review-and-amendment); they add no required folder layout or example count.
 
 ## Scripts and dependencies where the job needs them <a href="#scripts-and-dependencies-where-the-job-needs-them" id="scripts-and-dependencies-where-the-job-needs-them"></a>
 
@@ -93,4 +105,4 @@ If a source fact is missing, retain the uncertainty and continue unaffected work
 
 [Principles and requirements](../reference/active-rules.md): R1/R2/R4/R7/R8/R9/R12/R10/R13/R14/R15/R17/R20/R22/R23/R28/R30/R36/R42/R46. [SOP-02](update-plugin.md) covers existing packages; [SOP-03](check-package.md) covers checks.
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). For a Jamie-owned, SDK-managed plugin and its skills, the [default roles](../reference/decision-authority.md#default-roles-for-jamie-owned-plugins) apply: the author does the work and keeps the evidence with the candidate, and Jamie approves. For other packages, operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.

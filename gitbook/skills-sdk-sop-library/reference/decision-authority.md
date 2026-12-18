@@ -1,6 +1,6 @@
 # Owners and decision authority
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 30 November 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 18 December 2026
 
 **Form:** Reference
 
@@ -8,13 +8,27 @@
 
 This record distinguishes confirmed documentation-maintenance responsibilities from unresolved operational appointments; it does not create new approval powers. An editor, tool account or historical author is not automatically an approver. Only an authorised appointing decision can fill these fields. An existing explicit bounded user grant may authorise its stated work; this register neither invents nor expands it.
 
-The [pinned SDK workflow, Delivery and proof](https://github.com/jscraik/skills-sdk/blob/87411f4a89725d4e5c01095275a3fca8545a481e/docs/workflow.md#delivery-and-proof), inspected on 1 November 2026, explicitly names Jamie for public-release decisions. The scoped entry below records that existing policy source; it is not a new appointment or a release grant. Operational procedure doers, approving reviewers, evidence keepers and other unresolved decision roles remain unassigned. The separate documentation-maintenance decision below is already recorded in the source SOP.
+The [pinned SDK workflow, Delivery and proof](https://github.com/jscraik/skills-sdk/blob/87411f4a89725d4e5c01095275a3fca8545a481e/docs/workflow.md#delivery-and-proof), inspected on 1 November 2026, explicitly names Jamie for public-release decisions. The scoped entry below records that existing policy source; it is not a new appointment or a release grant. Jamie's 18 December 2026 decision below sets default operational roles for Jamie-owned, SDK-managed plugins. For other packages, operational procedure doers, approving reviewers, evidence keepers and other unresolved decision roles remain unassigned. The separate documentation-maintenance decision below is already recorded in the source SOP.
 
 ## SOP documentation maintenance
 
 The Skills SDK SOP records Jamie's 24 October 2026 decision: **Jnr owns SOP maintenance, updates and follow-through; Codey, Skillify, Grumps and Red Team are reviewers.** Review participation does not make a reviewer an implementation owner or approver. Jamie retains decisions requiring his approval, including spending, publication and security-sensitive changes.
 
 This is a reconciliation of the existing Page record, inspected at sequence 662 on 30 November 2026. It does not assign technical execution roles, operational evidence keepers or action-specific approval authority, certify a review of this revision, or grant permission to run or release a candidate. Record each actual task's authority and evidence separately.
+
+## Default roles for Jamie-owned plugins <a href="#default-roles-for-jamie-owned-plugins" id="default-roles-for-jamie-owned-plugins"></a>
+
+Jamie decided on 18 December 2026, in a maintainer session reviewing the SOP library, that Jamie-owned, SDK-managed plugins and their bundled skills use these defaults for SOP-01 to SOP-10:
+
+| Role | Default |
+| ---- | ------- |
+| Doer/owner | The author carrying out the task, whether a person or an agent acting for Jamie |
+| Approving reviewer | Jamie |
+| Evidence keeper | The doer, who keeps check records with the candidate they describe |
+
+A task-specific decision can name someone else for a role. Record that decision with the candidate. The defaults assign responsibility only. They grant no execution, spending, installation, distribution or publication authority, and an agent acting as doer still needs the task's own authority for each action. Jamie's approval is recorded against an exact candidate and action; a default role is not an approval.
+
+Third-party and upstream packages keep the unassigned roles in the table below.
 
 ## Operational procedure ownership
 

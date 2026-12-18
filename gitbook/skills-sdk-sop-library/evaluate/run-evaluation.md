@@ -4,6 +4,17 @@
 
 **Form:** How-to
 
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Check authority and prerequisites.** Valid authority, or recorded blockers.
+2. **Verify bindings and settings.** Recorded digests, model, configuration and inputs.
+3. **Run the authorised local comparison.** Outputs, errors, costs and regressions on matched cases.
+4. **Decide from declared criteria.** Raw judgements and every outcome preserved.
+5. **Use the cloud branch only where required and authorised.** A same-model cloud comparison from the local baseline.
+6. **Close with bounded claims.** Denominators, variability, costs and omissions reported.
+
 ## Purpose and scope
 
 Run the authorised comparison prepared in SOP-05, using matched observations and its applicable prerequisites. This route does not make comparative or cloud evaluation mandatory for every plugin. Carry valid authority forward within scope; planning completion alone does not require another approval.
@@ -53,4 +64,4 @@ Stop on scope mismatch, unexpected real data, unsafe behaviour or budget limits.
 
 [Principles and requirements](../reference/active-rules.md): R23/R25/R34/R37/R42/R47/R48/R49/R52. [SOP-05](prepare-evaluation.md); [SOP-07](stage-release.md).
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). For a Jamie-owned, SDK-managed plugin and its skills, the [default roles](../reference/decision-authority.md#default-roles-for-jamie-owned-plugins) apply: the author does the work and keeps the evidence with the candidate, and Jamie approves. For other packages, operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.

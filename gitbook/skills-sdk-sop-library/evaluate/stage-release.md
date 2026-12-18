@@ -4,6 +4,18 @@
 
 **Form:** How-to
 
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Reconcile prerequisites.** Visible gaps; skill evidence does not clear the plugin.
+2. **Prepare the archive through a supported route.** An artefact with a digest, or a preparation blocker.
+3. **Review final distribution contents.** Readiness limited to the checks performed.
+4. **Separate the publication decision.** A valid publication grant or a staged-only outcome.
+5. **Publish only through a verified supported operation when authorised.** Destination evidence or an outcome to reconcile.
+6. **Read back the destination and export.** Publication results kept separate from staging and runtime.
+7. **Close or hand off.** No implied deployment or runtime success.
+
 ## Purpose and scope
 
 Prepare the exact complete-plugin artefact and, only with separate explicit authority and supported capability, publish it to the intended destination. Preparation alone grants no publication authority.

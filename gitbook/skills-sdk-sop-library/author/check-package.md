@@ -4,6 +4,18 @@
 
 **Form:** How-to
 
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Run the managed plugin checklist.** Draft, Blocked or Ready for staging, for a Jamie-owned plugin.
+2. **Identify applicable requirements.** A scoped checklist for the selected contract.
+3. **Inspect files statically.** Located structure findings without running subject code.
+4. **Assess the checker.** An authorised safe check or an execution blocker.
+5. **Run only permitted checks.** Actual outcomes limited to what the checker covers.
+6. **Check delivery only when authorised.** Bounded delivery evidence or a recorded not-run status.
+7. **Review meaning separately.** Semantic findings kept apart from structural passes.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Establish exactly which package, reference, disclosure and delivery checks are supported and completed. Keep structure, disclosure design, whole-plugin acceptance and observed host delivery separate.
@@ -33,6 +45,8 @@ Bind every row to the same candidate: the plugin root and its 40-character sourc
 | 9 | The licence and notices permit the intended distribution route. | Manual review under [SOP-04](review-risks.md) | Recorded decision for the named route |
 
 Rows 2, 8 and 9 have no SDK command yet. Record who checked them, when, and against which candidate.
+
+The SDK test `tests/test_managed_plugin_checklist.py` runs rows 1, 3 and 4 against the [managed plugin template](../reference/templates.md#managed-plugin-template) and a known-bad plugin. Run it whenever this checklist or the commands it names change. A passing test shows the checklist still catches those defects; it does not check your candidate.
 
 **Status.** Give the candidate one of three statuses:
 
@@ -92,20 +106,9 @@ Use the [retained example](../reference/validation-details.md#dated-example-hemi
 
 For Jamie-authored skills and Jamie-owned plugins using this profile, apply the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) to the final candidate and complete included-skill inventory. Run only the mechanical checks and reviews authorised for this assessment. Route behavioural probes to the applicable authorised evaluation/task-verification stage; this structural/delivery SOP does not itself grant execution authority. Keep mechanical results, independent review and task evidence distinct from package-schema validation. Missing, failed or stale evidence required for full adoption or release prevents that acceptance, even if every file and link exists. A bounded structural-review handoff may complete with the downstream probes recorded as not run. The consuming full-acceptance wrapper or admission route must preserve unresolved required outcomes; its invocation needs evidence.
 
-### Dated example: StageShow rehearsal result propagation
+### Dated example: StageShow rehearsal result propagation <a href="#dated-example-stageshow-rehearsal-result-propagation" id="dated-example-stageshow-rehearsal-result-propagation"></a>
 
-Static inspection on 2 November 2026 found that StageShow's `film.mjs` can set a failed `--gate` exit status and then overwrite it with the general report's status. When `--gate` is used without `--strict`, capture coverage is complete, no recorded errors remain, and a gate-listed finding is present, the general result returns zero. The console can therefore report a rehearsal failure while the process succeeds. Conversely, no gate-listed findings can produce a rehearsal-pass message even when incomplete coverage makes the general result inconclusive. The written JSON contains the general report, without a separate gate decision. These are source-derived findings, not executed failures; exact sources are in the [dated record](../reference/governance.md#2-november-stageshow-review-and-amendment).
-
-For an authorised repair, select controls that compare the message, structured result, exit status and consuming decision:
-
-| Control              | Required distinction under the selected contract                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Known-invalid        | A prohibited gate finding remains a failure through final reporting.                                          |
-| Legitimate neighbour | Complete acceptable output passes; a permitted advisory alone does not silently become a mandatory rejection. |
-| Incomplete           | Missing or inadequate capture remains inconclusive or blocked for the dependent claim, never a clean pass.    |
-| Corrected input      | The repaired candidate passes the affected check while retaining the original failure and its identity.       |
-
-These proposed controls apply the existing checker rules. They neither certify StageShow nor add a universal visual gate; a stricter flag is not proof that the original gate semantics were repaired.
+Use the [retained example](../reference/validation-details.md#dated-example-stageshow-rehearsal-result-propagation) when a checker can report one result in its message and another in its exit status.
 
 ## Candidate and archive closure checks <a href="#candidate-and-archive-closure-checks" id="candidate-and-archive-closure-checks"></a>
 

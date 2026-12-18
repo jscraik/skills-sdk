@@ -4,6 +4,17 @@
 
 **Form:** How-to
 
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Record the target and baseline.** A known subject and recovery starting point.
+2. **Check installation prerequisites if needed.** A safe authorised action or a blocked installation.
+3. **Install only if requested and supported.** Installation evidence, not activation or task success.
+4. **Inspect discovery and invocation separately.** Bounded observations for this host and version.
+5. **Check delivered guidance and behaviour only within authority.** Separate delivery and behaviour evidence.
+6. **Close against the requested outcome.** No portability claim from one session.
+
 ## Purpose and scope
 
 Check a specific release on its intended host. Distinguish installation, discovery, activation, instruction delivery and relevant behaviour.

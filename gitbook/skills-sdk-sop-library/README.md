@@ -50,8 +50,8 @@ Use [Start here’s task-sized decision pattern](start/#use-the-same-decision-pa
 
 ## Source alignment
 
-The Skills SDK SOP supplies the shared principles and retained rule reference; this library supplies detailed task procedures. Keep their shared decisions consistent while retaining useful differences in presentation and dated evidence. See the [source synchronisation record](reference/governance.md#30-november-2026-cross-edition-reconciliation) for the inspected versions, changes and remaining Page-side work.
+The Skills SDK SOP supplies the shared principles and retained rule reference; this library supplies detailed task procedures. Keep their shared decisions consistent while retaining useful differences in presentation and dated evidence. See the [source synchronisation record](reference/changelog.md#30-november-2026-cross-edition-reconciliation) for the inspected versions, changes and remaining Page-side work.
 
 ## Check what the evidence covers <a href="#id-29-october-amendments" id="id-29-october-amendments"></a>
 
-See the [October evidence limits](reference/governance.md#id-29-october-amendments) before relying on a recorded plugin check.
+See the [October evidence limits](reference/changelog.md#id-29-october-amendments) before relying on a recorded plugin check.

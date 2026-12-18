@@ -84,7 +84,7 @@ Use the available context to select the job. If it remains consequentially ambig
 
 Keep terminology that changes this decision. A related-field analogy may help explain it, but state where the comparison stops: a document linter can illustrate structural checking, while its checks say nothing by themselves about the truth or usefulness of the content. No glossary, fixed term count or extra stage is required.
 
-For the pinned sources and adaptation limits, see the [11 December comparison record](governance.md#skill-authoring-comparison-2026-12-11).
+For the pinned sources and adaptation limits, see the [11 December comparison record](changelog.md#skill-authoring-comparison-2026-12-11).
 
 ## Preserve meaning through final assembly <a href="#preserve-meaning-through-final-assembly" id="preserve-meaning-through-final-assembly"></a>
 
@@ -126,19 +126,19 @@ When a rule or permitted exception changes, trace it through the owning instruct
 
 Bind the consuming verdict to the final candidate after cuts, style passes or other material repairs. A refused, errored, stale or missing required check must reach that decision; it cannot become a clean pass merely because other checks pass. A permitted manual fallback records what was actually compared and remains distinct from an executable pass. A genuinely inapplicable check needs its mode/destination reason. Continue independent work while the dependent conclusion remains unresolved.
 
-The [1 November voice-merge source review](governance.md#id-1-november-voice-merge-review-and-amendment) illustrates these controls. It is source evidence, not an executed failure or a runtime certification.
+The [1 November voice-merge source review](changelog.md#id-1-november-voice-merge-review-and-amendment) illustrates these controls. It is source evidence, not an executed failure or a runtime certification.
 
 ### Dated example: Transcript to Skill 0.3.0 <a href="#dated-example-transcript-to-skill-030" id="dated-example-transcript-to-skill-030"></a>
 
 The retained report describes two demonstrated omissions: changing an acceptance rubric could escape the previous review binding, and removing a linked verification record was not detected. The repair binds the acceptance cases, outline and declared supporting instructions alongside existing reviewed inputs, while checking required verification-record existence separately. Mutable result records stay outside the reviewed input hash set to avoid circular hashes. Legacy reviews retain their historical outcome while exposing unresolved/current review applicability; they are not silently renewed.
 
-This example is supplied historical evidence of a specific checker repair, not a universal bundle schema or a fresh test. The [evidence register](governance.md) identifies the source. A proportionate acceptance case is to change only one reviewed dependency or remove one required record and check that the dependent claim no longer receives clean clearance; execution still needs its own authority.
+This example is supplied historical evidence of a specific checker repair, not a universal bundle schema or a fresh test. The [evidence register](changelog.md) identifies the source. A proportionate acceptance case is to change only one reviewed dependency or remove one required record and check that the dependent claim no longer receives clean clearance; execution still needs its own authority.
 
 ### Deliberate delivery profiles and preserved examples <a href="#deliberate-delivery-profiles-and-preserved-examples" id="deliberate-delivery-profiles-and-preserved-examples"></a>
 
 A shared skill can have deliberate differences in default intensity, reporting or counting method across its packaged and contained versions. Record the selected profile and propagate shared preservation requirements without assuming every copy must be identical. Carry the caller's scope, protected wording, intended author, requested intensity and output through a delegated pass. A host label or matching source text does not establish that a host delivered or exercised the skill.
 
-The 1 November Hemingway review illustrates this distinction: the Office document supplies a proportionate clarity default, while the inspected package supplies a stronger concision default. Both can preserve the same meaning. It also identifies a teaching example that removes a temporal opening without establishing redundancy; retain the time cue or state the supported assumption, and align its fixture explanation. Treat this as a source-review finding, not an observed editing failure. See the [dated source record](governance.md#id-1-november-hemingway-review-examples).
+The 1 November Hemingway review illustrates this distinction: the Office document supplies a proportionate clarity default, while the inspected package supplies a stronger concision default. Both can preserve the same meaning. It also identifies a teaching example that removes a temporal opening without establishing redundancy; retain the time cue or state the supported assumption, and align its fixture explanation. Treat this as a source-review finding, not an observed editing failure. See the [dated source record](changelog.md#id-1-november-hemingway-review-examples).
 
 ### Review a help article revision <a href="#review-a-help-article-revision" id="review-a-help-article-revision"></a>
 

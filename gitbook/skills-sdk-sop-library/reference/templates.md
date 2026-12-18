@@ -95,6 +95,16 @@ For a Jamie-authored plugin, set `author.name`, `author.email` and `author.url` 
 
 A public OpenAI listing displays the selected verified developer identity. Verify the chosen identity and saved listing fields on the host. [OpenAI listing metadata](https://developers.openai.com/plugins/deploy/submission#listing-metadata).
 
+### Managed plugin template <a href="#managed-plugin-template" id="managed-plugin-template"></a>
+
+Start a new Jamie-owned, SDK-managed plugin from the [template in the SDK repository](https://github.com/jscraik/skills-sdk/tree/main/examples/managed-plugin-template). It already carries the fields that rows 1, 3 and 4 of the [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) check: the Agent Plugins `$schema`, name, version, description, Jamie's author details, the listing fields and per-skill `metadata`. An SDK test keeps those three rows passing on the template.
+
+1. Copy the template to a new plugin root and rename `example-plugin` and `skills/example-skill`. The skill folder name must match its `name` field.
+2. Replace every placeholder description and prompt with text that matches what the skills actually do.
+3. Set the category agreed in the task brief in the listing and in each skill's `metadata`. The template uses `Developer Tools` as an example.
+4. Add the approved artwork at `assets/icon.png`, or change `logo` and `composerIcon` to its actual path. Row 5 fails until approved artwork exists; the template deliberately ships no placeholder image.
+5. Run the full checklist on the new candidate. Passing rows 1, 3 and 4 on the copy says nothing about rows 2 and 5 to 9.
+
 ## Principle application note
 
 Use this only where it clarifies a real decision; it is not a mandatory per-task form or skill schema.
@@ -168,7 +178,7 @@ For a visual or animated output, extend the same candidate-bound check record on
 * **Review:** Assessor role and evidence access; initial findings before builder self-assessment; later response or adjudication.
 * **Lineage and limits:** First-run evidence, corrected candidate and actual rerun; unresolved, omitted and unchecked properties. Distinguish still inspection, sampled geometry and watched real-time motion.
 
-This adapts [StageShow's rehearsal handover](governance.md#2-november-stageshow-review-and-amendment). It requires no separate `REHEARSAL.md`, fixed viewport or new schema. A filmed illustration of another system does not establish that the depicted operation occurred.
+This adapts [StageShow's rehearsal handover](changelog.md#2-november-stageshow-review-and-amendment). It requires no separate `REHEARSAL.md`, fixed viewport or new schema. A filmed illustration of another system does not establish that the depicted operation occurred.
 
 ### Worked record: a narrow edit with limited evidence
 
@@ -242,7 +252,7 @@ Refresh affected statements after a material change to the diff, candidate or su
 
 **Risk and recovery:** Under the fixture's assumptions, the change affects report formatting and introduces no API change or persistent write. Reverting the extraction would restore the previous code layout; recovery has not been tested. The reviewer still needs to confirm the affected callers and the stated assumptions.
 
-This is a selective adaptation of [Matt Pocock's PR skill](https://github.com/mattpocock/skills/blob/4ae2317ddb22b046e26455e4f9c9b3aaaf62212d/skills/engineering/pr/SKILL.md) and its [companion guide](https://github.com/mattpocock/skills/blob/4ae2317ddb22b046e26455e4f9c9b3aaaf62212d/docs/engineering/pr.md), written for this library. The source credits Dex Horthy / Humanlayer for its visual guidance. Attribution, licence and review limits are retained in the [source register](governance.md), under **1 November PR-writing adaptation**.
+This is a selective adaptation of [Matt Pocock's PR skill](https://github.com/mattpocock/skills/blob/4ae2317ddb22b046e26455e4f9c9b3aaaf62212d/skills/engineering/pr/SKILL.md) and its [companion guide](https://github.com/mattpocock/skills/blob/4ae2317ddb22b046e26455e4f9c9b3aaaf62212d/docs/engineering/pr.md), written for this library. The source credits Dex Horthy / Humanlayer for its visual guidance. Attribution, licence and review limits are retained in the [source register](changelog.md), under **1 November PR-writing adaptation**.
 
 ### PR Shepherd evidence from a read-only SDK pilot
 
@@ -282,6 +292,6 @@ See [status and evidence](status-evidence.md) for definitions and [source govern
 
 ## Contract/gate and source-sync records
 
-For a gate, record applies-when, exact owning source/version, required evidence, producing SOP, check implementation/owner, confirmed decision authority, candidate binding, status, failure consequence and permitted exception. Reuse the check record above; do not invent a gate when the source is unresolved. A material automated invariant also needs evidence that its checker detects the prohibited case, accepts legitimate variation and recognises the correction, with consequential error paths and the invoked gate path covered as described in SOP-03. Select relevant examples from the [dated HumanLayer fixture backlog](governance.md#humanlayer-fixture-backlog); they are proposed controls, not additional active scenarios or executed results.
+For a gate, record applies-when, exact owning source/version, required evidence, producing SOP, check implementation/owner, confirmed decision authority, candidate binding, status, failure consequence and permitted exception. Reuse the check record above; do not invent a gate when the source is unresolved. A material automated invariant also needs evidence that its checker detects the prohibited case, accepts legitimate variation and recognises the correction, with consequential error paths and the invoked gate path covered as described in SOP-03. Select relevant examples from the [dated HumanLayer fixture backlog](changelog.md#humanlayer-fixture-backlog); they are proposed controls, not additional active scenarios or executed results.
 
 For synchronisation, record source identity/revision or digest, destination base and saved revision, date, inspected scope, diff summary, reviewer, unresolved drift and verification performed. A checksum establishes identity, not accuracy or authority. Use the [contract register](contracts-gates.md) and [source governance](governance.md).

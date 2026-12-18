@@ -30,13 +30,13 @@ Map checks to the selected task mode and destination before combining their resu
 
 When aggregating required and advisory checks, retain each unsuccessful advisory outcome without treating it as an undeclared required failure. Verify its candidate binding and record integrity. A recorded advisory missing-tool result need not reacquire that missing tool merely to remain an honest unsuccessful record. A passing execution claim still needs its required current inputs, runtime and execution evidence.
 
-Inspect the final decision path after repairs: required refusals and errors must propagate, and later content changes invalidate the affected earlier results. Planned fixtures, AST parsing and source inspection are not executed candidate-code tests. The [voice-merge case](governance.md#id-1-november-voice-merge-review-and-amendment) supplies bounded examples without adding a universal writing ban or scoring threshold.
+Inspect the final decision path after repairs: required refusals and errors must propagate, and later content changes invalidate the affected earlier results. Planned fixtures, AST parsing and source inspection are not executed candidate-code tests. The [voice-merge case](changelog.md#id-1-november-voice-merge-review-and-amendment) supplies bounded examples without adding a universal writing ban or scoring threshold.
 
 ### Dated example: No AI Slop 0.1.3 <a href="#dated-example-no-ai-slop-013" id="dated-example-no-ai-slop-013"></a>
 
 The retained validation report records 33 deterministic assertions per version alongside separate editorial assessment. A deliberately corrupted protected JSON value was rejected, and missing coverage, wrong turn count and non-string responses were rejected as invalid inputs. The mutation is a checker self-test, not a real writing failure. The source's correction-budget instruction remained runtime-unverified because hidden internal passes were not instrumented.
 
-This is supplied historical evidence; no controls were executed for this SOP amendment. See [source identities and limits](governance.md). A future authorised acceptance check should retain real, mutated and legitimate-control outcomes separately and must not promote prose claims into unobserved action evidence.
+This is supplied historical evidence; no controls were executed for this SOP amendment. See [source identities and limits](changelog.md). A future authorised acceptance check should retain real, mutated and legitimate-control outcomes separately and must not promote prose claims into unobserved action evidence.
 
 ### Dated example: Hemingway response-checker boundaries <a href="#dated-example-hemingway-response-checker-boundaries" id="dated-example-hemingway-response-checker-boundaries"></a>
 
@@ -44,7 +44,22 @@ Static review of the package released as Hemmingway 0.2.0 found two concrete che
 
 For an authorised checker revision, use focused invalid, legitimate-neighbour and corrected controls: complete numerical fields versus fractional prefixes, the reduction percentage versus an unrelated percentage, and an actual missing report section versus a source heading or heading-like fenced code. Bind the value to its intended field and establish the complete passage before computing its count. Unsupported or ambiguous extraction leaves dependent checks unassessed; it must not become a clean pass or a claimed semantic-fidelity failure. Do not narrow the skill's valid document scope merely to suit its checker.
 
-State which branch is being checked. A measured-count fixture can require exact values; an honest unavailable-measurement response belongs to its own declared assessment scope. Neither a fallback label nor a test-file count proves that a measurement or behavioural evaluation ran. These examples apply the existing checker controls and do not add a universal gate, threshold or evaluation-pool requirement. The [dated source record](governance.md#id-1-november-hemingway-review-examples) retains the inspected identity and limits.
+State which branch is being checked. A measured-count fixture can require exact values; an honest unavailable-measurement response belongs to its own declared assessment scope. Neither a fallback label nor a test-file count proves that a measurement or behavioural evaluation ran. These examples apply the existing checker controls and do not add a universal gate, threshold or evaluation-pool requirement. The [dated source record](changelog.md#id-1-november-hemingway-review-examples) retains the inspected identity and limits.
+
+### Dated example: StageShow rehearsal result propagation <a href="#dated-example-stageshow-rehearsal-result-propagation" id="dated-example-stageshow-rehearsal-result-propagation"></a>
+
+Static inspection on 2 November 2026 found that StageShow's `film.mjs` can set a failed `--gate` exit status and then overwrite it with the general report's status. When `--gate` is used without `--strict`, capture coverage is complete, no recorded errors remain, and a gate-listed finding is present, the general result returns zero. The console can therefore report a rehearsal failure while the process succeeds. Conversely, no gate-listed findings can produce a rehearsal-pass message even when incomplete coverage makes the general result inconclusive. The written JSON contains the general report, without a separate gate decision. These are source-derived findings, not executed failures; exact sources are in the [dated record](changelog.md#2-november-stageshow-review-and-amendment).
+
+For an authorised repair, select controls that compare the message, structured result, exit status and consuming decision:
+
+| Control              | Required distinction under the selected contract                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Known-invalid        | A prohibited gate finding remains a failure through final reporting.                                          |
+| Legitimate neighbour | Complete acceptable output passes; a permitted advisory alone does not silently become a mandatory rejection. |
+| Incomplete           | Missing or inadequate capture remains inconclusive or blocked for the dependent claim, never a clean pass.    |
+| Corrected input      | The repaired candidate passes the affected check while retaining the original failure and its identity.       |
+
+These proposed controls apply the existing checker rules. They neither certify StageShow nor add a universal visual gate; a stricter flag is not proof that the original gate semantics were repaired.
 
 ## Check progressive disclosure for each skill <a href="#check-progressive-disclosure-for-each-skill" id="check-progressive-disclosure-for-each-skill"></a>
 

@@ -1,0 +1,135 @@
+"""Run the SDK rows of the managed plugin checklist against the template and a known-bad plugin.
+
+The known-bad plugin reproduces manifest-level defects found on 18 December 2026 in a
+private plugin candidate. Only the defect shapes are reproduced; no private content is.
+Rerun this module whenever the SOP checklist or the commands it names change.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from skills_sdk.cli.main import main
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = ROOT / "examples" / "managed-plugin-template"
+REVISION = "1" * 40
+PROFILE = ["--author", "Jamie Scott Craik", "--email", "jscraik@brainwav.io", "--url", "https://jscraik.com"]
+CATEGORY = ["--category", "Developer Tools"]
+
+
+def _validate_plugin(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, dict[str, object]]:
+    arguments = ["validate-plugin", str(root), "--source-revision", REVISION]
+    code = main([*arguments, "--require-version", "--require-description", "--json", "--robot"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _metadata(root: Path, package_format: str, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = main(["check-developer-metadata", str(root), "--format", package_format, *PROFILE, *CATEGORY])
+    captured = capsys.readouterr()
+    return code, captured.out + captured.err
+
+
+def _skill_dirs(root: Path) -> list[Path]:
+    return sorted(path for path in (root / "skills").iterdir() if path.is_dir())
+
+
+def _break_manifest(root: Path) -> dict[str, object]:
+    """Drop the schema, author contact fields and listing website and icons."""
+    manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+    del manifest["$schema"]
+    manifest["author"] = {"name": "Jamie Scott Craik"}
+    interface = manifest["extensions"]["com.openai"]["interface"]
+    for field in ("websiteURL", "logo", "composerIcon"):
+        del interface[field]
+    (root / "plugin.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return interface
+
+
+def _strip_skill_metadata(root: Path) -> None:
+    skill = root / "skills" / "example-skill" / "SKILL.md"
+    text = skill.read_text(encoding="utf-8")
+    start = text.index("metadata:\n")
+    skill.write_text(text[:start] + text[text.index("---\n", start) :], encoding="utf-8")
+
+
+def _add_manual_row_defects(root: Path, interface: dict[str, object]) -> None:
+    """Rows 2 and 8 are manual; keep their defects present so a reviewer can practise on them."""
+    (root / ".codex-plugin").mkdir()
+    (root / ".codex-plugin" / "plugin.json").write_text(json.dumps({"interface": interface}), encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests" / "test_placeholder.py").write_text('"""Maintenance file in the payload."""\n', encoding="utf-8")
+
+
+@pytest.fixture
+def known_bad(tmp_path: Path) -> Path:
+    """Copy the template, then apply the defects the checklist must catch."""
+    root = tmp_path / "known-bad"
+    shutil.copytree(TEMPLATE, root)
+    interface = _break_manifest(root)
+    _strip_skill_metadata(root)
+    _add_manual_row_defects(root, interface)
+    return root
+
+
+def test_template_passes_row_1_manifest_and_layout(capsys: pytest.CaptureFixture[str]) -> None:
+    code, result = _validate_plugin(TEMPLATE, capsys)
+    assert (code, result["status"], result["findings"]) == (0, "pass", [])
+
+
+def test_template_passes_row_3_plugin_metadata(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _metadata(TEMPLATE, "openai-plugin", capsys)[0] == 0
+
+
+def test_template_passes_row_4_skill_metadata(capsys: pytest.CaptureFixture[str]) -> None:
+    skills = _skill_dirs(TEMPLATE)
+    assert skills
+    assert [_metadata(skill, "skill", capsys)[0] for skill in skills] == [0] * len(skills)
+
+
+def test_template_declares_icon_fields_for_row_5() -> None:
+    manifest = json.loads((TEMPLATE / "plugin.json").read_text(encoding="utf-8"))
+    interface = manifest["extensions"]["com.openai"]["interface"]
+    assert {"logo", "composerIcon"} <= set(interface)
+    # The template ships no artwork: row 5 must fail until approved artwork is added.
+    assert not (TEMPLATE / "assets").exists()
+
+
+def test_known_bad_blocks_row_1_on_missing_schema(known_bad: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, result = _validate_plugin(known_bad, capsys)
+    assert code == 2
+    assert result["status"] == "blocked"
+    findings = result["findings"]
+    assert isinstance(findings, list)
+    assert [finding["code"] for finding in findings] == ["plugin_input_invalid"]
+
+
+def test_known_bad_row_3_hides_metadata_gaps_behind_invalid_manifest(
+    known_bad: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, output = _metadata(known_bad, "openai-plugin", capsys)
+    assert code == 2
+    assert "plugin.json: invalid" in output
+
+
+def test_known_bad_row_3_reports_each_missing_field_once_schema_is_fixed(
+    known_bad: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = json.loads((known_bad / "plugin.json").read_text(encoding="utf-8"))
+    manifest = {"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", **manifest}
+    (known_bad / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    code, output = _metadata(known_bad, "openai-plugin", capsys)
+    assert code == 2
+    for field in ("author.email", "author.url", "extensions.com.openai.interface.websiteURL"):
+        assert f"plugin.json {field}: required" in output
+
+
+def test_known_bad_blocks_row_4_on_missing_skill_metadata(known_bad: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, output = _metadata(known_bad / "skills" / "example-skill", "skill", capsys)
+    assert code == 2
+    for field in ("author", "email", "url", "category"):
+        assert f"SKILL.md metadata.{field}: required" in output

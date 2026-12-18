@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "example-plugin",
+  "version": "0.1.0",
+  "description": "Replace with one sentence describing the user outcome this plugin delivers.",
+  "author": {
+    "name": "Jamie Scott Craik",
+    "email": "jscraik@brainwav.io",
+    "url": "https://jscraik.com"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Example Plugin",
+        "shortDescription": "Replace with a short listing description",
+        "longDescription": "Replace with a longer listing description that matches what the skills actually do.",
+        "developerName": "Jamie Scott Craik",
+        "websiteURL": "https://jscraik.com",
+        "category": "Developer Tools",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png",
+        "defaultPrompt": [
+          "Replace with a prompt that selects this plugin's main skill."
+        ]
+      }
+    }
+  }
+}
