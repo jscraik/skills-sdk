@@ -23,3 +23,9 @@ Author personas, named-model preferences and house voice from other skill collec
 **Decided:** 18 December 2026, when the managed plugin checklist gained its known-bad fixture.
 
 Do not commit a private plugin candidate to the SDK repository as a fixture, even when it shows a useful failure. The SDK repository is public and the candidate's licence may not permit redistribution. Reproduce the failure's shape in a synthetic fixture instead, as `tests/test_managed_plugin_checklist.py` does.
+
+## A pattern lint for model-dated prompt text <a href="#pattern-lint-for-model-dated-prompt-text" id="pattern-lint-for-model-dated-prompt-text"></a>
+
+**Decided:** 18 December 2026, when the [target model profile](target-models.md) was added.
+
+A script that counts capitalised pressure words, hedged requirements, reasoning scaffolds, generic verification lines and dated model names was tried on 18 December 2026. Across the 9 skill files of the Review Evals 0.6.1 candidate (5,740 words), it found one hedge. It found nothing in the SDK's own authoring skill or SOPs. A check that finds almost nothing gives a false sense of coverage, while the rules that matter for the target models need judgement or a run on each model. Reopen this if a candidate shows these patterns.
