@@ -1,6 +1,6 @@
 # SOP-10: Version, monitor, deprecate or retire
 
-**Edition:** 0.1 · **Status:** Editorial draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
 

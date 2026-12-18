@@ -1,6 +1,6 @@
 # Reference
 
-**Status:** Editorial/source-reviewed reference material; operational checks not performed. **Revised:** 7 December 2026.
+**Status:** Editorial/source-reviewed reference material; operational checks not performed. **Revised:** 18 December 2026.
 
 Use this directory to answer a specific question while following a procedure. These references are not a reading checklist for every task.
 

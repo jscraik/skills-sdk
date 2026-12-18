@@ -1,6 +1,6 @@
 # Evaluation and recovery details
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 7 December 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 7 December 2026 · **Revised:** 18 December 2026
 
 **Form:** Reference
 

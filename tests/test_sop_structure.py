@@ -13,7 +13,7 @@ SOPS = sorted(
     path for folder in ("author", "evaluate") for path in (LIBRARY / folder).glob("*.md") if path.name != "README.md"
 )
 # A numbered step with its continuation: indented lines, and blank lines that precede an indented line.
-STEP = re.compile(r"^(\d+)\. \*\*([^*]+)\*\*(.*(?:\n(?:[ \t]+\S.*|[ \t]*(?=\n[ \t]+\S)))*)", re.M)
+STEP = re.compile(r"^(\d+)\. \*\*(.+?)\*\*(.*(?:\n(?:[ \t]+\S.*|[ \t]*(?=\n[ \t]+\S)))*)", re.M)
 DATED_EXAMPLE_LIMIT = 60
 
 
@@ -24,7 +24,10 @@ def _section(text: str, heading: str) -> str:
 
 
 def _steps(section: str) -> list[tuple[str, str]]:
-    return [(match.group(2), match.group(3)) for match in STEP.finditer(section)]
+    steps = [(match.group(2), match.group(3)) for match in STEP.finditer(section)]
+    numbered = re.findall(r"^\d+\. ", section, re.M)
+    assert len(steps) == len(numbered), "a numbered step does not start with a bold label"
+    return steps
 
 
 def _ends_in_result(body: str) -> bool:
@@ -44,6 +47,12 @@ def test_step_parser_reads_continuation_lines() -> None:
     steps = _steps(section)
     assert [label for label, _ in steps] == ["Run.", "Check."]
     assert [_ends_in_result(body) for _, body in steps] == [True, False]
+
+
+def test_step_parser_keeps_asterisks_and_rejects_unlabelled_steps() -> None:
+    assert [label for label, _ in _steps("1. **Check `*.json`.** **Result:** ok.\n")] == ["Check `*.json`."]
+    with pytest.raises(AssertionError):
+        _steps("1. Unlabelled step.\n")
 
 
 def test_every_sop_is_checked() -> None:

@@ -1,6 +1,6 @@
 # SOP-02: Review or update a plugin
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 13 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
 

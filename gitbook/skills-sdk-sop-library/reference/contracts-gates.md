@@ -1,6 +1,6 @@
 # Contracts and release-gate register
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 11 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 18 December 2026
 
 **Form:** Reference
 

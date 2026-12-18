@@ -76,7 +76,11 @@ def _skill_dirs(root: Path) -> list[Path]:
 
 
 def _descend(directories: list[str]) -> list[str]:
-    """Skip version control and folders already reported, so each match is reported once."""
+    """Skip folders already reported, so each match is reported once.
+
+    `.git` is skipped, not reported: a candidate is checked as a source checkout bound to a revision,
+    where `.git` is expected. What actually ships is covered by the row 8 archive closure checks.
+    """
     return [name for name in directories if name not in MAINTENANCE_NAMES and name != ".git"]
 
 
@@ -95,16 +99,33 @@ def maintenance_files(root: Path) -> list[Finding]:
     return [Finding(8, "maintenance_file_in_payload", entry.relative_to(root).as_posix()) for entry in found]
 
 
+def _has_text(path: Path) -> bool:
+    """A licence file counts only when it has readable, non-blank content."""
+    try:
+        return path.is_file() and bool(path.read_text(encoding="utf-8").strip())
+    except READ_ERRORS:
+        return False
+
+
 def missing_licence(root: Path, manifest: dict[str, object]) -> list[Finding]:
     """Row 9: a distribution needs a licence before anyone can decide whether it permits the route."""
     declared = manifest.get("license")
-    if (isinstance(declared, str) and declared.strip()) or any((root / name).is_file() for name in LICENCE_FILES):
+    if (isinstance(declared, str) and declared.strip()) or any(_has_text(root / name) for name in LICENCE_FILES):
         return []
     return [Finding(9, "licence_missing", "plugin.json")]
 
 
+class SkillFrontmatterError(ValueError):
+    """SKILL.md has no closed, parseable frontmatter block."""
+
+
 def _user_invoked(skill: Path) -> bool:
-    frontmatter, _, _ = read_frontmatter((skill / "SKILL.md").read_text(encoding="utf-8"))
+    try:
+        frontmatter, _, closed = read_frontmatter((skill / "SKILL.md").read_text(encoding="utf-8"))
+    except READ_ERRORS as error:
+        raise SkillFrontmatterError("SKILL.md frontmatter cannot be read") from error
+    if not closed:
+        raise SkillFrontmatterError("SKILL.md frontmatter is not closed")
     return frontmatter.get("disable-model-invocation") is True
 
 
@@ -129,8 +150,10 @@ def _invocation_finding(root: Path, skill: Path) -> Finding | None:
     location = skill.relative_to(root).as_posix()
     try:
         disagree = _implicit_allowed(skill) == _user_invoked(skill)
+    except SkillFrontmatterError:
+        return Finding(10, "skill_frontmatter_invalid", f"{location}/SKILL.md")
     except READ_ERRORS:
-        return Finding(10, "invocation_settings_invalid", location)
+        return Finding(10, "invocation_settings_invalid", f"{location}/agents/openai.yaml")
     return Finding(10, "invocation_settings_disagree", location) if disagree else None
 
 

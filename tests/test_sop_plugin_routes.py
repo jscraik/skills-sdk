@@ -14,11 +14,10 @@ SOP_LIBRARY = ROOT / "gitbook" / "skills-sdk-sop-library"
 # Historical records mention commands without routing readers to them.
 HISTORY_PAGES = {SOP_LIBRARY / "reference" / "governance.md", SOP_LIBRARY / "reference" / "changelog.md"}
 # A command invocation is a verb route naming a plugin, at the start of a code line or after `skills-sdk`,
-# so wrapped forms such as `mise exec -- uv run --frozen skills-sdk validate-plugin` count too.
-PLUGIN_INVOCATION = re.compile(
-    r"(?:^\s*|\bskills-sdk\s+)((?:validate|check|normalize|prepare|build|install|publish)-[a-z-]*plugin[a-z-]*)(?![\w-])",
-    re.M,
-)
+# so wrapped forms such as `mise exec -- uv run --frozen skills-sdk validate-plugin` count too. A route
+# that appears mid-span without `skills-sdk` before it, as in `ROOT && validate-plugin`, is not checked.
+VERB_ROUTE = r"(?:validate|check|normalize|prepare|build|install|publish)-[a-z-]*plugin[a-z-]*|check-developer-[a-z-]+"
+PLUGIN_INVOCATION = re.compile(rf"(?:^\s*|\bskills-sdk\s+)({VERB_ROUTE})(?![\w-])", re.M)
 FENCED_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.M | re.S)
 
 
@@ -73,3 +72,4 @@ def test_wrapped_and_fenced_commands_are_checked() -> None:
     fenced = "```bash\nmise exec -- uv run --frozen skills-sdk publish-plugin \\\n  ROOT\n```\n"
     page = f"Run `check-plugin-quality ROOT`.\n\n{fenced}"
     assert _named_commands(page) == {"check-plugin-quality", "publish-plugin"}
+    assert _named_commands("`check-developer-metadata-foo ROOT`") == {"check-developer-metadata-foo"}

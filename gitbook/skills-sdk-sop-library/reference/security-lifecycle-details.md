@@ -2,7 +2,7 @@
 
 **Form:** Reference
 
-**Status:** Editorial/source-reviewed reference; operational checks not performed. **Revised:** 11 December 2026.
+**Status:** Editorial/source-reviewed reference; operational checks not performed. **Revised:** 18 December 2026.
 
 Open the relevant section from [SOP-04](../author/review-risks.md) or [SOP-10](../evaluate/manage-lifecycle.md) before its dependent action. These sections retain the existing requirements, exceptions, source qualifications and dated examples.
 
