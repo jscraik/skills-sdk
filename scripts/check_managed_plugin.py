@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yaml
@@ -125,7 +125,7 @@ def check(root: Path) -> list[Finding]:
 
 def _report(findings: list[Finding], as_json: bool) -> None:
     if as_json:
-        print(json.dumps([finding.__dict__ for finding in findings], indent=2))
+        print(json.dumps([asdict(finding) for finding in findings], indent=2))
         return
     for finding in findings:
         print(f"row {finding.row}: {finding.code}: {finding.path}")

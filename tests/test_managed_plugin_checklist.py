@@ -175,3 +175,8 @@ def test_row_10_requires_matching_invocation_settings(
     (skill / "agents").mkdir()
     (skill / "agents" / "openai.yaml").write_text(f"policy:\n  allow_implicit_invocation: {str(implicit).lower()}\n")
     assert [code for _, code, _ in _hygiene(root)] == ["invocation_settings_disagree"] * expected
+
+
+def test_hygiene_check_reports_json(capsys: pytest.CaptureFixture[str]) -> None:
+    assert check_managed_plugin.main([str(TEMPLATE), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out) == [{"row": 9, "code": "licence_missing", "path": "plugin.json"}]
