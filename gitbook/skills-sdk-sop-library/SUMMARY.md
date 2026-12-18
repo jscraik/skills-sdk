@@ -24,6 +24,7 @@
   * [Templates and check records](reference/templates.md)
   * [Source, change and private-distribution governance](reference/governance.md)
   * [SOP library changelog and evidence record](reference/changelog.md)
+  * [Out-of-scope decisions](reference/out-of-scope.md)
   * [Optional: Create transcript-grounded skills](reference/transcript-skills.md)
   * [Principles and requirements reference](reference/active-rules.md)
   * [Owners and decision authority](reference/decision-authority.md)

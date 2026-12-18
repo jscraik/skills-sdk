@@ -22,6 +22,23 @@ This reader edition explains the operating procedures. Use the SDK contracts for
 
 Changing these files does not alter the GitBook site, its access settings or any sync integration. Treat site publication and changes to the source of truth as separate decisions.
 
+### Admit a change only for an observed failure <a href="#admit-a-change-only-for-an-observed-failure" id="admit-a-change-only-for-an-observed-failure"></a>
+
+Add or strengthen SOP guidance only when it answers an observed failure: a real candidate, session or check where following the current SOPs produced a wrong or missing result. Record what ran, what the SOPs led to and what should have happened. A comparison with other skill collections, or "it would be better if", suggests where to look; it does not by itself justify new text, because every added line must be read and kept current. Corrections, removals and clarity edits that keep meaning need no observed failure.
+
+Before adding the change, check the [out-of-scope record](out-of-scope.md). An idea already rejected there needs new evidence, not a new argument.
+
+### Fix the failure at the strongest level <a href="#fix-the-failure-at-the-strongest-level" id="fix-the-failure-at-the-strongest-level"></a>
+
+This applies R33 ("fix it in structure"). Choose the first level that works, because a rule nobody enforces is skipped without any failure:
+
+1. Make the mistake impossible, for example with a template that already carries the required fields.
+2. Block it with an SDK command, schema or CI check whose message names the fix.
+3. Catch it with a test, such as a known-bad fixture the check must reject.
+4. Write it as SOP guidance. Use this only for judgement no check can make, and say in the change record why no check works.
+
+When a change adds guidance at level 4, list it as unenforced in the change record. The [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) shows which of its rows are enforced by a command or script and which remain judgement.
+
 ### Final text, assets and historical meaning <a href="#final-text-assets-and-historical-meaning" id="final-text-assets-and-historical-meaning"></a>
 
 Identify the canonical reader route before adding guidance; revise or link existing material where it already owns the answer. Keep current guidance, normative contracts, accepted historical records and proposed decisions distinct. A newer implementation does not silently supersede a recorded decision. Preserve dates and source qualifications; record material unresolved contract/implementation differences.

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import check_managed_plugin
 from skills_sdk.cli.main import main
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,3 +134,44 @@ def test_known_bad_blocks_row_4_on_missing_skill_metadata(known_bad: Path, capsy
     assert code == 2
     for field in ("author", "email", "url", "category"):
         assert f"SKILL.md metadata.{field}: required" in output
+
+
+def _hygiene(root: Path) -> list[tuple[int, str, str]]:
+    return [(finding.row, finding.code, finding.path) for finding in check_managed_plugin.check(root)]
+
+
+def test_template_fails_only_row_9_until_a_licence_is_chosen() -> None:
+    assert _hygiene(TEMPLATE) == [(9, "licence_missing", "plugin.json")]
+
+
+def test_known_bad_reports_duplicate_listing_and_maintenance_payload(known_bad: Path) -> None:
+    assert _hygiene(known_bad) == [
+        (2, "duplicate_listing_manifest", ".codex-plugin/plugin.json"),
+        (8, "maintenance_file_in_payload", "tests"),
+        (9, "licence_missing", "plugin.json"),
+    ]
+
+
+def test_licence_file_clears_row_9(tmp_path: Path) -> None:
+    root = tmp_path / "licensed"
+    shutil.copytree(TEMPLATE, root)
+    (root / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+    assert _hygiene(root) == []
+
+
+@pytest.mark.parametrize(
+    ("user_invoked", "implicit", "expected"), [(False, False, 1), (True, True, 1), (True, False, 0)]
+)
+def test_row_10_requires_matching_invocation_settings(
+    tmp_path: Path, user_invoked: bool, implicit: bool, expected: int
+) -> None:
+    root = tmp_path / "invocation"
+    shutil.copytree(TEMPLATE, root)
+    (root / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+    skill = root / "skills" / "example-skill"
+    if user_invoked:
+        text = (skill / "SKILL.md").read_text(encoding="utf-8")
+        (skill / "SKILL.md").write_text(text.replace("metadata:", "disable-model-invocation: true\nmetadata:", 1))
+    (skill / "agents").mkdir()
+    (skill / "agents" / "openai.yaml").write_text(f"policy:\n  allow_implicit_invocation: {str(implicit).lower()}\n")
+    assert [code for _, code, _ in _hygiene(root)] == ["invocation_settings_disagree"] * expected
