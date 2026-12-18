@@ -1,5 +1,7 @@
 # Validator and package checks
 
+**Form:** Reference
+
 **Status:** Editorial/source-reviewed reference · **Revised:** 11 December 2026
 
 Use the section linked from [SOP-03](../author/check-package.md) for the check being performed. These sections retain the operative detail and dated evidence moved from that procedure; their scope and execution conditions still apply.

@@ -16,6 +16,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 6. **Read back the destination and export.** A readback of the destination, with access and privacy recorded separately from staging and runtime.
 7. **Close or hand off.** A closing record that names what was published and what was not verified.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The archive digest in the record matches the artefact that was published.
+* A readback of the destination exists for every publish.
+* Nothing in the closing record claims installation or runtime success.
+
 ## Purpose and scope
 
 Prepare the exact complete-plugin artefact and, only with separate explicit authority and supported capability, publish it to the intended destination. Preparation alone grants no publication authority.

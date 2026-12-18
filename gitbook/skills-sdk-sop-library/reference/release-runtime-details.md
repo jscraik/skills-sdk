@@ -1,5 +1,7 @@
 # Release and runtime checks
 
+**Form:** Reference
+
 **Status:** Editorial/source-reviewed reference · **Revised:** 12 December 2026
 
 Use the relevant section from [SOP-07](../evaluate/stage-release.md) or [SOP-08](../evaluate/verify-runtime.md). These sections retain the operative detail and historical evidence moved from those procedures. Follow the selected destination and host contracts; a linked branch does not select a new destination or grant authority.

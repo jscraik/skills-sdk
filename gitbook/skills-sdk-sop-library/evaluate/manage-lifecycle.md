@@ -16,6 +16,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 6. **Retire only under explicit authority.** A retirement record naming its authority, or the action recorded as blocked.
 7. **Read back and hand off.** A handoff record listing outcomes and unknowns.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* Every version change has a changelog entry bound to a revision.
+* Each review plan has an owner and a date.
+* No retirement happened without a recorded authority.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Maintain traceable plugin changes and plan a supported recovery or end of life. This procedure provides decision and evidence steps, not guessed commands, automatic release permission or a universal versioning scheme.

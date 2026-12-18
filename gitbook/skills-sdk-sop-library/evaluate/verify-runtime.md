@@ -15,6 +15,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 5. **Check delivered guidance and behaviour only within authority.** Delivery and behaviour recorded as separate observations.
 6. **Close against the requested outcome.** A result stated for the requested outcome on this host only.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The record names the host, its version and the candidate revision it observed.
+* Discovery, invocation, delivery and behaviour each have their own observation.
+* The conclusion names one host and does not claim portability.
+
 ## Purpose and scope
 
 Check a specific release on its intended host. Distinguish installation, discovery, activation, instruction delivery and relevant behaviour.

@@ -15,6 +15,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 5. **Use the cloud branch only where required and authorised.** A cloud comparison from the frozen local baseline, or a recorded reason it was not needed.
 6. **Close with bounded claims.** A report giving denominators, variability, costs, regressions and omissions, bound to exact versions.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* Both sides of the comparison have recorded digests and settings.
+* Rejected, inconclusive and unchanged outcomes appear in the report alongside the winners.
+* The report gives denominators and costs, not only a headline score.
+
 ## Purpose and scope
 
 Run the authorised comparison prepared in SOP-05, using matched observations and its applicable prerequisites. This route does not make comparative or cloud evaluation mandatory for every plugin. Carry valid authority forward within scope; planning completion alone does not require another approval.

@@ -15,6 +15,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 5. **Specify execution prerequisites.** Authority, isolation, settings, budget and required evidence each recorded as met, blocked or not run.
 6. **Review coverage and scope.** A go or no-go for SOP-06, with the reason for any blocker.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The decision rule is dated before any result exists.
+* Every case is labelled, and held-out cases are stored where the run cannot see them.
+* Someone else could run the plan without asking what counts as success.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Prepare a bounded plan for the decision and evidence you need. Ordinary task acceptance does not by itself require a managed comparison. Use SOP-06 when the authorised plan calls for that comparison; applicable gates still govern. Carry valid task authority forward without expanding it or requesting it again.

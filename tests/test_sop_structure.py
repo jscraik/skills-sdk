@@ -63,3 +63,25 @@ def test_every_r_rule_has_a_name() -> None:
     rows = re.findall(r"^\| (R\d+)\s*\| ([^|]*)\|", register, re.M)
     assert len(rows) == 40
     assert [rule for rule, name in rows if not name.strip() or name.strip().startswith("Active")] == []
+
+
+@pytest.mark.parametrize("page", SOPS, ids=_ids(SOPS))
+def test_every_sop_says_how_to_tell_it_is_working(page: Path) -> None:
+    bullets = [
+        line
+        for line in _section(page.read_text(encoding="utf-8"), "It's working if").splitlines()
+        if line.startswith("* ")
+    ]
+    assert len(bullets) >= 2
+
+
+def test_every_page_declares_one_document_type() -> None:
+    pages = sorted(path for path in LIBRARY.rglob("*.md") if path.name not in {"README.md", "SUMMARY.md"})
+    forms = {
+        path.relative_to(LIBRARY).as_posix(): re.findall(
+            r"^\*\*Form:\*\* (.+)$", path.read_text(encoding="utf-8"), re.M
+        )
+        for path in pages
+    }
+    allowed = {"Tutorial", "How-to", "Reference", "Explanation"}
+    assert {page: found for page, found in forms.items() if len(found) != 1 or found[0] not in allowed} == {}

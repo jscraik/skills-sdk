@@ -1,5 +1,7 @@
 # Run your first SDK validation
 
+**Form:** Tutorial
+
 Run a structural check on the SDK’s sample skill and read the result. You’ll need Git, `mise` and an SDK checkout. The SDK reads the tracked `synthetic-skill` fixture without running it.
 
 Before installing tools or running the check, confirm that the task authorises those actions in this environment. Follow the [safe-execution guidance](../reference/status-evidence.md).

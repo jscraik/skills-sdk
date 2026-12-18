@@ -1,5 +1,7 @@
 # Check your skill or plugin
 
+**Form:** How-to
+
 Check the structure of a skill or a portable plugin before handing it off. If your release policy specifies developer details, run the developer metadata check after the structural check.
 
 ## Check the package structure

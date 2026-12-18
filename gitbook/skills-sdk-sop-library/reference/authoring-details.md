@@ -1,5 +1,7 @@
 # Authoring details and examples
 
+**Form:** Reference
+
 **Status:** Retained guidance and examples; no new operational checks · **Revised:** 11 December 2026
 
 Open the section relevant to the task routed from SOP-01, SOP-02 or SOP-02a. These sections retain their original operative wording and historical evidence limits; the dated Transcript to Skill heading has an explicit link anchor. Moving them here does not add a required stage or change execution, installation or release authority.

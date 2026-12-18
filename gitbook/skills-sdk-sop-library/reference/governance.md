@@ -2,7 +2,7 @@
 
 **Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
-**Form:** How-to and maintenance reference
+**Form:** How-to
 
 This reader edition explains the operating procedures. Use the SDK contracts for executable behaviour and the relevant host documentation for installation and display.
 

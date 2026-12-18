@@ -16,6 +16,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 6. **Check delivery when the task authorises it.** Delivery recorded for each stage, or not run with the reason.
 7. **Review meaning separately.** Semantic findings recorded apart from structural results.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* Every recorded result has a command, an exit code and the candidate revision beside it.
+* Known defects, such as a missing `$schema` or an absent icon, block before anyone calls the plugin ready.
+* No finding on the not-a-finding list appears in the report.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Establish exactly which package, reference, disclosure and delivery checks are supported and completed. Keep structure, disclosure design, whole-plugin acceptance and observed host delivery separate.
@@ -69,6 +77,31 @@ Each result below proves only what [What a check proves](../start/concepts.md#wh
 6. **Review meaning separately.** Compare the candidate with its sources and intended output. Descriptions, UI metadata, instructions, references and operator guidance must agree, and claimed authorship must match the source and evidence. A structural pass cannot catch a wrong instruction. **Result:** semantic findings recorded apart from structural results, each with its location.
 
 When instructions come from several sources, compare the authorised, observable combination of entry point, selected references, project guidance, tool descriptions and injected reminders. Check for conflicting directions, misleading tool contracts and missing conditions. Record unavailable layers. A source inventory alone cannot establish what the host delivered. Use the [runtime checks](../reference/release-runtime-details.md#trace-a-runtime-decision) for claims about execution.
+
+## Blocking findings <a href="#blocking-findings" id="blocking-findings"></a>
+
+For a Jamie-owned, SDK-managed plugin, each of these blocks acceptance on sight. Record it with its location and stop the dependent claim:
+
+1. `validate-plugin` does not exit `0` on the candidate.
+2. Required developer metadata is missing or does not match the recorded profile and category.
+3. The icon is missing, unapproved, or its manifest reference does not resolve to a packaged file.
+4. A path in the package or archive leaves the package root.
+5. A check is recorded as passed without its command, exit code and candidate revision.
+6. Evidence from another revision is counted for this candidate.
+
+Everything else is a finding to weigh, not an automatic block.
+
+## Not a finding <a href="#not-a-finding" id="not-a-finding"></a>
+
+Check each finding against this list before you record it. A false finding teaches authors to ignore real ones.
+
+* A third-party plugin without SDK-style artwork. Preserve its upstream branding instead.
+* A skill whose headings or body shape differ from another skill's. The SDK has no universal body template.
+* Length alone. Report a concrete disclosure problem instead, under the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill).
+* A portable-only manifest with no category. That format has no category field.
+* A field the selected contract does not require.
+* A host-provided tool that is not bundled.
+* An advisory warning. Record it as advisory; it does not block.
 
 ## Plugin icon acceptance <a href="#plugin-icon-acceptance" id="plugin-icon-acceptance"></a>
 

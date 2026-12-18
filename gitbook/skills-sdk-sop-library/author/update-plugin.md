@@ -15,6 +15,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 5. **Rebind and recheck.** Every check that applied to the baseline either rerun on the new revision or marked stale.
 6. **Read back and close.** The saved change read back and recorded as saved, not as released or installed.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* You can name the baseline revision the change was compared against.
+* Every check from before the change is either rerun or marked stale.
+* The saved change is described as saved, never as released or installed.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Review an existing plugin or make the specifically requested change at its owning source. A review request produces findings without silently editing the package.

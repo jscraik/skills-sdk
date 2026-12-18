@@ -16,6 +16,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 6. **Review the actual draft.** Every finding names a location, and every check is recorded as pass, fail, blocked or not run.
 7. **Return the draft and gaps.** The draft and a list of the checks still to run, handed back together.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The draft's description names a near miss, and the skill stays quiet when that near miss is asked.
+* Someone else can read the brief and say which requests the skill should take.
+* The returned draft comes with a list of checks still to run, not a claim that it is finished.
+
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
 Produce a reviewable skill draft for one recognisable job. This route ends before installation, publication, external execution or behavioural evaluation.

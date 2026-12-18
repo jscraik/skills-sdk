@@ -16,6 +16,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 6. **Record the version and changes.** A candidate revision, change summary and capability-to-file map.
 7. **Hand off to the checks.** A checklist status, with rows not yet run listed.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* `validate-plugin` passes on the first scaffold, because it came from the template.
+* Every advertised skill maps to a file you can open.
+* The hand-off carries a checklist status, usually Draft, with the rows still to run listed.
+
 ## Purpose and scope
 
 Create a reviewable plugin candidate from an authorised capability brief. This fills the route between skill drafting and complete-plugin checks. It does not authorise installation, evaluation, private distribution or public release.

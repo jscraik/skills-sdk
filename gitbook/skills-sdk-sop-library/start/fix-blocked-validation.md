@@ -1,5 +1,7 @@
 # Fix a blocked SDK validation
 
+**Form:** How-to
+
 If a validation command exits `2`, read stdout and stderr to see what needs correcting. If you need to set up the SDK or try the check on a sample, follow [Run your first SDK validation](first-validation.md).
 
 ## Identify what blocked

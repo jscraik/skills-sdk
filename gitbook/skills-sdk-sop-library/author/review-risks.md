@@ -16,6 +16,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 6. **Inspect saved output and effective access.** Local review and destination access recorded with separate statuses.
 7. **Record the decision.** A decision record naming the candidate, each risk status and anything still blocked.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* No candidate code ran before an isolation decision was recorded.
+* Privacy and rights each have their own recorded decision.
+* The final record names what is still blocked, not only what passed.
+
 ## Purpose and scope
 
 Identify risks relevant to an intended execution or distribution decision. This procedure is scoped review guidance; it neither supplies a scanner nor certifies comprehensive security.
@@ -35,6 +43,23 @@ Have the exact candidate, intended action/audience, provenance and any baseline 
 7. **Record the decision.** State acceptable scoped findings, required remediation and blocked dependent actions. **Result:** a decision record naming the candidate, each risk status and anything still blocked.
 
 Before simplifying a prompt or execution loop, identify each permission, privacy, safety and independent assessment control and where it takes effect. Preserve its enforcement at the decision it protects. A cheaper run or a model's usual behaviour cannot replace a required control. Do not collect additional logs or private content merely to support an audit.
+
+## Blocking findings <a href="#blocking-findings" id="blocking-findings"></a>
+
+Each of these blocks distribution or execution on sight. Record it with its location:
+
+1. A secret, credential or private personal detail is present in the distribution.
+2. Candidate code was run, or is about to run, without recorded authority and isolation.
+3. The distribution has no recorded rights decision for its route.
+4. Required content could not be inspected but is recorded as clean.
+5. An approval is applied to a different action or different content from the one approved.
+
+## Not a finding <a href="#not-a-finding" id="not-a-finding"></a>
+
+* A declared capability used exactly as declared.
+* A third-party licence that permits the named route. Record the decision; do not flag it.
+* No match from a signature scanner. It is not a finding, and it is not clearance either.
+* A dependency on a tool the host provides.
 
 ## Original evidence and recipient-facing views
 

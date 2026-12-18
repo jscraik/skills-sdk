@@ -15,6 +15,14 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 5. **Repair the owning defect when authorised.** A new candidate revision, with dependent evidence marked stale.
 6. **Recheck affected claims and close.** Each affected claim rechecked or marked stale, with the next evidence needed named.
 
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The failing stage is named before any fix is written.
+* Untested causes stay labelled as hypotheses in the record.
+* A recovery claim covers only what the repair was rechecked against.
+
 ## Purpose and scope
 
 Locate the observed failure before changing instructions, permissions or tooling. Use static investigation and proportionate verification within the authorised task; apply the execution prerequisites to checks that need them.
