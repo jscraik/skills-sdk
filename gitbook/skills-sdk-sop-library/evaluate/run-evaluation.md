@@ -12,7 +12,7 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 2. **Verify bindings and settings.** Digests, model identity, configuration, tool versions and run time recorded for both sides.
 3. **Run the authorised local comparison.** Outputs, errors, costs and regressions recorded for every matched case.
 4. **Decide from declared criteria.** A decision against the declared rule, with raw judgements and every outcome kept.
-5. **Use the cloud branch only where required and authorised.** A cloud comparison from the frozen local baseline, or a recorded reason it was not needed.
+5. **Use the cloud branch only where required and authorised.** A cloud comparison from the frozen local baseline; a recorded reason it was not needed; or, when it is required but not authorised, the comparison recorded as blocked with the missing authority.
 6. **Close with bounded claims.** A report giving denominators, variability, costs, regressions and omissions, bound to exact versions.
 
 ## It's working if <a href="#its-working-if" id="its-working-if"></a>
@@ -37,7 +37,7 @@ Have an approved comparison plan, frozen variants, calibrated judging evidence, 
 2. **Verify bindings and settings.** Record candidate/baseline digests, model identity, configuration, tools, versions and time. Bind fixtures, criteria, required references and checker inputs. Include relevant staged, unstaged and untracked changes in the existing record; do not claim controls the adapter cannot apply. **Result:** digests, model identity, configuration, tool versions and run time recorded for both sides.
 3. **Run the authorised local comparison.** Use the verified owning route with matched cases and same-model controls. Record outputs, errors, costs and regressions. Controlled/offline proof remains distinct from live lift. **Result:** outputs, errors, costs and regressions recorded for every matched case.
 4. **Decide from declared criteria.** Preserve raw judgements and adjudications, including unchanged, rejected, inconclusive and not-selected outcomes. A low score does not automatically require rewriting. **Result:** a decision against the declared rule, with raw judgements and every outcome kept.
-5. **Use the cloud branch only where required and authorised.** Take the qualifying frozen local selection as baseline with same-cloud-model controls. Preserve supported, origin-verified provider-managed exemptions. Comparing local and cloud scores does not measure skill lift. **Result:** a cloud comparison from the frozen local baseline, or a recorded reason it was not needed.
+5. **Use the cloud branch only where required and authorised.** Take the qualifying frozen local selection as baseline with same-cloud-model controls. Preserve supported, origin-verified provider-managed exemptions. Comparing local and cloud scores does not measure skill lift. **Result:** a cloud comparison from the frozen local baseline; a recorded reason it was not needed; or, when it is required but not authorised, the comparison recorded as blocked with the missing authority.
 6. **Close with bounded claims.** Report denominators, variability, costs, regressions, omissions and plausible alternative explanations. Bind the selection or uncertainty to the exact versions. **Result:** a report giving denominators, variability, costs, regressions and omissions, bound to exact versions.
 
 ## Record the planned measurement boundaries

@@ -56,7 +56,7 @@ Each of these blocks distribution or execution on sight. Record it with its loca
 
 ## Not a finding <a href="#not-a-finding" id="not-a-finding"></a>
 
-* A declared capability used exactly as declared.
+* A declared capability used exactly as declared, as a consistency question only. Whether that use is authorised, safe and private is still assessed under this SOP.
 * A third-party licence that permits the named route. Record the decision; do not flag it.
 * No match from a signature scanner. It is not a finding, and it is not clearance either.
 * A dependency on a tool the host provides.

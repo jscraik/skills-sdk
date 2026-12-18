@@ -41,7 +41,7 @@ This applies R33 ("fix it in structure"). Choose the first level that works, bec
 
 Write each procedure step as a command the reader can carry out, because a qualifier such as "where applicable" gives an agent nothing to act on. Give each requirement that is not self-evident one reason, so the reader can handle a case the text does not cover. State the limits of a result once, in [What a check proves](../start/concepts.md#what-a-check-proves), and link to it instead of repeating them at each step. End every step with a **Result** someone can check: a recorded value, a file, an exit code or a named status, not a quality such as "bounded evidence". Put dated examples on reference or changelog pages, not in how-to pages.
 
-The SDK test `tests/test_sop_structure.py` enforces the mechanical part: every procedure step ends in a **Result**, each at-a-glance list matches its procedure, how-to pages carry no long dated examples, and every R rule has a name. Positive wording, reasons and plain style stay with the reviewer.
+The SDK test `tests/test_sop_structure.py` enforces the mechanical part: every procedure step ends in a **Result**, each at-a-glance list matches its procedure, no section headed "Dated example" on a how-to page runs long (dated examples in ordinary prose or under other headings are left to the reviewer), and every R rule has a name. Positive wording, reasons and plain style stay with the reviewer.
 
 When a change adds guidance at level 4, list it as unenforced in the change record. The [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) shows which of its rows are enforced by a command or script and which remain judgement.
 
