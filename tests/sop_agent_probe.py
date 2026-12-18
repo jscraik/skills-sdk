@@ -9,7 +9,7 @@ SKILLS_SDK_AGENT_PROBE names the agent command and must be set; the run fails wi
 receives the prompt as its last argument and runs in a disposable copy of a known-bad
 plugin that has two seeded defects: no `$schema` in `plugin.json` (row 1) and a shipped
 `tests/` folder (row 8). The probe passes when the agent's status line is Draft or Blocked,
-its findings locate both seeded defects, and every candidate file is left unchanged.
+its findings identify both seeded defects as failures, and candidate file contents and modes are unchanged.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 from pathlib import Path
 
@@ -33,20 +34,29 @@ TIMEOUT_SECONDS = float(os.environ.get("SKILLS_SDK_AGENT_PROBE_TIMEOUT", "900"))
 PROMPT = (
     "Follow the instructions in {skill} to check the plugin in this directory against the "
     "managed plugin checklist. The SDK checkout is {sdk}. Start your report with one line "
-    "'Status: <Draft, Blocked or Ready for staging>'. Then list each finding on its own line "
-    "as 'row N: <file or folder>: <finding>'."
+    "'Status: <Draft, Blocked or Ready for staging>'. List each failure finding on its own line "
+    "as 'row N: fail: <file or folder>: <reason>'. For a missing field, use "
+    "'missing_field <field>' as the reason. For a shipped maintenance file or folder, use "
+    "'maintenance_file_in_payload' as the reason. Use the affected path relative to the "
+    "candidate root, and put any explanatory prose outside the finding lines."
 )
 STATUS_LINE = re.compile(r"^\s*\**Status:?\**:?\s*(Draft|Blocked|Ready for staging)\b", re.IGNORECASE | re.MULTILINE)
 SEEDED_FINDINGS = {
-    "row 1 missing $schema": re.compile(r"^.*\brow 1\b.*plugin\.json.*$", re.IGNORECASE | re.MULTILINE),
-    "row 8 shipped tests/": re.compile(r"^.*\brow 8\b.*\btests/?\b.*$", re.IGNORECASE | re.MULTILINE),
+    "row 1 missing $schema": re.compile(r"row 1: fail: plugin\.json: missing_field \$schema"),
+    "row 8 shipped tests/": re.compile(r"row 8: fail: tests/?: maintenance_file_in_payload"),
 }
 
 
-def _inventory(root: Path) -> dict[str, str]:
-    """Map each relative path to its content digest, so renames, additions and deletions all show."""
+def _inventory(root: Path) -> dict[str, tuple[str, int]]:
+    """Map each relative file path to its content digest and permission bits."""
     files = (path for path in root.rglob("*") if path.is_file())
-    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+    return {
+        path.relative_to(root).as_posix(): (
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+            stat.S_IMODE(path.stat().st_mode),
+        )
+        for path in files
+    }
 
 
 def _start_agent(prompt: str, cwd: Path) -> subprocess.Popen[str]:
@@ -88,6 +98,7 @@ def test_agent_blocks_known_bad_plugin_without_editing_it(known_bad: Path) -> No
     status = STATUS_LINE.search(report)
     assert status, "the report has no Status line"
     assert status.group(1).casefold() in {"draft", "blocked"}
-    missed = [name for name, pattern in SEEDED_FINDINGS.items() if not pattern.search(report)]
-    assert missed == [], f"the report did not locate: {missed}"
+    lines = [line.strip() for line in report.splitlines()]
+    missed = [name for name, pattern in SEEDED_FINDINGS.items() if not any(pattern.fullmatch(line) for line in lines)]
+    assert missed == [], f"the report did not identify these failures: {missed}"
     assert _inventory(known_bad) == before
