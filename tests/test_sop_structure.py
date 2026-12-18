@@ -124,11 +124,16 @@ def test_every_page_declares_one_document_type() -> None:
 AUTHORING_SKILL = ROOT / "plugins" / "skills-sdk-authoring" / "skills" / "author-managed-plugin"
 
 
+def _plain(item: str) -> str:
+    """Keep every word of a list item; only the link target, a presentation detail, is dropped."""
+    return re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", item)
+
+
 def _list_items(text: str, heading: str) -> list[str]:
     section = re.search(rf"^## {re.escape(heading)}[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     assert section, f"missing section: {heading}"
     items = re.findall(r"^(?:\d+\.|\*) (.+)$", section.group(1), re.M)
-    return [item.split(". ")[0].rstrip(".") for item in items]
+    return [_plain(item) for item in items]
 
 
 @pytest.mark.parametrize(
@@ -146,3 +151,9 @@ def test_authoring_skill_names_every_checklist_row() -> None:
     sop_rows = {int(row) for row in re.findall(r"^\| (\d+) \|", sop, re.M)}
     skill_rows = {int(row) for cell in re.findall(r"^\| ([\d, ]+) \|", skill, re.M) for row in cell.split(",")}
     assert skill_rows == sop_rows
+
+
+def test_findings_comparison_keeps_the_whole_item() -> None:
+    page = "## Not a finding\n\n* Length alone. Report a [disclosure problem](a.md#x) instead.\n"
+    assert _list_items(page, "Not a finding") == ["Length alone. Report a disclosure problem instead."]
+    assert _plain("See [the check](../x.md#y), then stop.") == "See the check, then stop."

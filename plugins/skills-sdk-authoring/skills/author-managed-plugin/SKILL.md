@@ -31,7 +31,7 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 | Row | Check | Command |
 | --- | ----- | ------- |
 | 1 | Manifest declares `$schema` and validates | `skills-sdk validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` |
-| 2, 8, 9, 10 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings | `python scripts/check_managed_plugin.py ROOT` |
+| 2, 8, 9, 10 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings | `python scripts/check_managed_plugin.py ROOT --json` |
 | 3 | Plugin developer metadata | `skills-sdk check-developer-metadata ROOT --format openai-plugin --author NAME --email EMAIL --url URL --category CATEGORY` |
 | 4 | Each skill's metadata | the same command with `--format skill` on each skill folder |
 | 5 | Approved icon | `skills-sdk check-plugin-presentation`, with a request file |
@@ -41,6 +41,8 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 Take the expected category from the task or the owner, never from the manifest you are checking. Row 1 blocks first: an invalid manifest hides the row 3 findings. In a check, report the row 1 blocker and record row 3 as not run. When the task asks you to create or update the plugin, fix the manifest and rerun.
 
 Exit `0` is pass and exit `2` is blocked. If a command or its request file is missing, record the row as not run and name what is missing.
+
+The script covers only the mechanical part of row 8: it finds known maintenance names. Row 8 also needs every other shipped file mapped to its source and the [archive closure checks](https://github.com/jscraik/skills-sdk/blob/main/gitbook/skills-sdk-sop-library/reference/validation-details.md#candidate-and-archive-closure-checks) run. Record row 8 as not run until both are done, even when the script exits `0`.
 
 ## Report the status
 
