@@ -180,3 +180,85 @@ def test_row_10_requires_matching_invocation_settings(
 def test_hygiene_check_reports_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert check_managed_plugin.main([str(TEMPLATE), "--json"]) == 2
     assert json.loads(capsys.readouterr().out) == [{"row": 9, "code": "licence_missing", "path": "plugin.json"}]
+
+
+def _licensed_copy(tmp_path: Path) -> Path:
+    root = tmp_path / "candidate"
+    shutil.copytree(TEMPLATE, root)
+    (root / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+    return root
+
+
+def _make_explicit_only(skill: Path) -> None:
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    (skill / "SKILL.md").write_text(text.replace("metadata:", "disable-model-invocation: true\nmetadata:", 1))
+
+
+def test_row_10_applies_the_codex_default_when_settings_are_absent(tmp_path: Path) -> None:
+    root = _licensed_copy(tmp_path)
+    _make_explicit_only(root / "skills" / "example-skill")
+    assert _hygiene(root) == [(10, "invocation_settings_disagree", "skills/example-skill")]
+
+
+def test_explicit_only_skill_is_blocked_by_row_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _licensed_copy(tmp_path)
+    skill = root / "skills" / "example-skill"
+    _make_explicit_only(skill)
+    (skill / "agents").mkdir()
+    (skill / "agents" / "openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n", encoding="utf-8")
+    assert _hygiene(root) == []
+    code, result = _validate_plugin(root, capsys)
+    assert (code, json.dumps(result["findings"]).count("plugin_child_blocked")) == (2, 1)
+    assert main(["validate", str(skill), "--source-revision", REVISION, "--json"]) != 0
+    assert "unknown_frontmatter" in capsys.readouterr().out
+
+
+def test_malformed_host_settings_keep_other_findings(tmp_path: Path) -> None:
+    root = tmp_path / "malformed"
+    shutil.copytree(TEMPLATE, root)
+    skill = root / "skills" / "example-skill"
+    (skill / "agents").mkdir()
+    (skill / "agents" / "openai.yaml").write_text("policy: [unterminated\n", encoding="utf-8")
+    assert _hygiene(root) == [
+        (9, "licence_missing", "plugin.json"),
+        (10, "invocation_settings_invalid", "skills/example-skill"),
+    ]
+
+
+def test_unreadable_manifest_is_a_located_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _licensed_copy(tmp_path)
+    (root / "plugin.json").write_text("[]", encoding="utf-8")
+    assert check_managed_plugin.main([str(root), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out) == [{"row": 1, "code": "manifest_unreadable", "path": "plugin.json"}]
+
+
+def test_active_fallback_manifest_is_not_a_duplicate(tmp_path: Path) -> None:
+    root = _licensed_copy(tmp_path)
+    manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+    manifest["extensions"]["com.openai"] = False
+    (root / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / ".codex-plugin").mkdir()
+    (root / ".codex-plugin" / "plugin.json").write_text("{}", encoding="utf-8")
+    assert _hygiene(root) == []
+
+
+@pytest.mark.parametrize(("declared", "file_name", "expected"), [("  ", None, 1), (None, "LICENCE.txt", 0)])
+def test_row_9_needs_a_substantive_licence(
+    tmp_path: Path, declared: str | None, file_name: str | None, expected: int
+) -> None:
+    root = tmp_path / "licence"
+    shutil.copytree(TEMPLATE, root)
+    if declared is not None:
+        manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+        (root / "plugin.json").write_text(json.dumps({**manifest, "license": declared}), encoding="utf-8")
+    if file_name is not None:
+        (root / file_name).write_text("Licence text\n", encoding="utf-8")
+    assert _hygiene(root) == [(9, "licence_missing", "plugin.json")] * expected
+
+
+def test_row_8_finds_nested_maintenance_folders(tmp_path: Path) -> None:
+    root = _licensed_copy(tmp_path)
+    nested = root / "skills" / "example-skill" / "scripts" / "tests"
+    nested.mkdir(parents=True)
+    (nested / "test_helper.py").write_text("", encoding="utf-8")
+    assert _hygiene(root) == [(8, "maintenance_file_in_payload", "skills/example-skill/scripts/tests")]

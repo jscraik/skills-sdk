@@ -12,7 +12,8 @@ LIBRARY = ROOT / "gitbook" / "skills-sdk-sop-library"
 SOPS = sorted(
     path for folder in ("author", "evaluate") for path in (LIBRARY / folder).glob("*.md") if path.name != "README.md"
 )
-STEP = re.compile(r"^(\d+)\. \*\*([^*]+)\*\*(.*)$")
+# A numbered step with its continuation: indented lines, and blank lines that precede an indented line.
+STEP = re.compile(r"^(\d+)\. \*\*([^*]+)\*\*(.*(?:\n(?:[ \t]+\S.*|[ \t]*(?=\n[ \t]+\S)))*)", re.M)
 DATED_EXAMPLE_LIMIT = 60
 
 
@@ -23,11 +24,26 @@ def _section(text: str, heading: str) -> str:
 
 
 def _steps(section: str) -> list[tuple[str, str]]:
-    return [(match.group(2), match.group(3)) for line in section.splitlines() if (match := STEP.match(line))]
+    return [(match.group(2), match.group(3)) for match in STEP.finditer(section)]
+
+
+def _ends_in_result(body: str) -> bool:
+    """A step ends in a result when its last non-blank line carries the Result marker."""
+    lines = [line for line in body.splitlines() if line.strip()]
+    return bool(lines) and "**Result:**" in lines[-1]
 
 
 def _ids(paths: list[Path]) -> list[str]:
     return [path.relative_to(LIBRARY).as_posix() for path in paths]
+
+
+def test_step_parser_reads_continuation_lines() -> None:
+    section = (
+        "1. **Run.** Do it.\n   More.\n\n   **Result:** done.\n2. **Check.** **Result:** ok.\n   Then also edit.\n"
+    )
+    steps = _steps(section)
+    assert [label for label, _ in steps] == ["Run.", "Check."]
+    assert [_ends_in_result(body) for _, body in steps] == [True, False]
 
 
 def test_every_sop_is_checked() -> None:
@@ -38,7 +54,7 @@ def test_every_sop_is_checked() -> None:
 def test_every_procedure_step_ends_in_a_result(page: Path) -> None:
     steps = _steps(_section(page.read_text(encoding="utf-8"), "Procedure"))
     assert steps, "the procedure has no numbered steps"
-    missing = [label for label, body in steps if "**Result:**" not in body]
+    missing = [label for label, body in steps if not _ends_in_result(body)]
     assert missing == [], f"steps without a Result: {missing}"
 
 

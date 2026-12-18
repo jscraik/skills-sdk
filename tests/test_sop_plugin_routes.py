@@ -13,10 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SOP_LIBRARY = ROOT / "gitbook" / "skills-sdk-sop-library"
 # Historical records mention commands without routing readers to them.
 HISTORY_PAGES = {SOP_LIBRARY / "reference" / "governance.md", SOP_LIBRARY / "reference" / "changelog.md"}
-# A command invocation starts a code span, optionally after `skills-sdk`, with a verb route naming a plugin.
+# A command invocation is a verb route naming a plugin, at the start of a code line or after `skills-sdk`,
+# so wrapped forms such as `mise exec -- uv run --frozen skills-sdk validate-plugin` count too.
 PLUGIN_INVOCATION = re.compile(
-    r"^(?:skills-sdk\s+)?((?:validate|check|normalize|prepare|build|install|publish)-[a-z-]*plugin[a-z-]*)(?:\s|$)"
+    r"(?:^\s*|\bskills-sdk\s+)((?:validate|check|normalize|prepare|build|install|publish)-[a-z-]*plugin[a-z-]*)(?![\w-])",
+    re.M,
 )
+FENCED_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.M | re.S)
 
 
 def _is_plugin_command(name: str, capability: RouteCapability) -> bool:
@@ -36,6 +39,15 @@ def _sop_text() -> dict[Path, str]:
     return {path: path.read_text(encoding="utf-8") for path in pages}
 
 
+def _code(text: str) -> list[str]:
+    """Return inline code spans and fenced code blocks, the two places a page shows a runnable command."""
+    return [*FENCED_BLOCK.findall(text), *re.findall(r"`([^`\n]+)`", FENCED_BLOCK.sub("", text))]
+
+
+def _named_commands(text: str) -> set[str]:
+    return {match.group(1) for code in _code(text) for match in PLUGIN_INVOCATION.finditer(code)}
+
+
 def test_plugin_command_set_is_not_empty() -> None:
     assert {"validate-plugin", "check-plugin-quality"} <= _plugin_commands()
 
@@ -50,9 +62,14 @@ def test_every_implemented_plugin_command_is_routed_from_an_sop(command: str) ->
 def test_sop_pages_name_only_implemented_plugin_commands() -> None:
     known = _plugin_commands()
     unknown = {
-        (path.relative_to(ROOT).as_posix(), match.group(1))
+        (path.relative_to(ROOT).as_posix(), command)
         for path, text in _sop_text().items()
-        for code in re.findall(r"`([^`\n]+)`", text)
-        if (match := PLUGIN_INVOCATION.match(code.strip())) and match.group(1) not in known
+        for command in _named_commands(text) - known
     }
     assert not unknown, f"SOP pages name plugin commands the CLI does not implement: {sorted(unknown)}"
+
+
+def test_wrapped_and_fenced_commands_are_checked() -> None:
+    fenced = "```bash\nmise exec -- uv run --frozen skills-sdk publish-plugin \\\n  ROOT\n```\n"
+    page = f"Run `check-plugin-quality ROOT`.\n\n{fenced}"
+    assert _named_commands(page) == {"check-plugin-quality", "publish-plugin"}
