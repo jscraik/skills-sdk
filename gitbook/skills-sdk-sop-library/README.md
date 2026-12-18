@@ -48,8 +48,6 @@ Use the [reference directory](reference/) for the question or specialist conditi
 
 Use [Start here’s task-sized decision pattern](start/#use-the-same-decision-pattern-with-detail-suited-to-the-task). The [retained source note](reference/governance.md#repeatable-authoring-and-checks) records its history and evidence limits.
 
-Agents can load the `author-managed-plugin` skill in `plugins/skills-sdk-authoring/` of the SDK repository instead of this library. It carries the managed plugin checklist and its finding lists; this library stays the full version.
-
 ## Source alignment
 
 The Skills SDK SOP supplies the shared principles and retained rule reference; this library supplies detailed task procedures. Keep their shared decisions consistent while retaining useful differences in presentation and dated evidence. See the [source synchronisation record](reference/changelog.md#30-november-2026-cross-edition-reconciliation) for the inspected versions, changes and remaining Page-side work.
