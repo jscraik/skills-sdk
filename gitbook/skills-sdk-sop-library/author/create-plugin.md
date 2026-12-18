@@ -1,6 +1,6 @@
 # SOP-02a: Create a plugin
 
-**Edition:** 0.1 · **Status:** Editorial draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 13 December 2026
+**Edition:** 0.1 · **Status:** Editorial draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
 
@@ -11,6 +11,8 @@ Create a reviewable plugin candidate from an authorised capability brief. This f
 ## Before you start
 
 Have the requested outcome, supplied sources, writing scope and proposed hosts. Choose the [principles](../reference/active-rules.md) relevant to that capability. Consult the [authority record](../reference/decision-authority.md) for unresolved decision ownership, the [contract/gate register](../reference/contracts-gates.md) for the selected operation, and [portable/host distinctions](../reference/portability-hosts.md) for its packaging or host route. Carry valid task authorisation forward. Unknown contracts block dependent conformance claims, not safe general drafting.
+
+For a Jamie-owned, SDK-managed plugin, work towards the [managed plugin checklist](check-package.md#managed-plugin-checklist) from the start. Scaffold the author details, recorded category, icon references and per-skill metadata that it checks. A handoff from this SOP is a **Draft** until every checklist row has run.
 
 ## Procedure
 

@@ -1,6 +1,6 @@
 # SOP-03: Check structure and delivery
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
 
@@ -13,6 +13,34 @@ Establish exactly which package, reference, disclosure and delivery checks are s
 Have the candidate identity, selected package/host contract and required-resource list. Before running any validator, script or hook, satisfy the [safe-execution boundary](../reference/status-evidence.md) and reuse valid task authority within its scope. No portable validator command is assumed here.
 
 For your candidate, follow [Check your skill or plugin](../start/check-skill-or-plugin.md) and its setup prerequisites. [Run your first SDK validation](../start/first-validation.md) provides a worked introduction for readers new to SDK validation.
+
+## Managed plugin checklist <a href="#managed-plugin-checklist" id="managed-plugin-checklist"></a>
+
+Use this checklist for every Jamie-owned, SDK-managed plugin, including a plugin with one skill. It collects existing requirements and the commands that check them. It does not add rules or replace the [managed release gates](https://github.com/jscraik/skills-sdk/blob/main/docs/product-acceptance.md#managed-release-gates). For third-party plugins, apply the rows the selected contract requires and preserve upstream authorship and artwork.
+
+Bind every row to the same candidate: the plugin root and its 40-character source revision. Any edit to the candidate makes earlier results stale. Run the commands in the verified SDK environment, for example with `mise exec -- uv run --frozen skills-sdk …`. Confirm that your installed SDK lists each command in `skills-sdk --help`. Check request inputs, limits and exit codes against the [CLI reference](https://github.com/jscraik/skills-sdk/blob/main/docs/cli.md).
+
+| # | Requirement | Check | Passes when |
+| - | ----------- | ----- | ----------- |
+| 1 | Root `plugin.json` is the canonical manifest. It declares `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"`; without it the SDK rejects the manifest and later metadata checks report only `plugin.json: invalid`. Skills sit at `skills/<skill-name>/SKILL.md`. Name, version and description are present. | `validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` | Exit `0` |
+| 2 | OpenAI listing fields live once, in `extensions.com.openai.interface` of root `plugin.json`. No conflicting `.codex-plugin/plugin.json` copy ships. | Manual comparison. No SDK command checks this. | One source of listing fields, or identical copies with a recorded reason |
+| 3 | Root `plugin.json` has `author.name`, `author.email` and `author.url` from Jamie's profile. Its `extensions.com.openai.interface` has `developerName`, `websiteURL` and the category recorded in the task brief before the check. Do not take the expected category from the manifest being checked. | `check-developer-metadata ROOT --format openai-plugin` with the [developer metadata profile](../reference/templates.md#jamies-developer-metadata-profile) and recorded category | Exit `0` |
+| 4 | Every bundled skill carries `metadata` author, email, URL and its own recorded category. | `check-developer-metadata SKILL_DIR --format skill`, once per skill | Exit `0` for every skill |
+| 5 | Approved artwork exists. `logo` and `composerIcon` resolve to packaged files that decode. | `check-plugin-presentation ROOT --source-revision SHA --request REQUEST --json --robot`. Raster files need the SDK `images` extra. Record independent visual and rights approval using the [plugin icon acceptance](#plugin-icon-acceptance) steps. | Exit `0` and a recorded approval |
+| 6 | Every child skill and the presentation pass together on unchanged source. | `check-plugin-quality ROOT --request REQUEST --assessments ASSESSMENTS --presentation-request PRESENTATION --json --robot` | Exit `0` |
+| 7 | Every skill has a progressive-disclosure record and an independent design review. | The pinned Codestyle verifier for `jamie-skill-disclosure-v1`, as described in the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) | A current pass for every skill |
+| 8 | The delivered payload holds runtime guidance, scripts, assets, selected host metadata and required notices. Maintenance files stay in the source repository unless the distribution contract requires them. Examples: `tests/`, `AGENTS.md`, `CODESTYLE.md`, `CONTRIBUTING.md` and Codestyle policy files. | Manual source-to-archive map, then the [archive closure checks](../reference/validation-details.md#candidate-and-archive-closure-checks) | Every shipped file is mapped and every excluded file has a reason |
+| 9 | The licence and notices permit the intended distribution route. | Manual review under [SOP-04](review-risks.md) | Recorded decision for the named route |
+
+Rows 2, 8 and 9 have no SDK command yet. Record who checked them, when, and against which candidate.
+
+**Status.** Give the candidate one of three statuses:
+
+* **Draft:** at least one row is not run. A drafting or authoring handoff may finish here. List the rows not run.
+* **Blocked:** every row has run and at least one failed, blocked or is stale. Name each blocking row and its diagnostic.
+* **Ready for staging:** every row passed on the same candidate. Continue with [SOP-07](../evaluate/stage-release.md).
+
+A missing, failed, blocked or stale row prevents **Ready for staging**. Do not describe a draft or blocked candidate as releasable, even when its tests pass. **Ready for staging** is not release approval. The managed release gates, security review and Jamie's release decision still apply.
 
 ## Procedure <a href="#procedure" id="procedure"></a>
 

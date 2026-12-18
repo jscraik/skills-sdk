@@ -1,6 +1,6 @@
 # Source, change and private-distribution governance
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 11 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to and maintenance reference
 
@@ -78,6 +78,8 @@ Keep current navigation organised around applicable principles, enforceable requ
 **0.1, 22 October 2026:** Created task routes, concepts, nine SOP drafts, rule lookup, templates, optional transcript workflow and governance from the current source. Editorial/source review performed. SDK/runtime/security execution, independent reader trials and export validation were not performed during content preparation. GitBook save, rendering and access verification must be recorded separately by the site authoring workflow.
 
 **23 October 2026, principles framing:** Added six purpose/behaviour/exception/check navigation groups and updated current authoring/review routes to distinguish principles, requirements and techniques. The R register's operative wording and evidence labels are retained; normal revision history preserves the prior edition. This documentation change does not claim behavioural efficacy or resume paused experiments.
+
+**18 December 2026, managed plugin checklist:** Added a [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) to SOP-03 and linked it from SOP-02a. It gathers existing manifest, developer metadata, icon, disclosure, payload and licence requirements, maps each to its SDK command or a manual check, and defines Draft, Blocked and Ready for staging statuses. Prompted by a static review of an unpublished private plugin candidate that had no icon, incomplete author fields, no per-skill metadata, duplicate listing manifests and maintenance files in its payload. No R identifier, operative rule or release gate changed. A local run of rows 1, 3 and 4 on that candidate found a missing Agent Plugins `$schema` that hid the developer metadata gaps, so rows 1 and 3 now name `$schema`, `websiteURL` and an independently recorded category. That run used a local revision of an extracted archive, not a source repository revision.
 
 ## Source synchronisation and drift ledger <a href="#source-synchronisation-and-drift-ledger" id="source-synchronisation-and-drift-ledger"></a>
 
