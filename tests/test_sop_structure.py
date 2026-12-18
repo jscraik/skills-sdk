@@ -75,13 +75,14 @@ def test_every_sop_says_how_to_tell_it_is_working(page: Path) -> None:
     assert len(bullets) >= 2
 
 
+DOCUMENT_TYPES = {"Tutorial", "How-to", "Reference", "Explanation"}
+
+
+def _declares_one_type(page: Path) -> bool:
+    found = re.findall(r"^\*\*Form:\*\* (.+)$", page.read_text(encoding="utf-8"), re.M)
+    return len(found) == 1 and found[0] in DOCUMENT_TYPES
+
+
 def test_every_page_declares_one_document_type() -> None:
     pages = sorted(path for path in LIBRARY.rglob("*.md") if path.name not in {"README.md", "SUMMARY.md"})
-    forms = {
-        path.relative_to(LIBRARY).as_posix(): re.findall(
-            r"^\*\*Form:\*\* (.+)$", path.read_text(encoding="utf-8"), re.M
-        )
-        for path in pages
-    }
-    allowed = {"Tutorial", "How-to", "Reference", "Explanation"}
-    assert {page: found for page, found in forms.items() if len(found) != 1 or found[0] not in allowed} == {}
+    assert [path.relative_to(LIBRARY).as_posix() for path in pages if not _declares_one_type(path)] == []
