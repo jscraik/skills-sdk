@@ -17,7 +17,7 @@ Unless the plugin's brief names others, a Jamie-owned plugin targets both of the
 
 Record the target models in the brief ([SOP-01](../author/draft-skill.md) step 1). When a host runs a skill on another model, that model joins the profile for the claims you make about it.
 
-Guidance was read on 18 December 2026. Recheck it when either vendor releases a new model or guide, because a rule written for one model can fail on the next.
+Guidance was read on 18 December 2026. The OpenAI rules were checked against the live page at `developers.openai.com/api/docs/guides/latest-model`, which then described `gpt-6.3-astra`; the Anthropic rules come from Anthropic's Claude API migration and prompt-audit guidance. **Recheck by:** 18 March 2027, or sooner when either vendor releases a new model or guide, because a rule written for one model can fail on the next. That release is a [review trigger](governance.md#review-triggers-and-readiness).
 
 ## Where both vendors agree <a href="#where-both-vendors-agree" id="where-both-vendors-agree"></a>
 
@@ -37,11 +37,11 @@ These rules hold for both target models, so apply them to every skill.
 
 | Topic | GPT-6.3 Astra | Claude Opus 5.5 |
 | ----- | ------------- | --------------- |
-| Visual design direction | No specific guidance in the guide read | Name the specific patterns to avoid. A general "avoid a generic look" swaps one default style for another. |
+| Visual design and animation | For code-driven animation, describe how the motion should look, name tools such as WebGL or Blender as examples rather than requirements, and have the model check motion between rendered frames | Name the specific patterns to avoid. A general "avoid a generic look" swaps one default style for another. |
 | Progress notes | Responds to an explicit cadence from the host | Notes between tool calls arrive as thinking-block summaries, which a host shows only if it asks for them |
-| Reasoning setting | Host-chosen effort; Pro and Ultrafast modes are not supported | Thinking is always on; effort is the only control and defaults to `medium` in the API |
+| Reasoning setting | Host-chosen effort; a persistent reasoning mode can work on one task for up to 24 hours; Pro and Ultrafast modes are not supported | Thinking is always on; effort is the only control and defaults to `medium` in the API |
 
-None of these differences calls for separate skill text. Where a skill gives design direction, use named patterns, which suit both models.
+None of these differences calls for separate skill text. Where a skill gives design or motion direction, describe the result and name specific patterns to avoid, which suits both models.
 
 ## Prove it on both models <a href="#prove-it-on-both-models" id="prove-it-on-both-models"></a>
 

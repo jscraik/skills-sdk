@@ -88,6 +88,8 @@ If unintended exposure is suspected, stop further distribution, establish actual
 
 ## Review triggers and readiness <a href="#review-triggers-and-readiness" id="review-triggers-and-readiness"></a>
 
+A new model, or a new prompting guide, from the vendor of a [target model](target-models.md#default-target-profile) triggers a review of that page and the skills written against it, under R51 (*Recheck after model changes*).
+
 Review affected guidance after a material SDK, host, model, dependency, policy or source change. A wording edit is not renewed runtime verification. Preserve useful older records with their original dates and status; do not promote historical results into current proof.
 
 Before calling the site reader-ready, check navigation, internal links, required reference access, representative reader roles and the rendered result. Inspect an actual export before claiming static delivery works. If a required source is inaccessible, bring the authorised necessary guidance into the reader's route or retain a documented blocker; do not broaden access silently.
@@ -117,3 +119,32 @@ The [source register](changelog.md), under **1 November repeatable authoring and
 ## Change history <a href="#change-history" id="change-history"></a>
 
 Dated amendments, evidence registers and review records are in the [SOP library changelog](changelog.md). Add new entries there, newest last, and keep this page to current policy.
+
+### Moved sections <a href="#moved-sections" id="moved-sections"></a>
+
+These sections moved to the changelog on 18 December 2026. Each old link to this page still lands here; follow it to the section's new place.
+
+* <a id="2-november-stageshow-review-and-amendment"></a>[2-november-stageshow-review-and-amendment](changelog.md#2-november-stageshow-review-and-amendment)
+* <a id="30-november-2026-cross-edition-reconciliation"></a>[30-november-2026-cross-edition-reconciliation](changelog.md#30-november-2026-cross-edition-reconciliation)
+* <a id="acceptance-examples-for-future-authorised-checks"></a>[acceptance-examples-for-future-authorised-checks](changelog.md#acceptance-examples-for-future-authorised-checks)
+* <a id="adoption-scope-and-retained-limits"></a>[adoption-scope-and-retained-limits](changelog.md#adoption-scope-and-retained-limits)
+* <a id="baseline-navigation-observation"></a>[baseline-navigation-observation](changelog.md#baseline-navigation-observation)
+* <a id="edition-record"></a>[edition-record](changelog.md#edition-record)
+* <a id="humanlayer-fixture-backlog"></a>[humanlayer-fixture-backlog](changelog.md#humanlayer-fixture-backlog)
+* <a id="id-1-november-authorship-and-attribution-clarification"></a>[id-1-november-authorship-and-attribution-clarification](changelog.md#id-1-november-authorship-and-attribution-clarification)
+* <a id="id-1-november-hemingway-review-examples"></a>[id-1-november-hemingway-review-examples](changelog.md#id-1-november-hemingway-review-examples)
+* <a id="id-1-november-humanlayer-operational-contract-refinements"></a>[id-1-november-humanlayer-operational-contract-refinements](changelog.md#id-1-november-humanlayer-operational-contract-refinements)
+* <a id="id-1-november-pr-writing-adaptation"></a>[id-1-november-pr-writing-adaptation](changelog.md#id-1-november-pr-writing-adaptation)
+* <a id="id-1-november-pstack-boundary-and-evidence-refinements"></a>[id-1-november-pstack-boundary-and-evidence-refinements](changelog.md#id-1-november-pstack-boundary-and-evidence-refinements)
+* <a id="id-1-november-repeatable-authoring-and-enforcement-amendment"></a>[id-1-november-repeatable-authoring-and-enforcement-amendment](changelog.md#id-1-november-repeatable-authoring-and-enforcement-amendment)
+* <a id="id-1-november-voice-merge-review-and-amendment"></a>[id-1-november-voice-merge-review-and-amendment](changelog.md#id-1-november-voice-merge-review-and-amendment)
+* <a id="id-22-november-2026-evaluation-authority-correction"></a>[id-22-november-2026-evaluation-authority-correction](changelog.md#id-22-november-2026-evaluation-authority-correction)
+* <a id="id-22-november-2026-operation-effects-and-assertion-evidence"></a>[id-22-november-2026-operation-effects-and-assertion-evidence](changelog.md#id-22-november-2026-operation-effects-and-assertion-evidence)
+* <a id="id-29-october-amendments"></a>[id-29-october-amendments](changelog.md#id-29-october-amendments)
+* <a id="id-29-october-evidence-register"></a>[id-29-october-evidence-register](changelog.md#id-29-october-evidence-register)
+* <a id="id-31-october-architecture-plugin-evidence"></a>[id-31-october-architecture-plugin-evidence](changelog.md#id-31-october-architecture-plugin-evidence)
+* <a id="pstack-worked-cases"></a>[pstack-worked-cases](changelog.md#pstack-worked-cases)
+* <a id="remaining-evidence-and-governance-work"></a>[remaining-evidence-and-governance-work](changelog.md#remaining-evidence-and-governance-work)
+* <a id="skill-authoring-comparison-2026-12-11"></a>[skill-authoring-comparison-2026-12-11](changelog.md#skill-authoring-comparison-2026-12-11)
+* <a id="sources-and-adaptations"></a>[sources-and-adaptations](changelog.md#sources-and-adaptations)
+* <a id="supplied-peer-reviews-and-bounded-follow-up-checks"></a>[supplied-peer-reviews-and-bounded-follow-up-checks](changelog.md#supplied-peer-reviews-and-bounded-follow-up-checks)

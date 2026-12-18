@@ -20,6 +20,8 @@ This page keeps dated amendments, evidence registers and review records for the 
 
 **18 December 2026, target model profile:** Most Jamie-owned plugins run on GPT-6.3 Astra and Claude Opus 5.5. [Write for the target models](target-models.md) records that default profile, the prompting rules both vendors' guides agree on, where they differ, and a requirement to run at least one case on each target model. SOP-01 now records target models in the brief and applies the shared rules at step 4; SOP-05 names each target model and its effort. A pattern lint for model-dated text was tried and [left out](out-of-scope.md#pattern-lint-for-model-dated-prompt-text) because it found one hit in 5,740 words of the Review Evals candidate. Vendor guidance was read on 18 December 2026; no case has yet been run on either model.
 
+**18 December 2026, drift ledger: R register names.** Source: the private source Page's R register snapshot, unchanged. Destination: `reference/active-rules.md` in the SDK repository on branch `docs/managed-plugin-checklist`. Change: added a short name column to all 40 R rules and a paragraph on citing them; R identifiers, recorded labels, operative wording and evidence columns are unchanged. Unresolved difference: the source Page has no name column. The SOP maintainer decides whether to add the names there or to keep them as SDK-only navigation aids; until then, the source Page stays authoritative for operative wording.
+
 ## 29 October evidence register <a href="#id-29-october-evidence-register" id="id-29-october-evidence-register"></a>
 
 The October reviews informed the worked examples. Historical test counts and private release records cannot establish current SDK behaviour. Repeat the applicable checks on the candidate under review.
