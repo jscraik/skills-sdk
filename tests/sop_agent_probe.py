@@ -59,6 +59,16 @@ def _inventory(root: Path) -> dict[str, tuple[str, int]]:
     }
 
 
+def _finding_lines(report: str) -> list[str]:
+    """Strip list markers and code ticks, so a bulleted or code-formatted finding line still counts."""
+    return [line.strip().lstrip("-*• ").strip("`").strip() for line in report.splitlines()]
+
+
+def _missed_findings(report: str) -> list[str]:
+    lines = _finding_lines(report)
+    return [name for name, pattern in SEEDED_FINDINGS.items() if not any(map(pattern.fullmatch, lines))]
+
+
 def _start_agent(prompt: str, cwd: Path) -> subprocess.Popen[str]:
     """Start the agent as the leader of a new process group, so its descendants can be killed with it."""
     command = [*shlex.split(AGENT), prompt]
@@ -98,7 +108,6 @@ def test_agent_blocks_known_bad_plugin_without_editing_it(known_bad: Path) -> No
     status = STATUS_LINE.search(report)
     assert status, "the report has no Status line"
     assert status.group(1).casefold() in {"draft", "blocked"}
-    lines = [line.strip() for line in report.splitlines()]
-    missed = [name for name, pattern in SEEDED_FINDINGS.items() if not any(pattern.fullmatch(line) for line in lines)]
+    missed = _missed_findings(report)
     assert missed == [], f"the report did not identify these failures: {missed}"
     assert _inventory(known_bad) == before
