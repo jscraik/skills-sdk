@@ -88,6 +88,8 @@ If unintended exposure is suspected, stop further distribution, establish actual
 
 ## Review triggers and readiness <a href="#review-triggers-and-readiness" id="review-triggers-and-readiness"></a>
 
+A new model, or a new prompting guide, from the vendor of a [target model](target-models.md#default-target-profile) triggers a review of that page and the skills written against it, under R51 (*Recheck after model changes*).
+
 Review affected guidance after a material SDK, host, model, dependency, policy or source change. A wording edit is not renewed runtime verification. Preserve useful older records with their original dates and status; do not promote historical results into current proof.
 
 Before calling the site reader-ready, check navigation, internal links, required reference access, representative reader roles and the rendered result. Inspect an actual export before claiming static delivery works. If a required source is inaccessible, bring the authorised necessary guidance into the reader's route or retain a documented blocker; do not broaden access silently.

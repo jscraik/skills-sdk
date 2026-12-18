@@ -16,6 +16,7 @@ Use this directory to answer a specific question while following a procedure. Th
 | Where does guidance come from, and how is it maintained? | [Source, change and private-distribution governance](governance.md)    | Source ownership, maintenance and privacy                                                         |
 | What changed, and what evidence supported it?            | [SOP library changelog and evidence record](changelog.md)              | Dated amendments, evidence registers and review records                                           |
 | Has this idea already been rejected?                      | [Out-of-scope decisions](out-of-scope.md)                              | Rejected proposals and the evidence needed to reopen them                                         |
+| Which models will run this skill, and how do they read it? | [Write for the target models](target-models.md) | Default target profile, shared prompting rules and how to prove a skill on each model |
 | How do I ground a skill in a supplied transcript?        | [Optional: Create transcript-grounded skills](transcript-skills.md)    | A source-grounding procedure used only for that kind of task                                      |
 
 ## Open specialist detail when it applies

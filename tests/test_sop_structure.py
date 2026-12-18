@@ -119,3 +119,30 @@ def _declares_one_type(page: Path) -> bool:
 def test_every_page_declares_one_document_type() -> None:
     pages = sorted(path for path in LIBRARY.rglob("*.md") if path.name not in {"README.md", "SUMMARY.md"})
     assert [path.relative_to(LIBRARY).as_posix() for path in pages if not _declares_one_type(path)] == []
+
+
+AUTHORING_SKILL = ROOT / "plugins" / "skills-sdk-authoring" / "skills" / "author-managed-plugin"
+
+
+def _list_items(text: str, heading: str) -> list[str]:
+    section = re.search(rf"^## {re.escape(heading)}[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert section, f"missing section: {heading}"
+    items = re.findall(r"^(?:\d+\.|\*) (.+)$", section.group(1), re.M)
+    return [item.split(". ")[0].rstrip(".") for item in items]
+
+
+@pytest.mark.parametrize(
+    ("sop_heading", "skill_heading"), [("Blocking findings", "Blocks on sight"), ("Not a finding", "Not a finding")]
+)
+def test_authoring_skill_findings_match_sop_03(sop_heading: str, skill_heading: str) -> None:
+    sop = (LIBRARY / "author" / "check-package.md").read_text(encoding="utf-8")
+    skill = (AUTHORING_SKILL / "references" / "findings.md").read_text(encoding="utf-8")
+    assert _list_items(skill, skill_heading) == _list_items(sop, sop_heading)
+
+
+def test_authoring_skill_names_every_checklist_row() -> None:
+    sop = (LIBRARY / "author" / "check-package.md").read_text(encoding="utf-8")
+    skill = (AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8")
+    sop_rows = {int(row) for row in re.findall(r"^\| (\d+) \|", sop, re.M)}
+    skill_rows = {int(row) for cell in re.findall(r"^\| ([\d, ]+) \|", skill, re.M) for row in cell.split(",")}
+    assert skill_rows == sop_rows
