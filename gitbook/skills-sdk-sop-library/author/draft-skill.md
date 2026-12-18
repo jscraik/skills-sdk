@@ -66,6 +66,8 @@ policy:
 
 [OpenAI’s skill documentation](https://developers.openai.com/codex/skills/) confirms that explicit `$skill` invocation remains supported. This setting applies to the Codex host. Keep it out of portable `SKILL.md` frontmatter.
 
+For an SDK-managed plugin, check that every selected host and package contract can express the choice before you rely on it. Portable `SKILL.md` cannot carry Claude's `disable-model-invocation`, so a managed skill is implicit in both hosts today and an explicit-only skill is Blocked at row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist). Record the intended route and that blocker; do not enable implicit invocation to get a pass.
+
 Making a skill explicit-only can free space in the automatic catalogue while the skill remains enabled in the host inventory. Other entries can fill that space. To verify the effect, compare the catalogue before and after the change and check the skill’s enabled flag separately. Record the candidate, host version, model, catalogue budget and observations using [SOP-08](../evaluate/verify-runtime.md). Treat the effect as unverified for any host you have not tested.
 
 ## Preserve meaning through final assembly <a href="#preserve-meaning-through-final-assembly" id="preserve-meaning-through-final-assembly"></a>

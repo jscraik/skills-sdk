@@ -157,3 +157,27 @@ def test_findings_comparison_keeps_the_whole_item() -> None:
     page = "## Not a finding\n\n* Length alone. Report a [disclosure problem](a.md#x) instead.\n"
     assert _list_items(page, "Not a finding") == ["Length alone. Report a disclosure problem instead."]
     assert _plain("See [the check](../x.md#y), then stop.") == "See the check, then stop."
+
+
+EXPLICIT_ONLY = re.compile(r"explicit-only|explicit invocation", re.I)
+MANAGED_LIMIT = "check-package.md#managed-plugin-checklist"
+STALE_BOTH_FILES = "in both `SKILL.md` and `agents/openai.yaml`"
+
+
+def _invocation_guidance_gaps(text: str) -> list[str]:
+    """A page on explicit-only invocation must name the managed limit and not require both files."""
+    if not EXPLICIT_ONLY.search(text):
+        return []
+    gaps = [] if MANAGED_LIMIT in text else ["no link to the managed plugin checklist"]
+    return gaps + (["tells authors to record the choice in both files"] if STALE_BOTH_FILES in text else [])
+
+
+@pytest.mark.parametrize("name", ["draft-skill.md", "create-plugin.md"])
+def test_invocation_guidance_names_the_managed_limit(name: str) -> None:
+    assert _invocation_guidance_gaps((LIBRARY / "author" / name).read_text(encoding="utf-8")) == []
+
+
+def test_invocation_guidance_check_fails_on_the_old_wording() -> None:
+    old = f"Record the explicit-only choice {STALE_BOTH_FILES}."
+    assert len(_invocation_guidance_gaps(old)) == 2
+    assert _invocation_guidance_gaps("Nothing about invocation here.") == []
