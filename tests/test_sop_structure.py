@@ -25,7 +25,9 @@ def _section(text: str, heading: str) -> str:
 
 def _steps(section: str) -> list[tuple[str, str]]:
     steps = [(match.group(2), match.group(3)) for match in STEP.finditer(section)]
-    numbered = re.findall(r"^\d+\. ", section, re.M)
+    # Any top-level ordered-list item counts, whatever its delimiter or spacing, so a step the parser
+    # cannot read (such as `2.\t**Skip.**` or `2) **Skip.**`) fails instead of being skipped.
+    numbered = re.findall(r"^\d+[.)][ \t]", section, re.M)
     assert len(steps) == len(numbered), "a numbered step does not start with a bold label"
     return steps
 
@@ -53,6 +55,12 @@ def test_step_parser_keeps_asterisks_and_rejects_unlabelled_steps() -> None:
     assert [label for label, _ in _steps("1. **Check `*.json`.** **Result:** ok.\n")] == ["Check `*.json`."]
     with pytest.raises(AssertionError):
         _steps("1. Unlabelled step.\n")
+
+
+@pytest.mark.parametrize("unreadable", ["2.\t**Skip.** No result.\n", "2) **Skip.** No result.\n"])
+def test_step_parser_rejects_other_ordered_list_forms(unreadable: str) -> None:
+    with pytest.raises(AssertionError):
+        _steps("1. **Run.** **Result:** done.\n" + unreadable)
 
 
 def test_every_sop_is_checked() -> None:
