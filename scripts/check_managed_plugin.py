@@ -132,12 +132,13 @@ def _user_invoked(skill: Path) -> bool:
 def _policy(settings: Path) -> object:
     """Return the policy mapping, or None when the document or its policy is not a mapping.
 
-    Only an empty document or a mapping with no policy key means the default; a root such as
-    `false`, `[]`, `0` or `""` is malformed, not empty.
+    Only a document with no content (empty or comment-only) or a mapping with no policy key means
+    the default. A root such as `false`, `[]`, `0`, `""`, `null` or `~` is malformed, not empty.
     """
-    loaded = yaml.safe_load(settings.read_text(encoding="utf-8"))
-    if loaded is None:
+    text = settings.read_text(encoding="utf-8")
+    if yaml.compose(text, Loader=yaml.SafeLoader) is None:
         return {}
+    loaded = yaml.safe_load(text)
     return loaded.get("policy", {}) if isinstance(loaded, dict) else None
 
 
