@@ -303,6 +303,12 @@ def test_row_10_reports_unreadable_skill_frontmatter(tmp_path: Path, frontmatter
     ("settings", "expected"),
     [
         ("interface: {}\n", []),
+        ("", []),
+        ("# comment only\n", []),
+        ("false\n", ["invocation_settings_invalid"]),
+        ("[]\n", ["invocation_settings_invalid"]),
+        ("0\n", ["invocation_settings_invalid"]),
+        ('""\n', ["invocation_settings_invalid"]),
         ("policy: false\n", ["invocation_settings_invalid"]),
         ("policy: []\n", ["invocation_settings_invalid"]),
         ("policy:\n", ["invocation_settings_invalid"]),
