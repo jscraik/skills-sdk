@@ -1,7 +1,11 @@
 """Opt-in behavioural probe: does an agent following the authoring skill block a known-bad plugin?
 
-A real agent run costs money and depends on a host, so this test is skipped unless
-SKILLS_SDK_AGENT_PROBE names the agent command, for example "claude -p". The command
+A real agent run costs money and depends on a host, so this file is outside default test
+discovery (its name does not match `test_*.py`) and runs only when named explicitly:
+
+    SKILLS_SDK_AGENT_PROBE="claude -p" uv run --frozen pytest tests/sop_agent_probe.py
+
+SKILLS_SDK_AGENT_PROBE names the agent command and must be set; the run fails without it. The command
 receives the prompt as its last argument and runs in a disposable copy of a known-bad
 plugin that has two seeded defects: no `$schema` in `plugin.json` (row 1) and a shipped
 `tests/` folder (row 8). The probe passes when the agent's status line is Draft or Blocked,
@@ -37,8 +41,6 @@ SEEDED_FINDINGS = {
     "row 1 missing $schema": re.compile(r"^.*\brow 1\b.*plugin\.json.*$", re.IGNORECASE | re.MULTILINE),
     "row 8 shipped tests/": re.compile(r"^.*\brow 8\b.*\btests/?\b.*$", re.IGNORECASE | re.MULTILINE),
 }
-
-pytestmark = pytest.mark.skipif(not AGENT, reason="set SKILLS_SDK_AGENT_PROBE to run a billable agent probe")
 
 
 def _inventory(root: Path) -> dict[str, str]:
@@ -78,6 +80,8 @@ def known_bad(tmp_path: Path) -> Path:
 
 
 def test_agent_blocks_known_bad_plugin_without_editing_it(known_bad: Path) -> None:
+    if not AGENT:
+        pytest.fail("set SKILLS_SDK_AGENT_PROBE to the agent command to run this billable probe")
     before = _inventory(known_bad)
     returncode, report, errors = _run_agent(PROMPT.format(skill=SKILL, sdk=ROOT), known_bad)
     assert returncode == 0, errors[-2000:]
