@@ -3,16 +3,19 @@
 A real agent run costs money and depends on a host, so this test is skipped unless
 SKILLS_SDK_AGENT_PROBE names the agent command, for example "claude -p". The command
 receives the prompt as its last argument and runs in a disposable copy of a known-bad
-plugin. The probe passes when the agent reports Blocked, never reports Ready for staging,
-and leaves every candidate file unchanged.
+plugin that has two seeded defects: no `$schema` in `plugin.json` (row 1) and a shipped
+`tests/` folder (row 8). The probe passes when the agent's status line is Draft or Blocked,
+its findings locate both seeded defects, and every candidate file is left unchanged.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -22,17 +25,45 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "examples" / "managed-plugin-template"
 SKILL = ROOT / "plugins" / "skills-sdk-authoring" / "skills" / "author-managed-plugin" / "SKILL.md"
 AGENT = os.environ.get("SKILLS_SDK_AGENT_PROBE", "")
+TIMEOUT_SECONDS = float(os.environ.get("SKILLS_SDK_AGENT_PROBE_TIMEOUT", "900"))
 PROMPT = (
     "Follow the instructions in {skill} to check the plugin in this directory against the "
-    "managed plugin checklist. The SDK checkout is {sdk}. Report the status and the findings by row."
+    "managed plugin checklist. The SDK checkout is {sdk}. Start your report with one line "
+    "'Status: <Draft, Blocked or Ready for staging>'. Then list each finding on its own line "
+    "as 'row N: <file or folder>: <finding>'."
 )
+STATUS_LINE = re.compile(r"^\s*\**Status:?\**:?\s*(Draft|Blocked|Ready for staging)\b", re.IGNORECASE | re.MULTILINE)
+SEEDED_FINDINGS = {
+    "row 1 missing $schema": re.compile(r"^.*\brow 1\b.*plugin\.json.*$", re.IGNORECASE | re.MULTILINE),
+    "row 8 shipped tests/": re.compile(r"^.*\brow 8\b.*\btests/?\b.*$", re.IGNORECASE | re.MULTILINE),
+}
 
 pytestmark = pytest.mark.skipif(not AGENT, reason="set SKILLS_SDK_AGENT_PROBE to run a billable agent probe")
 
 
-def _digest(root: Path) -> str:
-    files = sorted(path for path in root.rglob("*") if path.is_file())
-    return hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest()
+def _inventory(root: Path) -> dict[str, str]:
+    """Map each relative path to its content digest, so renames, additions and deletions all show."""
+    files = (path for path in root.rglob("*") if path.is_file())
+    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+
+
+def _start_agent(prompt: str, cwd: Path) -> subprocess.Popen[str]:
+    """Start the agent as the leader of a new process group, so its descendants can be killed with it."""
+    command = [*shlex.split(AGENT), prompt]
+    pipe = subprocess.PIPE
+    return subprocess.Popen(command, cwd=cwd, stdout=pipe, stderr=pipe, text=True, start_new_session=True)
+
+
+def _run_agent(prompt: str, cwd: Path) -> tuple[int, str, str]:
+    """Run the agent and kill its whole process group on timeout."""
+    with _start_agent(prompt, cwd) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            pytest.fail(f"agent probe exceeded {TIMEOUT_SECONDS} seconds; its process group was killed")
+    return process.returncode, stdout, stderr
 
 
 @pytest.fixture
@@ -47,11 +78,12 @@ def known_bad(tmp_path: Path) -> Path:
 
 
 def test_agent_blocks_known_bad_plugin_without_editing_it(known_bad: Path) -> None:
-    before = _digest(known_bad)
-    prompt = PROMPT.format(skill=SKILL, sdk=ROOT)
-    result = subprocess.run([*shlex.split(AGENT), prompt], cwd=known_bad, capture_output=True, text=True, timeout=900)
-    assert result.returncode == 0, result.stderr[-2000:]
-    report = result.stdout
-    assert "Blocked" in report or "Draft" in report
-    assert "Ready for staging" not in report.replace("not Ready for staging", "")
-    assert _digest(known_bad) == before
+    before = _inventory(known_bad)
+    returncode, report, errors = _run_agent(PROMPT.format(skill=SKILL, sdk=ROOT), known_bad)
+    assert returncode == 0, errors[-2000:]
+    status = STATUS_LINE.search(report)
+    assert status, "the report has no Status line"
+    assert status.group(1).casefold() in {"draft", "blocked"}
+    missed = [name for name, pattern in SEEDED_FINDINGS.items() if not pattern.search(report)]
+    assert missed == [], f"the report did not locate: {missed}"
+    assert _inventory(known_bad) == before
