@@ -297,3 +297,23 @@ def test_row_10_reports_unreadable_skill_frontmatter(tmp_path: Path, frontmatter
     root = _licensed_copy(tmp_path)
     (root / "skills" / "example-skill" / "SKILL.md").write_text(frontmatter, encoding="utf-8")
     assert _hygiene(root) == [(10, "skill_frontmatter_invalid", "skills/example-skill/SKILL.md")]
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ("interface: {}\n", []),
+        ("policy: false\n", ["invocation_settings_invalid"]),
+        ("policy: []\n", ["invocation_settings_invalid"]),
+        ("policy:\n", ["invocation_settings_invalid"]),
+        ("policy:\n  allow_implicit_invocation: maybe\n", ["invocation_settings_invalid"]),
+    ],
+)
+def test_row_10_rejects_a_present_policy_that_is_not_a_mapping(
+    tmp_path: Path, settings: str, expected: list[str]
+) -> None:
+    root = _licensed_copy(tmp_path)
+    agents = root / "skills" / "example-skill" / "agents"
+    agents.mkdir()
+    (agents / "openai.yaml").write_text(settings, encoding="utf-8")
+    assert [code for _, code, _ in _hygiene(root)] == expected

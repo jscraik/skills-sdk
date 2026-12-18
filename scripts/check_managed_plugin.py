@@ -130,8 +130,9 @@ def _user_invoked(skill: Path) -> bool:
 
 
 def _policy(settings: Path) -> object:
+    """Return the policy mapping; only a missing policy key means the default, anything else must be a mapping."""
     loaded = yaml.safe_load(settings.read_text(encoding="utf-8")) or {}
-    return (loaded.get("policy") or {}) if isinstance(loaded, dict) else None
+    return loaded.get("policy", {}) if isinstance(loaded, dict) else None
 
 
 def _implicit_allowed(skill: Path) -> bool:
