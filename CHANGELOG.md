@@ -4,6 +4,59 @@ All notable Skills SDK changes are recorded here. The project is currently in
 the `0.x` contract-building phase; a schema-version change is required when a
 breaking contract change cannot remain compatible.
 
+## Unreleased
+
+- Require fresh OSV lockfile evidence in CircleCI alongside pip-audit.
+- Check all SDK source, scripts and tests with mypy alongside ty.
+
+### For SDK callers
+
+- Matched evaluations reuse model metadata and parsed YAML within callbacks.
+  They check current plugin source and safety before reading provider settings
+  and again before calling the provider.
+
+- Start CLI commands without loading unrelated services. Receipt validation
+  now loads schemas on demand.
+
+- Check an existing plugin against its previous directory with
+  [whole-plugin update checks](docs/cli.md#whole-plugin-quality-composition).
+  The v4 result records both trees and blocks changes to skill membership.
+
+- Use the [local CLI](docs/cli.md#existing-local-routes) to validate a
+  standalone skill, build a receipt or check intake with supplied ownership
+  information. A blocked build returns a receipt without a manifest.
+  The `inventory` command remains reserved.
+  [#30](https://github.com/jscraik/skills-sdk/pull/30),
+  [#150](https://github.com/jscraik/skills-sdk/pull/150)
+- Compare a runtime copy with its source or maintain an existing entrypoint.
+  Replacement requires an explicit `--apply` and a matching digest.
+  [#32](https://github.com/jscraik/skills-sdk/pull/32)
+- Check a complete plugin separately from its individual skills. Plugin
+  validation binds the captured package to its own candidate identity.
+  [#52](https://github.com/jscraik/skills-sdk/pull/52),
+  [#93](https://github.com/jscraik/skills-sdk/pull/93)
+- Assess scenario and scorer quality locally. Evaluation now requires text
+  evidence and binds delivery probes to the plugin being evaluated.
+  [#40](https://github.com/jscraik/skills-sdk/pull/40),
+  [#200](https://github.com/jscraik/skills-sdk/pull/200)
+
+### For maintainers
+
+- Trial dynamic test batches on two CircleCI nodes with full revision checks.
+
+- [Preview publisher branch cleanup](docs/circleci-publisher.md#retire-a-merged-branch)
+  before approving the removal of a merged branch at its reviewed commit.
+
+- Check release notes during PR validation. Package and dependency changes
+  need a new entry under Unreleased. See the [changelog rules](CONTRIBUTING.md#changelog)
+  for migration guidance and the internal refactor exception.
+
+- Use the [verification phases](CODESTYLE.md#verification-for-maintainers-and-agents)
+  for the pinned Python environment, local hooks, static checks, dependency
+  audit and tests. The repository binds these checks to Codestyle 0.14.0.
+  [#199](https://github.com/jscraik/skills-sdk/pull/199),
+  [#201](https://github.com/jscraik/skills-sdk/pull/201)
+
 ## 0.1.0
 
 - Establish the public, portable Python package boundary.

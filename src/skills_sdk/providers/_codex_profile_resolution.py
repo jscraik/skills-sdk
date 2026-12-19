@@ -7,7 +7,7 @@ import json
 import math
 import tomllib
 from dataclasses import dataclass
-from typing import cast
+from typing import TypeGuard, cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -133,7 +133,7 @@ def _json_values_are_bounded(value: object) -> None:
 
 def _queue_json_children(item: object, depth: int, pending: list[tuple[object, int]]) -> None:
     if type(item) is dict:
-        pending.extend(_json_mapping_members(item, depth))
+        pending.extend(_json_mapping_members(cast(dict[object, object], item), depth))
     elif type(item) is list:
         pending.extend((member, depth + 1) for member in item)
     else:
@@ -167,7 +167,7 @@ def _validate_catalogue_entry(entry: object) -> None:
 def _catalogue_entry_fields(entry: object) -> dict[str, object]:
     if type(entry) is not dict or set(entry) - _CATALOGUE_FIELDS:
         raise _dependency_error()
-    return entry
+    return cast(dict[str, object], entry)
 
 
 def _valid_catalogue_field(key: str, value: object) -> bool:
@@ -209,9 +209,11 @@ def _reasoning_levels(value: object) -> tuple[str, ...]:
 def _reasoning_level(value: object) -> str:
     if type(value) is not dict or set(value) != {"effort", "description"}:
         raise _dependency_error()
-    if not _text(value["effort"]) or not _text(value["description"]):
+    fields = cast(dict[str, object], value)
+    effort = fields["effort"]
+    if not _text(effort) or not _text(fields["description"]):
         raise _dependency_error()
-    return value["effort"]
+    return effort
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,8 +262,9 @@ def _catalogue(payload: object, model: str) -> tuple[str, str]:
 def _catalogue_models(data: object) -> list[object]:
     if type(data) is not dict or "models" not in data or set(data) - {"client_version", "models"}:
         raise _dependency_error()
-    _validate_client_version(data)
-    models = data["models"]
+    fields = cast(dict[str, object], data)
+    _validate_client_version(fields)
+    models = fields["models"]
     if not _bounded_models_list(models):
         raise _dependency_error()
     return models
@@ -274,7 +277,7 @@ def _validate_client_version(data: dict[str, object]) -> None:
             raise _dependency_error()
 
 
-def _bounded_models_list(models: object) -> bool:
+def _bounded_models_list(models: object) -> TypeGuard[list[object]]:
     return type(models) is list and 1 <= len(models) <= 256
 
 

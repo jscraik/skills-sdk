@@ -9,6 +9,8 @@ from typing import cast
 
 import pytest
 import yaml
+from test_pre_execution_safety_contracts import safety_for_package
+from test_provider_execution_contracts import _request
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -26,8 +28,6 @@ from skills_sdk.models.provider_call import TextProviderAdapterDescriptor
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
 from skills_sdk.providers import ProviderAdapterComplete, ProviderAdapterFailure
-from tests.test_pre_execution_safety_contracts import safety_for_package
-from tests.test_provider_execution_contracts import _request
 
 REVISION = "1" * 40
 
@@ -173,7 +173,7 @@ def _run_supplied_output(
 ) -> tuple[EvaluationReceiptV2, ProviderExecutionRequest]:
     payload = _case_prompt(definition)
     request = _prepared_request(definition, payload)
-    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(payload), _safety_for(definition, request))
     adapter = _adapter(request, output)
     evidence = _evidence(definition, request, output)
     return asyncio.run(execute_selected_case(definition, request, inputs, adapter, evidence)), request
@@ -448,7 +448,7 @@ def test_forged_selected_case_cannot_exceed_deterministic_pattern_bytes(tmp_path
         deterministic_assertions=((definition.semantic_assertions[-1][0], "contains", "x" * 16_385),),
     )
 
-    inputs = SelectedCaseExecutionInput(input_payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(input_payload), _safety_for(definition, request))
     with pytest.raises(ContractError, match="invalid_selected_case_definition"):
         asyncio.run(execute_selected_case(forged, request, inputs, None, None))
 

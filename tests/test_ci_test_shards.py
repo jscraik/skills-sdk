@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.ci_test_shards import check_results, select, verify
+from scripts.ci_test_shards import _parse_selection, _pytest_targets, _timing_plan, check_results, select, verify
 from scripts.circleci_standards import command_contract_findings, validation_scheduled
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,6 +172,19 @@ def test_partition_is_complete_balanced_and_rejects_ambiguous_inputs() -> None:
             select(values, index, total)
 
 
+def test_workers_collect_whole_files_without_expanding_partial_selections() -> None:
+    """Follow historical file assignments and keep every parameter in its assigned file."""
+    ids = [f"test_{name}.py::test_x[{i}]" for name, size in zip("abcd", (4, 3, 2, 1), strict=True) for i in range(size)]
+    first = ["test_a.py", "test_b.py"]
+    parts = [select(ids, index, 2, first) for index in range(2)]
+    assert sorted(parts[0] + parts[1]) == ids
+    assert [len(part) for part in parts] == [7, 3]
+    assert select(ids[::-1], 0, 2, first) == parts[0]
+    assert _pytest_targets(ids, parts[0]) == first
+    assert _pytest_targets(ids, parts[1]) == ["test_c.py", "test_d.py"]
+    assert _pytest_targets(ids, ids[:2]) == ids[:2]
+
+
 def test_collection_errors_in_junit_are_not_success(tmp_path: Path) -> None:
     """Reject setup or collection errors even with a matching test count."""
     path = tmp_path / "result.xml"
@@ -187,25 +200,31 @@ def test_collection_errors_in_junit_are_not_success(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "reason", "accepted"),
+    ("kind", "reason"),
     [
-        ("pytest.skip", "requires native Linux procfs zombie observation", True),
-        ("pytest.skip", "unexpected environment failure", False),
-        ("pytest.xfail", "requires native Linux procfs zombie observation", False),
+        ("pytest.skip", "requires native Linux procfs zombie observation"),
+        ("pytest.skip", "unexpected environment failure"),
+        ("pytest.xfail", "requires native Linux procfs zombie observation"),
     ],
 )
-def test_only_documented_platform_skip_is_accepted(tmp_path: Path, kind: str, reason: str, accepted: bool) -> None:
+def test_all_skips_block_validation(tmp_path: Path, kind: str, reason: str) -> None:
     path = tmp_path / "result.xml"
     name = "test_native_linux_zombie_is_dead_even_while_pid_probe_succeeds"
     case = ET.Element("testcase", classname="tests.test_process_observation", name=name)
     ET.SubElement(case, "skipped", type=kind, message=reason)
     ET.ElementTree(case).write(path)
     identities = [f"tests/test_process_observation.py::{name}"]
-    if accepted:
+    with pytest.raises(ValueError, match="unexpected skip"):
         check_results(path, identities)
-    else:
-        with pytest.raises(ValueError, match="unexpected skip"):
-            check_results(path, identities)
+
+
+def test_empty_report_cannot_prove_coverage(tmp_path: Path) -> None:
+    path = tmp_path / "result.xml"
+    path.write_text("<testsuite/>")
+    with pytest.raises(ValueError, match="empty test report"):
+        check_results(path, [])
+    with pytest.raises(ValueError, match="complete successful selection"):
+        check_results(path, ["test_fixture.py::test_value"], idle_node=True)
 
 
 def test_equal_count_wrong_junit_and_shared_omissions_fail(tmp_path: Path) -> None:
@@ -242,3 +261,73 @@ def test_required_join_cannot_omit_a_shard_or_installed_proof() -> None:
     config = yaml.safe_load((ROOT / ".circleci/config.yml").read_text())
     config["jobs"]["tests"]["parallelism"] = 1
     assert command_contract_findings(config)
+
+
+def _timing_fixture(root: Path) -> dict[str, str]:
+    environment = _fixture_environment()
+    (root / "test_extra.py").write_text("def test_extra(): pass\n")
+    (root / "test_other.py").write_text("def test_other(): pass\n")
+    _initialize_fixture(root, environment)
+    _run_shard_command(root, environment, "collect", check=True)
+    cli = root / "circleci"
+    cli.write_text(
+        '#!/bin/sh\nset -eu\n[ "$1 $2 $3 $4 $6" = "tests run --split-by=timings --timings-type=file --total=2" ]\n'
+        '[ "$(cat)" = "$(printf "test_extra.py\\ntest_fixture.py\\ntest_other.py")" ]\n'
+        'case "$5" in --index=0) echo "test_other.py test_extra.py";; --index=1) echo test_fixture.py;; *) exit 2;;\n'
+        'esac | sh -c "${7#--command=}"\n'
+    )
+    cli.chmod(0o755)
+    return {**environment, "PATH": f"{root}{os.pathsep}{environment['PATH']}"}
+
+
+def test_timing_selection_requires_agreement_and_fresh_success(tmp_path: Path) -> None:
+    environment = _timing_fixture(tmp_path)
+    for index in range(2):
+        _run_shard_command(tmp_path, environment, "run", "--timings", "--index", str(index), check=True)
+    output = tmp_path / "test-results"
+    assert (output / "shard-0.txt").read_text() == "test_extra.py\ntest_other.py\n"
+    _run_shard_command(tmp_path, environment, "verify", check=True)
+    path = output / "shard-1.json"
+    receipt = json.loads(path.read_text())
+    path.write_text(json.dumps({**receipt, "first_files": ["test_fixture.py"]}))
+    with pytest.raises(ValueError, match="disagree"):
+        verify(output, receipt["revision"])
+    (tmp_path / "circleci").write_text("#!/bin/sh\nexit 3\n")
+    assert _run_shard_command(tmp_path, environment, "run", "--timings", "--index", "1").returncode
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("files", [[], ["unknown"], ["a", "a"], ["a", "b"]])
+def test_invalid_timing_plan_cannot_select_tests(files: list[str]) -> None:
+    with pytest.raises(ValueError, match="invalid timing allocation"):
+        select(["a::one", "b::two"], 0, 2, files)
+
+
+@pytest.mark.parametrize("raw", ["a b", "a\nb\n", "  b\t a \r\n"])
+def test_circleci_selection_preserves_exact_file_tokens(raw: str) -> None:
+    assert _parse_selection(raw, {"a", "b", "c"}) == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [(" \n", "empty"), ("a b\na", "duplicate"), ("a foreign", "unknown"), ("a b c", "entire")],
+)
+def test_circleci_selection_rejects_invalid_tokens(raw: str, reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        _parse_selection(raw, {"a", "b", "c"})
+
+
+def test_ambiguous_path_fails_before_timing_split() -> None:
+    with pytest.raises(ValueError, match="without whitespace"):
+        _timing_plan(["test a.py::test_x", "test_b.py::test_y"], 0)
+
+
+def test_collection_ignores_inherited_selection_and_restores_it(tmp_path: Path) -> None:
+    source = tmp_path / "test_selection.py"
+    source.write_text("def test_first(): pass\ndef test_second(): pass\n")
+    code = "import os; from scripts.ci_test_shards import collect; print(collect(), os.environ['PYTEST_ADDOPTS'])"
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]), PYTEST_ADDOPTS="-k first")
+    result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "test_selection.py::test_second" in result.stdout
+    assert result.stdout.strip().endswith("-k first")

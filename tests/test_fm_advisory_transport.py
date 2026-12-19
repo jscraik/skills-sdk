@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from test_fm_advisory import _driver, _verdict, request_data
-from test_process_observation import assert_process_terminated, read_process
+from test_process_observation import assert_process_terminated, pid_marker_script, read_process
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -32,10 +33,26 @@ def test_advisory_timeout_or_cancel_stops_descendant(
 
 def _descendant_script(marker: Path) -> str:
     return (
-        "import subprocess,sys,pathlib,time; "
+        "import subprocess,sys,time; "
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
-        f"pathlib.Path({str(marker)!r}).write_text(str(p.pid)); time.sleep(60)"
+        f"{pid_marker_script(marker, 'p.pid')}; time.sleep(60)"
     )
+
+
+def test_descendant_pid_is_hidden_until_complete(tmp_path: Path) -> None:
+    marker = tmp_path / "owned-child.pid"
+    probe = (
+        "import pathlib, subprocess, time, types\n"
+        "subprocess.Popen = lambda *args: types.SimpleNamespace(pid=12345)\n"
+        "time.sleep = lambda seconds: None\n"
+        "def observe(path, text):\n"
+        "    with path.open('w') as stream:\n"
+        f"        assert not pathlib.Path({str(marker)!r}).exists()\n"
+        "        stream.write(text)\n"
+        "pathlib.Path.write_text = observe\n"
+    )
+    subprocess.run([sys.executable, "-I", "-c", probe + _descendant_script(marker)], check=True, timeout=5)
+    assert marker.read_text() == "12345"
 
 
 def _stub_transport(monkeypatch: pytest.MonkeyPatch, marker: Path) -> tuple[list[tuple[str, ...]], list[Path]]:

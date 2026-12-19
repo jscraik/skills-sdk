@@ -16,7 +16,9 @@ from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import assess_scenario_coverage
 from skills_sdk.evaluation import quality as quality_module
 from skills_sdk.models.coverage import ScenarioCoveragePlan, ScenarioCoverageResult
+from skills_sdk.models.validation import SkillPackageValidation
 from skills_sdk.validation import validate_skill_package
+from skills_sdk.validation.skill_package import SkillValidationPolicy
 
 REVISION = "1" * 40
 
@@ -279,13 +281,15 @@ def _change_during_final_capture(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     original = quality_module.validate_skill_package
     calls = 0
 
-    def changing_validation(*args: object, **kwargs: object) -> object:
+    def changing_validation(
+        package_root: Path, *, source_revision: str, policy: SkillValidationPolicy | None = None
+    ) -> SkillPackageValidation:
         nonlocal calls
         calls += 1
         if calls == 3:
             skill = root / "SKILL.md"
             skill.write_text(skill.read_text() + "Changed during audit.\n")
-        return original(*args, **kwargs)
+        return original(package_root, source_revision=source_revision, policy=policy)
 
     monkeypatch.setattr(quality_module, "validate_skill_package", changing_validation)
 

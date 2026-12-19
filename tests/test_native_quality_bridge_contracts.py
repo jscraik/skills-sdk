@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance
 from jsonschema import Draft202012Validator
 from jsonschema import ValidationError as SchemaValidationError
 from pydantic import ValidationError
@@ -18,7 +19,11 @@ from test_quality_workflow import _assessment
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation.quality_workflow import check_local_quality
-from skills_sdk.models.native_quality import NativeLocalCheckRequest, NativeLocalCheckResult
+from skills_sdk.models.native_quality import (
+    NativeLocalCheckRequest,
+    NativeLocalCheckResult,
+    NativeScorerCalibrationReceipt,
+)
 from skills_sdk.models.observed_calibration import (
     HeldOutCalibrationProbe,
     NativeCalibrationPlan,
@@ -95,7 +100,7 @@ def test_native_result_retains_the_selected_observation(tmp_path: Path, blocked:
     result = _assess_native_quality(package, request, observed)
     if blocked:
         assert result.blocked_stage == "scorer-calibration"
-        assert result.stages[-1].receipt.observation == observed
+        assert _fixture_instance(result.stages[-1].receipt, NativeScorerCalibrationReceipt).observation == observed
         assert NativeLocalCheckResult.model_validate_json(result.model_dump_json()) == result
     else:
         assert result.status == "local_checks_passed"
@@ -149,6 +154,7 @@ def _assert_native_schema_examples(passed: NativeLocalCheckResult, registry: Sch
         ("native-scorer-calibration.v1", passed.stages[-2].receipt),
     ]
     for name, value in values:
+        assert value is not None
         payload = value.model_dump(mode="json")
         Draft202012Validator(registry.load(name)).validate(payload)
         registry.validate(name, payload)

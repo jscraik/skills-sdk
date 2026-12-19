@@ -29,6 +29,20 @@ identifies the inspected source. Keep the tracked fixture for practice.
 See the [CLI reference](cli.md#revision-metadata-and-captured-content) for
 revision requirements and capture limits.
 
+## Reproduce package validation
+
+Run five synthetic cases from the checkout root after setup.
+
+```bash
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen --no-sync python scripts/verify_scenario.py package-validation
+```
+
+Open the printed `summary.json` under `.tmp/`. Exit zero means the valid
+and corrected inputs passed and the missing description, invalid revision
+and name mismatch produced their expected blockers. Each case records the
+command, streams, exit status, input hashes and filesystem differences.
+The revisions are synthetic. Keep the evidence local and remove it after review.
+
 ## Recover from a blocked check
 
 For `"status": "blocked"`, use the finding's `code` and `message` to decide

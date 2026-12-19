@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -149,7 +149,7 @@ def _lock_path(target: Path) -> Path:
 
 
 @contextmanager
-def _exclusive_lock(path: Path) -> Iterator[None]:
+def _exclusive_lock(path: Path) -> Generator[None]:
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -348,18 +348,28 @@ def test_symlink_loop_backup_root_is_a_typed_blocker(
     assert json.loads(capsys.readouterr().out)["status"] == "blocked"
 
 
+def _without_host_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_import = builtins.__import__
+
+    def guarded_import(
+        name: str,
+        globals: dict[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> object:
+        if name == "skills_sdk.host.entrypoint":
+            raise ModuleNotFoundError("unsupported host")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+
+
 def test_unsupported_host_adapter_import_is_a_typed_blocker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _source, _target, _backup, args = _fixture(tmp_path)
-    real_import = builtins.__import__
-
-    def guarded_import(name: str, *positional: object, **keywords: object) -> object:
-        if name == "skills_sdk.host.entrypoint":
-            raise ModuleNotFoundError("unsupported host")
-        return real_import(name, *positional, **keywords)
-
-    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    _without_host_adapter(monkeypatch)
     assert main([*args, "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "blocked"
 

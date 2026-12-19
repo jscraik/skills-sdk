@@ -46,29 +46,20 @@ those bytes in a manifest under the earlier candidate identity.
 
 ### Package, schema and integration paths
 
-There are three related package-processing paths. A package path captures a filesystem view
-and validates its entrypoint and files. Intake combines that validation with a
-caller-supplied source and ownership context to produce a read-only normalized
-receipt. Build runs only after resolved identity and passing validation to
-compose a candidate-bound manifest and receipt. A contract path
-validates JSON-shaped payloads against packaged schemas and, for registered
-families, applies the corresponding Pydantic invariants.
+The first map shows three independent calls. Each uses the same validation
+service. Intake also requires source and ownership context. Only a successful
+build produces a manifest. The next two maps show how the SDK checks contract
+payloads and which components consume local evidence.
 
 ```text
-Package source
-    |
-    v
-validation/skill_ir.py + validation/skill_package.py
-    |
-    +--> SkillPackageValidation (pass or typed blockers)
-    |
-    +--> intake/normalization.py + SkillPackageIntakeContext
-    |        |
-    |        +--> SkillPackageIntakeReceipt (normalized decision or typed blockers)
-    |
-    +--> packaging/manifest.py (only after validation passes)
-             |
-             +--> PackageManifest + PackageReceipt
+Standalone package calls
+    +--> validate: validation/skill_ir.py and validation/skill_package.py
+    |        +--> SkillPackageValidation (pass or blocked)
+    +--> intake: intake/normalization.py with SkillPackageIntakeContext
+    |        +--> SkillPackageIntakeReceipt (normalised decision or typed blockers)
+    +--> build: packaging/manifest.py calls the validator
+             +--> validation blocked: blocked PackageReceiptV2 with the first blocker
+             +--> validation passed: built PackageReceiptV2 with a PackageManifest
 
 JSON-shaped contract payload
     |
@@ -91,11 +82,14 @@ Local candidate-bound contracts
     |     no discovery, credentials, network transport, or provider truth)
     |
     +--> lifecycle/planning.py
-    |    (intended runtime-lock transition only; no host mutation)
-    |
-    +--> SDK-owned provider, host-runtime, and registry integrations (planned)
-         (separate external action and evidence lanes)
+         (intended runtime-lock transition only; no host mutation)
 ```
+
+The [optional provider adapters](#optional-provider-adapters) and
+[existing-copy maintenance](docs/runtime-copy-integration.md) are implemented
+outside the portable core. The [migration map](docs/migration-map.md) tracks
+the remaining registry and host installation work. A local plan alone cannot
+establish publication, installation or activation.
 
 The CLI is an outer adapter over the implemented local services. `intake`,
 `validate`, and `build` execute the package-processing paths above.
@@ -173,6 +167,18 @@ docstrings and the linked API or CLI guides.
   filesystem, provider, runtime, or publication work.
 - `validation` depends on core and models. It does not depend on the packaging
   service, which keeps the read-only inspection path independently loadable.
+  These lower layers import the owner of each symbol directly. The public
+  `skills_sdk` facade brings higher-level services into the import graph and
+  remains available to external callers. The repository guard checks direct
+  and relative static imports. The import-order tests exercise actual loading.
+- The package build boundary is `build_skill_package` in
+  [the build service](src/skills_sdk/packaging/manifest.py) and the `skills-sdk build`
+  route. The validator owns filesystem inspection and findings. The builder
+  uses the captured records to bind a manifest and receipt to the candidate.
+  Callers provide the package root and source revision. They receive a receipt
+  or a typed blocker without following capture order or rescanning the package.
+  A name mismatch returns a blocked receipt and exit status 2 through the CLI.
+  The [CLI tests](tests/test_skill_package_cli.py) exercise both paths.
 - `packaging` composes validation and packaging models. Standalone hardening
   consumes the build receipt without rescanning source state. Whole-plugin
   hardening recaptures source before and after optional presentation checks to
@@ -520,13 +526,8 @@ work or establish hardened host containment.
 
 ## Validation route
 
-Use the pinned environment for focused proof before a commit or pull request:
-
-```bash
-MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen
-```
-
-Select checks for the changed maintained caller and relevant contract
+Use the [pinned development setup](CODESTYLE.md#verification-for-maintainers-and-agents)
+before a commit or pull request. Select checks for the changed caller and contract
 boundaries. Full local validation is optional when permitted; the appropriate
 current hosted aggregate, independent review and readiness are required before
 merge. A denied local wrapper is a blocked lane, not a reason to bypass a guard

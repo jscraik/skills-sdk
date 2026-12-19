@@ -1,0 +1,13 @@
+extends: substitution
+message: "Use the British spelling '%s' instead of '%s'."
+level: error
+scope: text
+ignorecase: true
+swap:
+  canceled: cancelled
+  canceling: cancelling
+  color: colour
+  colors: colours
+  customize: customise
+  favorite: favourite
+  organize: organise

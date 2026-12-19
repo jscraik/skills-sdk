@@ -36,7 +36,7 @@ from skills_sdk.models.risk import SecurityFinding, SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyEvidenceReference, PackageSafetyReviewer
 from skills_sdk.models.validation import ValidationSeverity
 
-_PLUGIN_SAFETY_MODELS = frozenset(
+_PLUGIN_SAFETY_MODELS: frozenset[type[BaseModel]] = frozenset(
     {
         *_PLUGIN_MODELS,
         PluginPackageValidation,
@@ -113,7 +113,7 @@ def _normalize_safety_scalar(item: object) -> object:
     if _has_exact_type(kind, (type(None), str, bool, int, float)):
         return item
     if kind is datetime:
-        return _format_timestamp(item)
+        return _format_timestamp(cast(datetime, item))
     if _has_exact_type(kind, (PackageFileRole, ValidationSeverity)):
         return cast(PackageFileRole | ValidationSeverity, item).value
     raise ValueError("plugin safety evidence requires canonical models, containers and JSON scalars")

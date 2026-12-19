@@ -69,10 +69,14 @@ def _matches_plugin_capture_pins(
     return capture.mode_manifest_sha256 == expected_modes and observed_children == expected_children
 
 
+def _has_mcp(capture: PluginPackageValidation) -> bool:
+    return any(item.path == "mcp.json" for item in capture.files)
+
+
 def _supported_root_manifest(request: PluginQualityRequest, capture: PluginPackageValidation) -> bool:
     from skills_sdk.models.plugin_quality import PluginQualityRequestV2
 
-    if any(item.path == "mcp.json" for item in capture.files):
+    if _has_mcp(capture):
         return False
     if not isinstance(request, PluginQualityRequestV2):
         return True
@@ -228,10 +232,16 @@ def _bind_child(result: LocalCheckResultV2, expected: PluginQualityChild, captur
     if result.request != expected.request:
         raise ValueError("child quality must retain the selected request")
     candidate = expected.request.candidate
-    if any(not _revision_matches(stage.receipt.candidate, candidate) for stage in result.stages):
-        raise ValueError("child stages must retain the selected source revision")
+    _check_stage_revisions(result, expected)
     if candidate != capture.validation.candidate:
         raise ValueError("child quality must bind its captured subtree")
+
+
+def _check_stage_revisions(result: LocalCheckResultV2, expected: PluginQualityChild) -> None:
+    for stage in result.stages:
+        target = expected.request.update_baseline if stage.name == "baseline" else expected.request.candidate
+        if target is None or not _revision_matches(stage.receipt.candidate, target):
+            raise ValueError("child stages must retain the selected source revision")
 
 
 def _require_success(result: PluginQualityResult) -> None:

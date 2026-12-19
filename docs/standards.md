@@ -9,8 +9,21 @@ for the contributor steps.
 | When | Required evidence |
 | --- | --- |
 | Before committing or opening a PR | Focused proof for the change, applicable schema and compatibility checks, codestyle, and diff hygiene. Record the command outcomes. |
-| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, qualifying independent review, zero unresolved findings, and an update readiness receipt. |
+| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, qualifying independent review, zero unresolved findings, and an update readiness receipt. |
 | After a change lands on `main` | Full CI validation. |
+
+The OSV job verifies the lockfile audit stored by `prepare` against the PR
+head and the prepared revision. Missing, incomplete or stale evidence fails
+the job and blocks `validate`. PR readiness requires an authenticated
+`ci/circleci: osv-audit` success for the current head posted within six
+hours. If the prepared evidence expires, rerun the validation workflow from
+`prepare` to collect a fresh snapshot. Rerunning only `osv-audit` reuses the
+expired receipt. The baseline continues to require the installed-environment
+pip-audit run.
+
+The standalone OSV verifier uses only the Python standard library. It runs
+through pyenv in the pinned `cimg/python:3.12.12` image so the verification
+job can check evidence without installing the mise project environment.
 
 The [scope classifier](#ordinary-prose-validation) permits the shorter route
 only for allowlisted ordinary prose. Source, configuration, contributor
@@ -20,11 +33,8 @@ for blocked checks and when to rerun.
 
 ## Validation entrypoints
 
-Install `uv` and Vale from `.mise.toml` with
-`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise install python uv ruff vale`, then create
-the project environment with
-`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv sync --frozen`.
-The validation
+Use the [verification guide](../CODESTYLE.md#verification-for-maintainers-and-agents)
+for ordinary setup or shared Python baseline verification. The validation
 wrappers apply the same checkout-scoped trust binding and invoke `uv` through
 `mise`, so an ambient tool release or persistent global trust record cannot
 silently change the proof path.
@@ -36,6 +46,39 @@ structural standards program, where local execution is permitted.
 codestyle, the full test suite, package builds, installed-package proof and
 diff hygiene. A full local run is optional, not required before every commit
 or pull request. Required hosted validation and review remain merge gates.
+
+The quality phase checks the lockfile with image support and verifies CPython
+3.12.16 inside the project environment. CircleCI provisions that interpreter
+through mise. The base container's Python is only for bootstrap. The same
+phase runs the Ruff preview rule RUF055 and mypy. The full local wrapper
+and CircleCI prepare job also run `bash scripts/validate-repository.sh baseline`
+for ty, pytest collection, focused standards and CI tests, and pip-audit.
+The local documentation wrapper omits this network-dependent phase.
+Collection does not execute the full test suite.
+
+## Package CLI reference cases
+
+Run
+`MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest tests/test_package_cli_reference.py`
+in a checkout containing the pre-codestyle commit
+`acfdca1005cf3f54ec2b18b255e765271bc9ac66`. The tests extract its SDK source
+and synthetic skill into a temporary directory. They compare validation and
+build results for a missing package, an invalid revision and a valid skill.
+Stable output must match byte for byte. For timed build receipts, only the
+ordered UTC start and finish values may vary. JSON formatting and object
+key order are immaterial. The tests also compare stderr, exit status and
+fixture contents. These six cases cover the source CLI only.
+
+## Instruction coverage
+
+The [standards checker](../scripts/check_repository_standards.py) requires
+the root guide to link the project documents and shared conduct policy.
+It declares [documentation](AGENTS.md), [scripts](../scripts/AGENTS.md)
+and [SDK source](../src/skills_sdk/AGENTS.md) as separate scopes. Each
+links to the root guide. Other directories, including tests, inherit the
+nearest guide. When ownership changes, update the declarations and test
+missing guides, incorrect links and repairs in `tests/test_python_shape.py`.
+These checks verify repository files. Host discovery needs separate evidence.
 
 ## Validation order and evidence
 
@@ -74,7 +117,7 @@ installed-entrypoint proof. For full scope, the `validate` job succeeds only aft
 the applicable jobs succeed and complete source-bound shard evidence passes
 verification. For docs scope, downstream jobs halt before test-shard and
 installed-package execution; this does not establish full-suite proof.
-The same wrapper accepts `quality`, `docs-tests`, `tests`, `build`, `installed` or `diff`
+The same wrapper accepts `quality`, `baseline`, `docs-tests`, `tests`, `build`, `installed` or `diff`
 for those steps. Running one phase does not establish aggregate completion.
 
 The test phase uses pinned pytest-xdist with four independent worker processes,
@@ -84,8 +127,14 @@ paths and environment changes remain worker-local. CircleCI pins the existing
 does not depend on the provider's default resource class. CircleCI prepares the
 trusted merge once, runs quality checks and builds the wheel, then distributes
 that exact revision and wheel to two test containers and one installed-proof
-container. Each test container runs a disjoint half of the complete collection
-with four workers. Installed proof retains its `large` allocation and runs concurrently.
+container. The full baseline saves its pytest collection against that revision.
+Each test container independently collects the suite and compares it with the
+saved list. CircleCI assigns batches of whole files from a shared queue.
+Each batch runs pytest with four workers. Both containers
+record the same partition from their respective selections. The join rejects
+conflicting plans, missing or repeated cases and results from another revision.
+The local shard runner without `--timings` uses alternating sorted test IDs.
+Installed proof retains its `large` allocation and runs concurrently.
 The required `validate` check waits for both lanes and verifies complete,
 successful test receipts against the prepared revision. The full local wrapper
 retains sequential phases. Runtime source recapture, calibration,
@@ -108,11 +157,18 @@ failure or cancellation; child tasks and threads cannot use a parent's cache.
 Both test routes write JUnit results under `test-results/`. CircleCI uploads
 these results to expose per-test timings and failures in its Tests tab. The XML
 includes test file names for timing-based splitting. Test uploads do not enable
-paid test selection or automatic retries. Static sharding retains every test.
+paid test selection or automatic retries. The dynamic splitting trial uses
+two nodes with four pytest workers each. Each node checks every batch and
+combines its results before the existing full collection check. Dynamic
+splitting can incur charges beyond the included test allowance.
 Missing, failed, stale or inconsistent shard evidence fails validation.
-The shard verifier permits platform skips only for the test IDs and reasons
-listed in [the shard runner](../scripts/ci_test_shards.py). Unexpected skips
-and expected failures fail validation.
+The [shard runner](../scripts/ci_test_shards.py) compares every JUnit case
+with the collected selection. A skipped case, an expected failure reported
+as skipped, or a missing result fails validation. An idle node can return
+an empty report only when its assignment is empty. Both nodes must agree
+on the allocation and together cover every collected test.
+If the runner lacks a required
+platform capability, rerun on a compatible host. Keep the failed result.
 
 ### Diagnose an installed-package check
 
@@ -148,7 +204,7 @@ It runs schema drift, all codestyle/structural/link/prose checks, documentation-
 contract tests and diff hygiene
 only after an exact-change classifier accepts ordinary prose. The allowlist is
 `docs/` prose with Markdown, MDX, AsciiDoc or reStructuredText suffixes, plus
-root `README.md`, `ARCHITECTURE.md`, `UBIQUITOUS.md`, `CHANGELOG.md` and
+root `README.md`, `ARCHITECTURE.md`, `GLOSSARY.md`, `CHANGELOG.md` and
 `SUPPORT.md`. Instructions, validation policy, templates, executable examples,
 source, fixtures, configuration and dependencies are outside that exception.
 Both `CONTRIBUTING.md` and `docs/standards.md` require full scope, as
@@ -192,6 +248,66 @@ All accepted-main push runs remain full. Documentation proof does not establish
 full behavioural regression, build or installed-entrypoint proof, and must be reported
 as documentation-only rather than as a full aggregate result.
 
+### Community verification
+
+Run `bash scripts/verify-community.sh` from the repository root with GitHub
+CLI read access. Set `CODESTYLE_SKILL` to the trusted Codestyle 0.17.0
+skill directory containing `scripts/codestyle.py`. This separate account
+check needs no local plugin path in the SDK or its CircleCI configuration.
+
+1. Check the reported [shared revision](https://github.com/jscraik/.github/commits/main)
+   and the conduct link in the GitHub community profile. Inspect the shared
+   templates and policies against the [override register](../AGENTS.md#github-community-defaults).
+2. After reviewing the effective defaults, the reviewer supplies
+   `CODESTYLE_GITHUB_REVIEW` as `jscraik/skills-sdk@<shared commit>`.
+   Rerun the command and retain the proposed `override_sha256` from
+   `scaffold.community_check` with the reviewed revision and files.
+3. An authorised reviewer must check each dependency, owner and retirement
+   condition before supplying `CODESTYLE_GITHUB_OVERRIDES_SHA256`. Rerun
+   with both reviewed values. Require a verified community result. Never
+   copy a newly observed digest into an approval automatically.
+
+Keep attestations outside the candidate. Refresh the review when shared
+defaults, local overrides or root guidance change. Run this gate in a trusted
+review context. An ordinary CircleCI quality result cannot attest to GitHub
+inheritance or approve the candidate's own overrides.
+
+### Hooks and secret scans
+
+Follow the [local pre-commit checks](../CONTRIBUTING.md#local-pre-commit-checks)
+to inspect existing hooks and set up the pinned tools. The
+`bash scripts/validate-repository.sh quality` phase invokes the staged
+whitespace check, which can see an empty index in CI. The `diff` phase
+checks committed changes against `SDK_CI_BASE_SHA` for a pull request.
+Quality runs the Python hook on tracked Python files. It runs the same codestyle
+script as the pre-commit hook in a separate timed step so it runs only once.
+
+The same phase runs Gitleaks on the working directory and on all commits
+reachable from `HEAD`. The history check requires a complete checkout.
+CircleCI's prepare job uses a full checkout before calling the wrapper.
+Both scans redact findings and return status 23 for a detection. The
+[scanner configuration](../.gitleaks.toml) excludes ignored pytest reports
+and the exact placeholder JWT used in two registry rejection tests.
+
+### Package validation diagnostics
+
+The maintainer caller wraps `skills-sdk validate` and preserves its stdout
+and exit status. Give each invocation a new diagnostic filename in an
+existing private directory outside the package. For example:
+
+```sh
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen python scripts/capture_package_validation.py candidate --source-revision "$REVISION" --diagnostic-file evidence/validation.jsonl
+```
+
+A blocked validation creates one owner-only record with the operation,
+outcome and exit status. The record excludes package paths, raw input, and
+the original finding message. Successful validation creates no record.
+If the validator cannot start, the caller exits with status 1, emits a fixed
+stderr message and attempts to record a failed operation. A persistence
+failure preserves the original result. A separate cleanup warning means an
+owner-only temporary record may remain, even after successful publication.
+The caller removes records from the private directory after review.
+
 ### Repository-wide checks
 
 The standards program scans Python source, scripts, tests, and examples for
@@ -203,6 +319,16 @@ immutable full-commit references for third-party actions and reusable
 workflows, required ignored output, and local Markdown link targets; and fails
 with typed, path-bound findings. Local actions and digest-bound container
 actions retain their native reference forms.
+
+The Python checker enforces the 500-line file cap, callable span and
+complexity, statement nesting, and static SDK dependency direction.
+The shape suite exercises its command-line exit for accepted and
+over-limit files. The dependency suite covers absolute and relative
+imports of the root SDK facade as well as direct imports of the owning
+module. These checks cover source shape and static edges. Review
+cohesion, dynamic imports, and public side effects against
+[the architecture guide](../ARCHITECTURE.md#dependency-direction-and-boundaries)
+and the applicable SDK behavior tests.
 
 The narrower semantic MyPy lane is intentional: versioned frozen Pydantic
 models retain their public v2-subclasses-v1 compatibility, while the structural

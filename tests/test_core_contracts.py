@@ -16,7 +16,7 @@ from skills_sdk.core.paths import (
     PORTABLE_PATH_CONTROL_PATTERN,
 )
 from skills_sdk.core.receipts import CandidateIdentity, parse_receipt
-from skills_sdk.core.schema_registry import SCHEMA_NAMES, SchemaRegistry, _packaged_validation_resources
+from skills_sdk.core.schema_registry import SCHEMA_NAMES, SchemaRegistry, _packaged_schema
 
 EXPECTED_PORTABLE_PATH_PATTERN = (
     rf"^(?=.*\S)(?![\s\S]*(?:{PORTABLE_PATH_CONTROL_PATTERN}))(?!/)(?!.*\\)(?!.*(?:^|/)\.\.?(?:/|$))(?![^/]*:)(?!.*//)"
@@ -99,7 +99,7 @@ def _counted_schema_load(names: list[str], monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_schema_validation_reuses_packaged_resources_across_instances(monkeypatch: pytest.MonkeyPatch) -> None:
     names: list[str] = []
-    _packaged_validation_resources.cache_clear()
+    _packaged_schema.cache_clear()
     _counted_schema_load(names, monkeypatch)
     try:
         SchemaRegistry().validate("receipt-base.v1", _receipt())
@@ -107,9 +107,9 @@ def test_schema_validation_reuses_packaged_resources_across_instances(monkeypatc
         with pytest.raises(ContractError, match="contract_validation_failed"):
             SchemaRegistry().validate("receipt-base.v1", invalid)
         SchemaRegistry().validate("receipt-base.v1", _receipt())
-        assert sorted(names) == sorted(SCHEMA_NAMES)
+        assert sorted(names) == ["package-identity.v1", "receipt-base.v1"]
     finally:
-        _packaged_validation_resources.cache_clear()
+        _packaged_schema.cache_clear()
 
 
 def test_public_schema_mutation_cannot_change_cached_validation() -> None:

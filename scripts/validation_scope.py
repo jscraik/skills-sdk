@@ -8,7 +8,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-_ROOT_PROSE = {"README.md", "ARCHITECTURE.md", "UBIQUITOUS.md", "CHANGELOG.md", "SUPPORT.md"}
+_ROOT_PROSE = {"README.md", "ARCHITECTURE.md", "GLOSSARY.md", "CHANGELOG.md", "SUPPORT.md"}
 _SUFFIXES = {".md", ".mdx", ".adoc", ".rst"}
 
 

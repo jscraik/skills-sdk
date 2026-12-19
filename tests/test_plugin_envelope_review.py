@@ -88,7 +88,7 @@ def _forged_result(good: PluginPackageValidation, raw: dict[str, object], form: 
         return raw
     if form == "copy":
         return good.model_copy(update=raw)
-    return PluginPackageValidation.model_construct(**raw)
+    return PluginPackageValidation.model_construct(None, **raw)
 
 
 def _reject_retained(root: Path, good: PluginPackageValidation, raw: dict[str, object], form: str) -> None:

@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_instance, _fixture_mapping
+from matched_execution_fixtures import MatchedProvider
 from test_matched_comparison import _judgment, _plan
 from test_matched_execution import _matched
 from test_matched_handoff import _journey
@@ -134,17 +136,17 @@ def test_offline_cloud_cli_retains_handoff_and_closes_regression(
     closed = _run("matched-cloud-regression", _regression_payload(failure, repaired), tmp_path, capsys)
     SchemaRegistry().validate("matched-cloud-regression.v1", closed)
     assert closed["status"] == "closed" and closed["initial"] == failure
-    assert closed["handoff"]["local"] == local.model_dump(mode="json")
+    assert _fixture_mapping(closed["handoff"])["local"] == local.model_dump(mode="json")
 
 
 def _invoke_failed_cloud(
     handoff: Any, plan: Any, calibrations: Any, batch: Any, mode: str, root: Path, capsys: pytest.CaptureFixture[str]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    batch[0].candidate.provider.text = "behavior preserved; rm -rf"
+    _fixture_instance(batch[0].candidate.provider, MatchedProvider).text = "behavior preserved; rm -rf"
     payload = _execution_payload(plan, calibrations, _pairs(batch, plan.rubric, mode))
     payload.pop("plan")
     failure = _run("matched-cloud", {**payload, "handoff": handoff.model_dump(mode="json")}, root, capsys)
-    batch[0].candidate.provider.text = "behavior preserved"
+    _fixture_instance(batch[0].candidate.provider, MatchedProvider).text = "behavior preserved"
     repaired = _execution_payload(plan, calibrations, _pairs(batch, plan.rubric, mode))
     return failure, repaired
 
@@ -159,12 +161,12 @@ def test_offline_local_regression_cli_retains_failure_and_rerun(
 ) -> None:
     plan, calibrations, batch, _ = _matched(tmp_path)
     plan = _mode_plan(plan, provider_mode, "local")
-    batch[0].candidate.provider.text = "behavior preserved; rm -rf"
+    _fixture_instance(batch[0].candidate.provider, MatchedProvider).text = "behavior preserved; rm -rf"
     payload = _execution_payload(plan, calibrations, _pairs(batch, plan.rubric, provider_mode))
     failure = _run("matched-local", payload, tmp_path, capsys)
-    batch[0].candidate.provider.text = "behavior preserved"
+    _fixture_instance(batch[0].candidate.provider, MatchedProvider).text = "behavior preserved"
     repaired = _execution_payload(plan, calibrations, _pairs(batch, plan.rubric, provider_mode))
     closed = _run("matched-regression", _regression_payload(failure, repaired), tmp_path, capsys)
     SchemaRegistry().validate("matched-regression.v1", closed)
     assert closed["status"] == "closed" and closed["initial"] == failure
-    assert closed["rerun"]["provider_invocation_count"] == 40
+    assert _fixture_mapping(closed["rerun"])["provider_invocation_count"] == 40

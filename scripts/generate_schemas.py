@@ -3,30 +3,32 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Callable, Iterable
 from functools import partial
 from pathlib import Path
 from typing import Any
 
-import package_safety_schema
-from evaluation_receipt_schema import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import package_safety_schema
+from scripts.evaluation_receipt_schema import (
     append_evaluation_constraints,
     append_evaluation_receipt_constraints,
     append_evaluation_result_constraints,
 )
-from intake_schema import (
+from scripts.intake_schema import (
     append_intake_family_constraints,
     append_inventory_constraints,
     append_package_receipt_constraints,
 )
-from local_check_schema import append_local_check_constraints
-from package_archive_schema import append_package_archive_constraints
-from pre_execution_safety_schema import append_pre_execution_safety_constraints
-from provider_execution_schema import append_provider_execution_constraints
-from registry_public_text_schema import append_registry_identity_constraints
-from runtime_lifecycle_schema import append_runtime_lifecycle_constraints
-from scenario_quality_schema import append_scenario_quality_constraints
-from schema_model_groups import (
+from scripts.local_check_schema import append_local_check_constraints
+from scripts.package_archive_schema import append_package_archive_constraints
+from scripts.pre_execution_safety_schema import append_pre_execution_safety_constraints
+from scripts.provider_execution_schema import append_provider_execution_constraints
+from scripts.registry_public_text_schema import append_registry_identity_constraints
+from scripts.runtime_lifecycle_schema import append_runtime_lifecycle_constraints
+from scripts.scenario_quality_schema import append_scenario_quality_constraints
+from scripts.schema_model_groups import (
     EVALUATION_SCHEMA_MODELS,
     INTAKE_SCHEMA_MODELS,
     PACKAGING_SCHEMA_MODELS,
@@ -34,16 +36,15 @@ from schema_model_groups import (
     PROVIDER_EXECUTION_SCHEMA_MODELS,
     RUNTIME_LIFECYCLE_SCHEMA_MODELS,
 )
-from scorer_receipt_schema import append_scorer_receipt_constraints
-from screening_schema import (
+from scripts.scorer_receipt_schema import append_scorer_receipt_constraints
+from scripts.screening_schema import (
     PORTABLE_PATH_PATTERN,
     append_portable_path_constraints,
     append_risk_constraints,
     append_security_constraints,
     append_skill_validation_constraints,
 )
-from selected_case_schema import append_selected_case_constraints
-
+from scripts.selected_case_schema import append_selected_case_constraints
 from skills_sdk.models.inventory import (
     PackageInventory,
     PackageInventoryRecord,
@@ -204,7 +205,7 @@ def _append_shared_policy(schema: dict[str, Any], filename: str) -> None:
     package_safety_schema.append_package_safety_schema_constraints(schema, filename)
 
 
-_SCHEMA_MODELS = (
+_SCHEMA_MODELS: tuple[tuple[type[package_safety_schema.SchemaModel], str], ...] = (
     (PackageInventoryRecord, "package-inventory.v1.schema.json"),
     (PackageInventory, "package-inventory-set.v1.schema.json"),
     (PackageInventoryRecordV2, "package-inventory.v2.schema.json"),

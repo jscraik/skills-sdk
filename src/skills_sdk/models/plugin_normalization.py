@@ -5,13 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from pydantic import ConfigDict, Field, StrictStr, StringConstraints, field_validator, model_validator
 
-from skills_sdk.models.intake import SkillPackageIntakeReceipt, _intake_evidence_data
+from skills_sdk.models.intake import SkillPackageIntakeContext, SkillPackageIntakeReceipt, _intake_evidence_data
 from skills_sdk.models.inventory import PackageType, _ContractModel
-from skills_sdk.models.package import IntakeDecisionStatus, NormalizedPackage, PackageLifecycleState
+from skills_sdk.models.package import IntakeDecisionStatus, NormalizedPackage, PackageLifecycleState, PackageSource
 from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.plugin import (
     PLUGIN_MANIFEST_MAX_BYTES,
@@ -255,8 +255,8 @@ def _source_provenance_matches(
     source: SkillPackageIntakeReceipt, validation: PluginPackageValidation, normalized: NormalizedPackage
 ) -> bool:
     assert validation.candidate is not None
-    provenance = normalized.source.provenance
-    context = source.context
+    provenance = cast(PackageSource, normalized.source).provenance
+    context = cast(SkillPackageIntakeContext, source.context)
     digest = validation.candidate.content_sha256
     expected = (context.source_repository, context.source_revision, context.source_path, digest)
     observed = (provenance.repository, provenance.revision, provenance.path, provenance.content_sha256)

@@ -1,0 +1,9 @@
+---
+name: sdk
+discover: .venv/bin/python -m scripts.ci_dynamic discover
+run: .venv/bin/python -m scripts.ci_dynamic batch "<< outputs.junit >>"
+outputs:
+  junit: .tmp/sdk-dynamic/results.xml
+options:
+  dynamic-test-splitting: true
+  store-test-results: false

@@ -23,6 +23,25 @@ def test_short_form_join_step_does_not_crash_or_replace_verification() -> None:
     assert ("ci-validation", "missing complete shard evidence verification") in command_contract_findings(config)
 
 
+def test_osv_verification_and_acceptance_dependency_are_required() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["jobs"]["osv-audit"]["steps"].pop()
+    assert ("ci-validation", "missing revision-bound OSV evidence verification") in command_contract_findings(config)
+    config["workflows"]["validation"]["jobs"][-1]["validate"]["requires"].remove("osv-audit")
+    assert not validation_scheduled(config)
+
+
+def test_osv_verification_must_run_in_foreground() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    assert command_contract_findings(config) == []
+
+    steps = config["jobs"]["osv-audit"]["steps"]
+    index = _named_run_index(steps, "Verify current dependency audit evidence")
+    steps[index]["run"]["background"] = True
+
+    assert ("ci-validation", "missing revision-bound OSV evidence verification") in command_contract_findings(config)
+
+
 @pytest.mark.parametrize("job", ["prepare", "tests", "installed", "validate"])
 def test_each_isolated_job_requires_its_own_pinned_tooling(job: str) -> None:
     """Another job's installation cannot satisfy this execution environment."""
@@ -67,6 +86,7 @@ def test_docs_results_upload_in_the_producing_job_and_downstream_tools_are_skipp
         "bash scripts/circleci_pr_contract.sh",
         "mise install python uv ruff vale",
         "bash scripts/validate-repository.sh quality",
+        "bash scripts/validate-repository.sh baseline",
     ],
 )
 def test_required_commands_must_precede_shell_termination(terminator: str, required: str) -> None:
@@ -102,6 +122,19 @@ def test_validation_rejects_widening_the_shared_publisher_exception(rule: int, r
     config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
     scoped = config["workflows"]["cloud-publisher-webhook"]["when"]["and"]
     scoped[rule : rule + 1] = [] if replacement is None else [replacement]
+    assert not validation_scheduled(config)
+
+
+@pytest.mark.parametrize("rule", range(8))
+def test_cleanup_exception_requires_every_trusted_main_condition(rule: int) -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["workflows"]["publisher-cleanup"]["when"]["and"].pop(rule)
+    assert not validation_scheduled(config)
+
+
+def test_cleanup_exception_cannot_include_preflight() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    config["workflows"]["validation"]["when"]["not"]["or"][1]["and"].pop()
     assert not validation_scheduled(config)
 
 
@@ -208,6 +241,10 @@ def _write_damaged_circleci_files(root: Path, damage: str) -> None:
     contract = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text()
     if damage == "base":
         contract = contract.replace(_TRUSTED_VALIDATOR, "false")
+    if damage == "changelog":
+        contract = contract.replace("SDK_CHANGELOG_HEAD=", "UNUSED_HEAD=")
+    if damage == "comment-changelog":
+        contract = contract.replace("SDK_CHANGELOG_BASE=", "# SDK_CHANGELOG_BASE=")
     script.write_text(contract)
 
 
@@ -215,6 +252,8 @@ def _write_damaged_circleci_files(root: Path, damage: str) -> None:
     "damage,expected",
     [
         ("base", "pr-template"),
+        ("changelog", "pr-template"),
+        ("comment-changelog", "pr-template"),
         ("unscheduled", "pr-template"),
         ("filtered", "pr-template"),
         ("conditional", "pr-template"),
@@ -240,4 +279,47 @@ def test_circleci_contract_rejects_missing_trust_proof_and_bad_order(
     _write_damaged_circleci_files(tmp_path, damage)
     findings, enforced = _circleci_findings(tmp_path)
     assert any(finding.code == expected for finding in findings)
-    assert enforced is (damage != "base" and damage not in _WORKFLOW_DAMAGE)
+    assert enforced is (damage not in {"base", "changelog", "comment-changelog"} and damage not in _WORKFLOW_DAMAGE)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mise exec -- uv sync",
+        "mise exec -- uv sync --upgrade",
+        "mise exec -- uv sync --frozen",
+        "mise exec -- uv sync --locked",
+        "echo 'mise exec -- uv sync --locked --extra images'",
+        "exit 0\nmise exec -- uv sync --locked --extra images",
+    ],
+)
+def test_ci_supply_chain_requires_reachable_lock_sync(command: str) -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))
+    steps = config["jobs"]["prepare"]["steps"]
+    index = _named_run_index(steps, "Install pinned repository tools")
+    install = dict(steps[index]["run"])
+    locked_sync = (
+        "env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --locked --extra images"
+    )
+    assert locked_sync in install["command"]
+    install["command"] = install["command"].replace(locked_sync, command)
+    steps[index] = {"run": install}
+
+    assert ("ci-tooling", "missing executable pinned tooling in prepare") in command_contract_findings(config)
+
+
+def test_prepare_uses_full_history_and_provisions_security_tools_before_quality() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / ".circleci/config.yml").read_text())
+    steps = config["jobs"]["prepare"]["steps"]
+    checkout = steps[0]
+    install = _named_run_index(steps, "Install pinned hooks and secret scanner")
+    provision = steps.pop(install)
+    steps[0] = "checkout"
+
+    findings = command_contract_findings(config)
+    assert ("ci-tooling", "prepare requires a full checkout for secret history scanning") in findings
+    assert ("ci-tooling", "prepare must install hooks and the scanner before quality validation") in findings
+
+    steps[0] = checkout
+    steps.insert(install, provision)
+    assert command_contract_findings(config) == []

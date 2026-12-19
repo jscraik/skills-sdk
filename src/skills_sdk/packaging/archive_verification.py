@@ -11,7 +11,7 @@ import zlib
 from collections.abc import KeysView
 from io import BytesIO
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from pydantic import ValidationError
@@ -63,7 +63,7 @@ def _is_symlink(info: ZipInfo) -> bool:
     return stat.S_ISLNK(info.external_attr >> 16)
 
 
-def _sha256_stream(stream: BinaryIO) -> tuple[str, int]:
+def _sha256_stream(stream: IO[bytes]) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
     while chunk := stream.read(1024 * 1024):

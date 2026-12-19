@@ -148,6 +148,12 @@ instances cannot bypass the intake boundary or coerce non-boolean checks.
 Repository slugs are checked before whitespace stripping or byte decoding;
 direct model and service callers cannot normalize invalid raw locators.
 
+Local whole-plugin updates use `plugin-quality-request/v4` and
+`plugin-quality/v4`. Pass a separate prior tree with `--baseline-root`.
+Its package ID and ordered skill paths must match the current tree.
+Versions 1–3 retain their create and external-check contracts and reject
+a supplied baseline. A passing v4 result grants no release authority.
+
 The local archive-source repair adds `archive-source-snapshot/v1`,
 `archive-source-provenance/v1`, `archive-package-source/v1`,
 `normalized-package/v3`, `skill-package-intake-context/v3`,
@@ -239,6 +245,14 @@ case, provider, output, full assertion-contract, judge-adapter, and judge-result
 digest identities; the SDK does not reinterpret textual keyword presence as
 semantic proof. Deterministic text assertions are evaluated locally over the
 private adapter output and are not retained as raw output.
+
+Selected text cases default to `expected_outcome: text`. Positive cases keep
+their check digests. Rerun historical passes that relied on blank output or
+exclusions alone. Add an observable result or explicitly scope an exclusion
+as `diagnostic` or `silence` in the [selected-case example](api.md).
+Controls bind their scope in the expected signals and check digest. Renew
+the candidate, plan and dependent evidence after editing the case. Existing
+receipt schemas and historical parsing remain unchanged.
 
 The v1 models, schemas, fixtures, registry names, parser dispatch, and
 `evaluate_scenario_set` semantics remain unchanged. In particular, v1
@@ -562,6 +576,12 @@ cleanup already did. See the [lifecycle regressions](../tests/test_calibration_l
 and [installed proof](../tests/installed_observed_calibration_smoke.py).
 
 ## Matched evaluation integration
+
+The Python [delivery probe](api.md#check-a-changed-reference-layout)
+is a private input check outside matched plans and receipts. Existing
+shared selections, canonical digests and historical verification use the
+same models. A probe cannot replace a matched result or authorise execution.
+Keep the original plan and observations when preparing revised inputs.
 
 ### Explicit profile adapter
 

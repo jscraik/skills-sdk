@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
 from test_live_selected_case import _Provider
 from test_matched_calibration import DimensionJudge
 from test_matched_comparison import _plan, _scope_fixture
@@ -27,6 +28,7 @@ from skills_sdk.evaluation.observed_calibration import CalibrationProbeExecution
 from skills_sdk.evaluation.pre_execution_safety import SelectedCaseExecutionInput
 from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, load_selected_case
 from skills_sdk.evaluation.skill_context import prepare_selected_case_context
+from skills_sdk.models.evaluation import ScorerProfile
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedComparisonRubric
 from skills_sdk.models.matched_plugin_calibration import MatchedCalibrationTarget, MatchedVariantCalibrationBundle
@@ -35,22 +37,31 @@ from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.models.scorer_quality import ScorerJudgeParameters
+from skills_sdk.providers import JsonValue, ProviderAdapterComplete
 from skills_sdk.validation import validate_plugin_package
 
 type VariantSettings = tuple[int, ProviderIdentityV2 | None, int]
-type MatchedFixture = tuple[object, tuple[object, object], tuple[object, ...], list[str]]
+type MatchedFixture = tuple[
+    MatchedComparisonPlan,
+    tuple[MatchedVariantCalibrationBundle, MatchedVariantCalibrationBundle],
+    tuple[MatchedCaseExecution, ...],
+    list[str],
+]
 
 
 class MatchedProvider(_Provider):
-    def __init__(self, request: object, events: list[str]) -> None:
+    def __init__(self, request: ProviderExecutionRequest, events: list[str]) -> None:
         super().__init__(request, events)
         self.parameters = ScorerJudgeParameters(model=request.provider.model_id, temperature=0.0, trial_count=1)
 
-    async def complete(self, request: object, input_payload: object) -> object:
+    async def complete(self, request: ProviderExecutionRequest, input_payload: object) -> ProviderAdapterComplete:
         assert request.input_sha256 == canonical_json_sha256(input_payload)
-        assert request.candidate.model_dump(mode="json") in [
-            item["candidate"] for item in input_payload["plugin_context"]["selected_skills"]
-        ]
+        assert isinstance(input_payload, dict)
+        plugin = input_payload["plugin_context"]
+        assert isinstance(plugin, dict)
+        skills = plugin["selected_skills"]
+        assert isinstance(skills, list)
+        assert request.candidate.model_dump(mode="json") in [item["candidate"] for item in skills]
         return await super().complete(request, input_payload)
 
 
@@ -60,7 +71,7 @@ class _SelectedFrame:
 
     definition: SelectedCaseDefinition
     request: ProviderExecutionRequest
-    payload: object
+    payload: JsonValue
     context: PluginExecutionContext
 
 
@@ -70,7 +81,7 @@ class _Variant:
 
     frames: tuple[MatchedVariantExecution, ...]
     calibration: MatchedVariantCalibrationBundle
-    scorers: tuple[object, ...]
+    scorers: tuple[ScorerProfile, ...]
 
 
 def _plugin_definitions(root: Path, score: float, count: int) -> tuple[SelectedCaseDefinition, ...]:
@@ -82,7 +93,9 @@ def _plugin_definitions(root: Path, score: float, count: int) -> tuple[SelectedC
     cases[-1]["category"] = "regression"
     packages = [_write_child(root, score, index, cases[index::count]) for index in range(count)]
     return tuple(
-        load_selected_case(packages[index % count], source_revision=REVISION, case_id=case["id"], mode="release")
+        load_selected_case(
+            packages[index % count], source_revision=REVISION, case_id=_fixture_text(case["id"]), mode="release"
+        )
         for index, case in enumerate(cases)
     )
 
@@ -133,7 +146,8 @@ def _calibration_plan(
 
 def _held_out_scorer(identity: dict[str, object]) -> dict[str, object]:
     """Use a leaf scorer declaration without materializing a comparison plan."""
-    scorer = dict(_scope_fixture()["cases"][0]["baseline_scorer"])
+    first = _fixture_mapping(_fixture_list(_scope_fixture()["cases"])[0])
+    scorer = dict(_fixture_mapping(first["baseline_scorer"]))
     scorer.update(candidate=identity, calibration_probe_ids=[f"held-out-{index}" for index in range(6)])
     return scorer
 
@@ -157,12 +171,14 @@ def _probe_definition(index: int, text: str) -> dict[str, object]:
     }
 
 
-def _judge(frame: _SelectedFrame, parameters: ScorerJudgeParameters, score: float, events: list[str]) -> DimensionJudge:
+def _judge(
+    frame: _SelectedFrame, parameters: ScorerJudgeParameters, score: float, events: list[str]
+) -> DimensionJudge[ScorerJudgeParameters]:
     """Create an independent dimensional judge for the exact request."""
     inputs = SimpleNamespace(
         identity=frame.request.provider, parameters=parameters, definition=frame.definition, request=frame.request
     )
-    return DimensionJudge(inputs, score, events)
+    return DimensionJudge(inputs, score, events, parameters)
 
 
 def _calibration_probe(
@@ -182,10 +198,11 @@ def _add_calibration_trials(
     frame: CalibrationProbeExecution, parameters: ScorerJudgeParameters, events: list[str]
 ) -> CalibrationProbeExecution:
     """Give each extra calibration trial its own provider and judge."""
+    assert isinstance(frame.provider, _Provider) and isinstance(frame.judge, DimensionJudge)
     adapters = tuple(
         CalibrationTrialAdapters(
             _Provider(frame.request, events, frame.provider.text),
-            DimensionJudge(frame.judge, frame.judge.score, events),
+            DimensionJudge(frame.judge, frame.judge.score, events, parameters),
         )
         for _ in range(parameters.trial_count - 1)
     )
@@ -198,7 +215,7 @@ def _variant(
     """Prepare one set of ordered cases and its unique calibration targets."""
     selected, parameters = _variant_requests(root, score, settings)
     targets = _calibration_targets(selected, rubric, parameters, events)
-    bundle = _calibration_bundle(selected[0], rubric, parameters, targets)
+    bundle = _calibration_bundle(selected[0], rubric, parameters, tuple(targets[key] for key in sorted(targets)))
     frames = tuple(_execution_frame(frame, parameters, score, events) for frame in selected)
     scorers = tuple(targets[_target_key(frame)].scorer for frame in selected)
     return _Variant(frames, bundle, scorers)
@@ -281,6 +298,8 @@ def _calibration_targets(
 
 def _calibration_target(frame: _SelectedFrame, receipt: MatchedCalibrationReceipt) -> MatchedCalibrationTarget:
     """Bind a retained calibration receipt to the exact child candidate."""
+    assert receipt.calibration is not None
+    assert receipt.calibration.plan is not None
     return MatchedCalibrationTarget(
         skill_path=frame.context.driver_skill_path,
         child_candidate=frame.request.candidate,
@@ -294,16 +313,16 @@ def _calibration_bundle(
     first: _SelectedFrame,
     rubric: MatchedComparisonRubric,
     parameters: ScorerJudgeParameters,
-    targets: dict[tuple[str, str], MatchedCalibrationTarget],
+    targets: tuple[MatchedCalibrationTarget, ...],
 ) -> MatchedVariantCalibrationBundle:
-    """Retain calibration targets in canonical order for the captured plugin."""
+    assert first.context.validation.candidate is not None and first.context.validation.mode_manifest_sha256 is not None
     return MatchedVariantCalibrationBundle(
         plugin_candidate=first.context.validation.candidate,
         mode_manifest_sha256=first.context.validation.mode_manifest_sha256,
         judge=first.request.provider,
         judge_parameters=parameters,
         rubric=rubric,
-        targets=tuple(targets[key] for key in sorted(targets)),
+        targets=targets,
     )
 
 
@@ -368,16 +387,21 @@ def _bound_plan(template: MatchedComparisonPlan, lane: str, left: _Variant, righ
 
 def _bind_variant(raw: dict[str, object], name: str, frames: tuple[MatchedVariantExecution, ...]) -> None:
     """Retain scenario sets and coverage identity from the captured source variant."""
-    capture = frames[0].plugin_context.validation
+    context = frames[0].plugin_context
+    assert context is not None
+    capture = context.validation
     raw[f"{name}_scenarios"] = [frame.definition.scenario_set.model_dump(mode="json") for frame in frames]
-    scope = raw["plugin_scope"]
+    scope = _fixture_mapping(raw["plugin_scope"])
     scope[name] = capture.model_dump(mode="json")
-    scope[f"{name}_coverage"]["candidate"] = capture.candidate.model_dump(mode="json")
+    assert capture.candidate is not None
+    _fixture_mapping(scope[f"{name}_coverage"])["candidate"] = capture.candidate.model_dump(mode="json")
 
 
-def _scope_case(index: int, frame: MatchedVariantExecution, baseline: object, candidate: object) -> dict[str, object]:
-    """Retain the original driver, selected skill paths, and paired scorers for a case."""
+def _scope_case(
+    index: int, frame: MatchedVariantExecution, baseline: ScorerProfile, candidate: ScorerProfile
+) -> dict[str, object]:
     context = frame.plugin_context
+    assert context is not None
     return {
         "case_id": frame.request.case_id,
         "scope": "cross_skill" if len(context.selected_skill_paths) > 1 else "per_skill",

@@ -6,6 +6,7 @@ import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.intake.normalization import intake_skill_package
@@ -96,7 +97,8 @@ def _normalized_package(intake: SkillPackageIntakeReceipt, validation: PluginPac
     """Bind whole-plugin identity to the admitted source owner and provenance."""
     assert intake.context is not None and intake.normalized_package is not None
     assert validation.candidate is not None and validation.manifest is not None
-    context, candidate, manifest = intake.context, validation.candidate, validation.manifest
+    context = cast(SkillPackageIntakeContext, intake.context)
+    candidate, manifest = validation.candidate, validation.manifest
     identity = PluginIdentity(package_id=candidate.package_id, name=manifest.name, version=manifest.version or "")
     source = _normalized_source(context, candidate)
     return NormalizedPackage(

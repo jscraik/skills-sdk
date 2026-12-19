@@ -30,9 +30,10 @@ identifies the source state carried into downstream manifests and receipts.
 _Avoid_: package path, display name, runtime name
 
 **Source revision**:
-The supplied 40-character lowercase hexadecimal revision identifying a
-particular state of the package source, normally a Git revision. It is distinct
-from a package's release version.
+The caller's identifier for the inspected source, normally a Git commit.
+The validator checks for 40 lower-case hexadecimal characters. The caller
+must establish that the files match that revision. See
+[revision metadata](docs/cli.md#revision-metadata-and-captured-content).
 _Avoid_: package version, timestamp, branch name, tag name, uppercase SHA
 
 **Content digest**:
@@ -105,6 +106,11 @@ Checking the relationships and invariants within a contract, including candidate
 binding, identifier uniqueness, and status consistency.
 _Avoid_: schema loading, runtime test
 
+**Semantic evaluation**:
+Assessing whether observed skill behaviour meets a scenario's expectations.
+A well-formed evaluation receipt can record an unsuccessful outcome.
+_Avoid_: semantic validation of the receipt, structural package validation
+
 **Inventory snapshot**:
 A supplied collection of package records describing source, ownership, rights,
 value, risk, intended disposition, and runtime visibility at a point of inspection.
@@ -129,6 +135,24 @@ _Avoid_: local validation, registry state
 Installing or activating a candidate in a selected host runtime.
 Local package receipts alone do not establish that projection occurred.
 _Avoid_: source package, validation result
+
+**Installation**:
+Placing a particular candidate in the target host. An installation plan
+describes the intended change. An installation result records the attempt.
+_Avoid_: discovery, activation
+
+**Discovery**:
+An observation of whether the host can find the installed candidate.
+_Avoid_: successful activation, CLI command discovery
+
+**Activation**:
+An observation of whether the host enabled the candidate for use.
+_Avoid_: successful execution
+
+**Runtime outcome**:
+The result observed for a particular runtime operation. The host adapter
+supplies this evidence separately from installation, discovery and activation.
+_Avoid_: inferred success from installation
 
 **Publication lane**:
 An external distribution or registry operation that makes a candidate available
@@ -166,6 +190,12 @@ _Avoid_: canonical lifecycle owner, permanent upstream dependency
 A named command route that exposes lifecycle intent before the corresponding
 operation is implemented.
 _Avoid_: completed operation, implemented lifecycle workflow
+
+**Executable route**:
+A command that invokes its service and returns the operation's result.
+For example, `validate` checks a package. The reserved `inventory` route
+offers help but cannot produce an inventory snapshot.
+_Avoid_: assuming that help output proves an operation is available
 
 ## Relationships
 

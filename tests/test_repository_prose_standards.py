@@ -82,6 +82,26 @@ def test_vale_accepts_qualified_or_negated_readiness_claims(tmp_path: Path) -> N
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "rule"),
+    [
+        ("The job was canceled.", "The job was cancelled.", "SkillsSDK.BritishEnglish"),
+        ("Choose a color.", "Choose a colour.", "SkillsSDK.BritishEnglish"),
+        ("Use pydantic models.", "Use Pydantic models.", "Vale.Terms"),
+        ("Publish to Tessell.", "Publish to Tessl.", "Vale.Avoid"),
+        ("Use Skills sdk.", "Use Skills SDK.", "SkillsSDK.ProductName"),
+    ],
+)
+def test_house_style_rejects_prose_and_accepts_repairs(tmp_path: Path, before: str, after: str, rule: str) -> None:
+    source = tmp_path / "guide.md"
+    source.write_text(before + "\n", encoding="utf-8")
+    rejected = _run_vale(source)
+    assert rejected.returncode == 1 and rule in rejected.stdout, rejected.stdout + rejected.stderr
+    source.write_text(f"{after} Keep `{before}` literal.\n\n```text\n{before}\n```\n", encoding="utf-8")
+    repaired = _run_vale(source)
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+
+
 def test_local_links_include_images_and_reference_style(tmp_path: Path) -> None:
     source = tmp_path / "docs" / "links.md"
     source.parent.mkdir()

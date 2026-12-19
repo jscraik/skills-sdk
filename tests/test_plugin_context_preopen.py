@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 from argparse import Namespace
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -177,7 +178,7 @@ def test_non_object_inputs_stop_before_decoder(
     assert result["request"] is None and not result["children"]
 
 
-def _read_selected_input(name: str, payload: bytes):
+def _read_selected_input(name: str, payload: bytes) -> Callable[..., bytes]:
     def read(path: Path, **limit: object) -> bytes:
         return payload if path.name == name else b"{}"
 

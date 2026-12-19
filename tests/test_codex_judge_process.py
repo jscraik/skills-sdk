@@ -4,10 +4,11 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from test_codex_judge import _events, _executable
-from test_process_observation import ProcessObservation, assert_process_terminated, read_process
+from test_process_observation import ProcessObservation, assert_process_terminated, pid_marker_script, read_process
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.providers import _codex_judge_process, codex_judge
@@ -92,7 +93,7 @@ def test_primary_process_failure_survives_cleanup_failure(tmp_path: Path, monkey
 def test_cleanup_deadline_returns_a_typed_blocker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A cleanup deadline must not leak a raw timeout across the adapter boundary."""
 
-    async def expired(awaitable: object, timeout: float) -> object:
+    async def expired(awaitable: asyncio.Future[object], timeout: float) -> object:
         assert timeout == 5
         awaitable.cancel()
         await asyncio.gather(awaitable, return_exceptions=True)
@@ -129,10 +130,9 @@ def test_timeout_cleans_launcher_descendants_that_keep_output_pipes_open(tmp_pat
     """A successful launcher exit must not leave its native child running."""
     marker = tmp_path / "grandchild.pid"
     script = (
-        "import subprocess,sys,pathlib; "
+        "import subprocess,sys; "
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
-        f"marker=pathlib.Path({str(marker)!r}); pending=marker.with_suffix('.pid.tmp'); "
-        "pending.write_text(str(p.pid)); pending.replace(marker)"
+        f"{pid_marker_script(marker, 'p.pid')}"
     )
 
     asyncio.run(_assert_launcher_timeout_terminates_child(tmp_path, marker, script))
@@ -218,3 +218,28 @@ def test_early_exit_preserves_safe_diagnostic_without_leaking_stderr(tmp_path: P
     assert diagnostic.category == "app_server_initialization"
     assert diagnostic.stderr_bytes > 0 and len(diagnostic.stderr_sha256) == 64
     assert "secret-token" not in repr(error.details) and "fixture-sensitive-value" not in repr(error.details)
+
+
+def test_early_stdin_close_keeps_successful_child_output(tmp_path: Path) -> None:
+    script = "import os, sys; os.close(0); sys.stdout.write('complete')"
+    output = asyncio.run(_run((sys.executable, "-c", script), tmp_path, b"x" * (1024 * 1024), 5))
+
+    assert output == b"complete"
+
+
+@pytest.mark.parametrize("closure", [BrokenPipeError, ConnectionResetError])
+@pytest.mark.parametrize("code", [0, 7])
+def test_closed_pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closure: type[OSError], code: int) -> None:
+    """Exercise both errors without relying on the host's pipe implementation."""
+    drain = AsyncMock(side_effect=closure)
+    monkeypatch.setattr(asyncio.StreamWriter, "drain", drain)
+    script = f"import sys\nprint('done')\nprint('invalid schema', file=sys.stderr)\nsys.exit({code})"
+    run = _run((sys.executable, "-c", script), tmp_path, b"payload", 5)
+    if code == 0:
+        assert asyncio.run(run) == b"done\n"
+    else:
+        with pytest.raises(ContractError) as error:
+            asyncio.run(run)
+        (diagnostic,) = error.value.details
+        assert diagnostic.exit_code == code and diagnostic.category == "output_schema_rejected"
+    drain.assert_awaited_once()
