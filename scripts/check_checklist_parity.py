@@ -24,9 +24,9 @@ SCRIPT = ROOT / "scripts" / "check_managed_plugin.py"
 SCRIPT_NAME = "check_managed_plugin.py"
 ROW_LINE = re.compile(r"^\| *(\d+(?:, *\d+)*) *\|", re.MULTILINE)
 BACKTICKED = re.compile(r"`([^`]*)`")
-COMMAND = re.compile(r"\b(?:validate|check)-[a-z-]+\b|check_managed_plugin\.py|Codestyle verifier")
+COMMAND = re.compile(r"\b(?:validate|check)-[a-z0-9-]+(?:\.[a-z0-9]+)?|check_managed_plugin\.py|Codestyle verifier")
 SCRIPT_SENTENCE = re.compile(r"Rows ([\d, and]+?) use a repository script")
-SCRIPT_ROWS = re.compile(r"Finding\((\d+),")
+SCRIPT_ROWS = re.compile(r"Finding\(\s*(\d+)\s*,")
 SCRIPT_HELP = re.compile(r'description="Check managed plugin checklist rows ([^"]+?)\."')
 ROW_ONE_ONLY = 1  # check_managed_plugin.py also reports an unreadable root plugin.json as row 1.
 
@@ -47,14 +47,29 @@ def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
-def _rows(text: str, command_column: int) -> dict[int, str]:
-    """Map each row number in a checklist table to its command cell; a row group shares one cell."""
-    rows: dict[int, str] = {}
+def _table(text: str, command_column: int) -> list[tuple[set[int], str]]:
+    """Each checklist table row as its row numbers and command cell, in table order."""
+    entries = []
     for line in text.splitlines():
         if ROW_LINE.match(line):
             cells = _cells(line)
-            rows.update(dict.fromkeys(_numbers(cells[0]), cells[command_column]))
-    return rows
+            entries.append((_numbers(cells[0]), cells[command_column]))
+    return entries
+
+
+def _rows(text: str, command_column: int) -> dict[int, str]:
+    """Map each row number in a checklist table to its command cell; a row group shares one cell."""
+    return {number: cell for numbers, cell in _table(text, command_column) for number in numbers}
+
+
+def _duplicate_findings(label: str, table: list[tuple[set[int], str]]) -> list[Disagreement]:
+    """A row number defined twice would let the later cell hide the earlier one."""
+    seen: set[int] = set()
+    repeated: set[int] = set()
+    for numbers, _ in table:
+        repeated |= numbers & seen
+        seen |= numbers
+    return [Disagreement("duplicate_row", f"{label} row {number}") for number in sorted(repeated)]
 
 
 def _commands(cell: str) -> set[str]:
@@ -63,14 +78,14 @@ def _commands(cell: str) -> set[str]:
     return set(COMMAND.findall(spans))
 
 
-def _inherit_same_command(skill_rows: dict[int, str]) -> dict[int, set[str]]:
-    """Resolve a cell that says 'the same command' to the previous row's command."""
+def _inherit_same_command(table: list[tuple[set[int], str]]) -> dict[int, set[str]]:
+    """Resolve each row's commands in table order; 'the same command' adds the row group before it."""
     resolved: dict[int, set[str]] = {}
     previous: set[str] = set()
-    for number in sorted(skill_rows):
-        found = _commands(skill_rows[number])
-        previous = previous if "the same command" in skill_rows[number] else found
-        resolved[number] = previous
+    for numbers, cell in table:
+        found = _commands(cell) | (previous if "the same command" in cell else set())
+        resolved.update(dict.fromkeys(numbers, found))
+        previous = found
     return resolved
 
 
@@ -82,8 +97,10 @@ def _row_set_findings(sop_rows: dict[int, str], skill_rows: dict[int, str]) -> l
     ]
 
 
-def _command_findings(sop_rows: dict[int, str], skill_rows: dict[int, str]) -> list[Disagreement]:
-    skill_commands = _inherit_same_command(skill_rows)
+def _command_findings(
+    sop_rows: dict[int, str], skill_rows: dict[int, str], skill_table: list[tuple[set[int], str]]
+) -> list[Disagreement]:
+    skill_commands = _inherit_same_command(skill_table)
     return [
         Disagreement("row_command_differs", f"row {number}")
         for number in sorted(set(sop_rows) & set(skill_rows))
@@ -121,11 +138,13 @@ def _script_row_findings(
 
 def disagreements(sop_text: str, skill_text: str, script_text: str) -> list[Disagreement]:
     """Every place the checklist, the authoring skill and the script disagree."""
-    sop_rows = _rows(sop_text, command_column=2)
-    skill_rows = _rows(skill_text, command_column=2)
+    sop_table, skill_table = _table(sop_text, 2), _table(skill_text, 2)
+    sop_rows, skill_rows = _rows(sop_text, 2), _rows(skill_text, 2)
     return [
+        *_duplicate_findings("SOP", sop_table),
+        *_duplicate_findings("skill", skill_table),
         *_row_set_findings(sop_rows, skill_rows),
-        *_command_findings(sop_rows, skill_rows),
+        *_command_findings(sop_rows, skill_rows, skill_table),
         *_script_row_findings(sop_text, sop_rows, skill_rows, script_text),
     ]
 

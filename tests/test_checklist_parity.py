@@ -87,3 +87,34 @@ def test_the_script_help_must_name_the_same_rows() -> None:
 def test_the_skill_row_group_must_name_the_same_script_rows() -> None:
     changed = _replaced(SKILL_TEXT, "| 2, 8, 9, 10 |", "| 2, 8, 9 |")
     assert "script_rows_differ" in _codes(skill=changed)
+
+
+def test_a_complete_command_name_is_compared() -> None:
+    changed = _replaced(SOP_TEXT, "`check-plugin-quality ROOT", "`check-plugin-quality.py ROOT")
+    assert _codes(sop=changed) == ["row_command_differs"]
+
+
+def test_a_row_defined_twice_in_the_skill_is_found() -> None:
+    row = next(line for line in SKILL_TEXT.splitlines() if line.startswith("| 7 |"))
+    conflicting = row.replace("the pinned Codestyle verifier", "`skills-sdk check-plugin-quality`")
+    assert conflicting != row
+    assert _codes(skill=_replaced(SKILL_TEXT, row, f"{conflicting}\n{row}")) == ["duplicate_row"]
+
+
+def test_an_extra_command_beside_the_same_command_text_is_found() -> None:
+    row = next(line for line in SKILL_TEXT.splitlines() if "the same command" in line)
+    changed = row.rstrip(" |") + "; also run `skills-sdk check-plugin-quality` |"
+    assert _codes(skill=_replaced(SKILL_TEXT, row, changed)) == ["row_command_differs"]
+
+
+def test_the_same_command_follows_table_order() -> None:
+    row = next(line for line in SKILL_TEXT.splitlines() if "the same command" in line)
+    previous = SKILL_TEXT.splitlines()[SKILL_TEXT.splitlines().index(row) - 1]
+    swapped = _replaced(SKILL_TEXT, f"{previous}\n{row}", f"{row}\n{previous}")
+    assert "row_command_differs" in _codes(skill=swapped)
+
+
+def test_a_wrapped_finding_call_still_counts_as_script_coverage() -> None:
+    wrapped = _replaced(SCRIPT_TEXT, "Finding(9,", "Finding(\n        9,")
+    assert _codes(script=wrapped) == []
+    assert _codes(script=SCRIPT_TEXT + '\nFinding(\n    11, "example", "path"\n)\n') == ["script_rows_differ"]
