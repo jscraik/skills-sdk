@@ -781,10 +781,14 @@ would change and exits `0`; with `--apply` it writes the Claude setting
 `implicit`) and the Codex setting (`policy.allow_implicit_invocation` in
 `agents/openai.yaml`). Other policy fields and the rest of `SKILL.md` are kept;
 YAML comments in `agents/openai.yaml` are not. It never creates
-`agents/openai.yaml` for an implicit skill that has none. A missing or malformed
-field, an unreadable `SKILL.md` or `agents/openai.yaml`, a non-boolean
-`disable-model-invocation`, or a symbolic link at a file it would write exits
-`2` with a located code and writes nothing. `validate` and `build` never call it.
+`agents/openai.yaml` for an implicit skill that has none. An invalid field
+value (an absent field is `implicit` and prepares normally), an unreadable
+`SKILL.md` or `agents/openai.yaml`, a non-boolean `disable-model-invocation`, a
+frontmatter shape it cannot edit without changing other fields, a symbolic link
+or a wrong kind of file at a path it would write, or a file that changed after it
+was planned, exits `2` with a located code and writes nothing. If a write fails
+after the first file, it exits `2` with `invocation_write_partial` and lists the
+files already written. `validate` and `build` never call it.
 Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
 setting with the field. Agreement of the files is not evidence that Claude or
 Codex honours them.

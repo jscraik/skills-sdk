@@ -19,6 +19,7 @@ from skills_sdk.host.invocation import (
     settings_for,
     translate_invocation,
 )
+from skills_sdk.validation.skill_ir import read_frontmatter
 
 REVISION = "1" * 40
 SKILL_TEXT = (
@@ -92,7 +93,7 @@ def test_other_policy_fields_and_the_skill_body_are_preserved(tmp_path: Path) ->
     }
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
     assert text.endswith("---\n\n# Demo\n\nBody text.\n")
-    assert 'metadata:\n  invocation: "explicit"\nlicense: MIT\ndisable-model-invocation: true\n---' in text
+    assert "---\ndisable-model-invocation: true\nname: demo-skill" in text
 
 
 def test_crlf_frontmatter_keeps_its_line_endings(tmp_path: Path) -> None:
@@ -216,3 +217,78 @@ def test_the_cli_reports_a_blocker_with_exit_2(tmp_path: Path, capsys: pytest.Ca
     assert main(["prepare-invocation", str(skill), "--apply"]) == 2
     captured = capsys.readouterr()
     assert "invocation_field_invalid" in captured.out + captured.err
+
+
+def test_a_multiline_claude_entry_is_removed_whole_and_other_fields_survive(tmp_path: Path) -> None:
+    skill = _skill(tmp_path, 'disable-model-invocation:\n  true\nmetadata:\n  invocation: "implicit"\n')
+    prepare_invocation(skill, apply=True)
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    assert "disable-model-invocation" not in text
+    assert 'description: "Use for demos. Not for real work."' in text
+    assert invocation_findings(skill) == []
+
+
+def test_a_quoted_claude_key_is_reconciled(tmp_path: Path) -> None:
+    skill = _skill(tmp_path, '"disable-model-invocation": true\n')
+    assert prepare_invocation(skill, apply=True).changed == ("SKILL.md",)
+    assert read_host_settings(skill) == IMPLICIT
+
+
+def test_a_block_scalar_ending_the_frontmatter_keeps_its_value(tmp_path: Path) -> None:
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\ntitle: >\n  a\n')
+    prepare_invocation(skill, apply=True)
+    assert read_frontmatter((skill / "SKILL.md").read_text(encoding="utf-8"))[0]["title"] == "a"
+
+
+def test_an_edit_that_would_change_another_field_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from skills_sdk.host import invocation
+
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
+    monkeypatch.setattr(invocation, "_without_claude_entry", lambda block: block[:-1])
+    before = _tree(skill)
+    with pytest.raises(InvocationError, match="skill_frontmatter_unsupported"):
+        prepare_invocation(skill, apply=True)
+    assert _tree(skill) == before
+
+
+@pytest.mark.parametrize("kind", ["agents-file", "settings-directory"])
+def test_a_wrong_kind_of_settings_path_blocks_before_any_write(tmp_path: Path, kind: str) -> None:
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
+    if kind == "agents-file":
+        (skill / "agents").write_text("x", encoding="utf-8")
+    else:
+        (skill / "agents" / "openai.yaml").mkdir(parents=True)
+    before = {p: p.read_bytes() for p in skill.rglob("SKILL.md")}
+    with pytest.raises(InvocationError, match="invocation_path_unsafe"):
+        prepare_invocation(skill, apply=True)
+    assert {p: p.read_bytes() for p in skill.rglob("SKILL.md")} == before
+
+
+def test_a_file_changed_after_planning_is_not_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from skills_sdk.host import invocation
+
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
+    planned = invocation._planned(skill, settings_for("explicit"))
+    edited = (skill / "SKILL.md").read_text(encoding="utf-8") + "edited meanwhile\n"
+    (skill / "SKILL.md").write_text(edited, encoding="utf-8")
+    monkeypatch.setattr(invocation, "_planned", lambda *_: planned)
+    with pytest.raises(InvocationError) as error:
+        prepare_invocation(skill, apply=True)
+    assert error.value.code == "invocation_write_partial"
+    assert (skill / "SKILL.md").read_text(encoding="utf-8") == edited
+    assert error.value.written == ("agents/openai.yaml",)
+
+
+def test_a_failed_second_write_reports_the_files_already_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
+    (skill / "SKILL.md").chmod(0o444)
+    skill.chmod(0o555)
+    try:
+        code = main(["prepare-invocation", str(skill), "--apply"])
+    finally:
+        skill.chmod(0o755)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "invocation_" in captured.out + captured.err

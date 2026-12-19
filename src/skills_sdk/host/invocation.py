@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import os
 import re
-import stat
-import tempfile
+import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -27,16 +27,18 @@ CODEX_KEY: Final = "allow_implicit_invocation"
 SKILL_FILE: Final = "SKILL.md"
 CODEX_FILE: Final = "agents/openai.yaml"
 _READ_ERRORS: Final = (OSError, ValueError, yaml.YAMLError)
-_CLAUDE_LINE: Final = re.compile(rf"^{re.escape(CLAUDE_KEY)}\s*:")
+_CLAUDE_LINE: Final = re.compile(rf"^([\"']?){re.escape(CLAUDE_KEY)}\1\s*:")
+_DIRECTORY: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 class InvocationError(ValueError):
     """A typed, located reason the invocation settings cannot be read or written."""
 
-    def __init__(self, code: str, path: str) -> None:
+    def __init__(self, code: str, path: str, written: tuple[str, ...] = ()) -> None:
         super().__init__(f"{code}: {path}")
         self.code = code
         self.path = path
+        self.written = written
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,14 +163,39 @@ def _frontmatter_span(lines: list[str]) -> int:
     return next(index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---")
 
 
+def _without_claude_entry(block: list[str]) -> list[str]:
+    """Drop each Claude key entry with the indented continuation lines that belong to it."""
+    kept: list[str] = []
+    inside = False
+    for line in block:
+        inside = bool(_CLAUDE_LINE.match(line)) or (inside and line[:1] in {" ", "\t"})
+        if not inside:
+            kept.append(line)
+    return kept
+
+
 def _claude_text(skill: Path, explicit: bool) -> str:
-    """Return SKILL.md with the Claude key set (explicit) or absent (implicit), leaving the rest as it was."""
+    """Return SKILL.md with the Claude key first (explicit) or absent (implicit), leaving the rest as it was.
+
+    The key goes first so it never changes the trailing newline of a block scalar that ended the frontmatter."""
     lines = _raw(skill / SKILL_FILE).splitlines(keepends=True)
     closing = _frontmatter_span(lines)
-    kept = [line for line in lines[1:closing] if not _CLAUDE_LINE.match(line)]
+    kept = _without_claude_entry(lines[1:closing])
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     added = [f"{CLAUDE_KEY}: true{newline}"] if explicit else []
-    return "".join([lines[0], *kept, *added, *lines[closing:]])
+    return "".join([lines[0], *added, *kept, *lines[closing:]])
+
+
+def _expected_frontmatter(skill: Path, explicit: bool) -> dict[str, object]:
+    others = {key: value for key, value in _frontmatter(skill).items() if key != CLAUDE_KEY}
+    return {**others, CLAUDE_KEY: True} if explicit else others
+
+
+def _verified(skill: Path, text: str, explicit: bool) -> None:
+    """Refuse a frontmatter shape the edit cannot handle: only the Claude key may differ after the edit."""
+    after, _, closed = read_frontmatter(text)
+    if not closed or after != _expected_frontmatter(skill, explicit):
+        raise InvocationError("skill_frontmatter_unsupported", SKILL_FILE)
 
 
 def _codex_text(skill: Path, allowed: bool) -> str | None:
@@ -183,68 +210,135 @@ def _codex_text(skill: Path, allowed: bool) -> str | None:
     return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
 
 
-def _planned(skill: Path, settings: HostSettings) -> dict[str, str]:
-    """Compute every new file text before any write, so a refusal leaves the skill untouched."""
-    planned: dict[str, str] = {}
-    claude = _claude_text(skill, settings.claude_disable_model_invocation)
-    if claude != _raw(skill / SKILL_FILE):
-        planned[SKILL_FILE] = claude
-    codex = _codex_text(skill, settings.codex_allow_implicit_invocation)
-    if codex is not None and codex != _current_codex_text(skill):
-        planned[CODEX_FILE] = codex
-    return planned
-
-
 def _current_codex_text(skill: Path) -> str | None:
     path = skill / CODEX_FILE
     return _raw(path) if path.is_file() else None
 
 
-def _refuse_links(skill: Path) -> None:
-    for name in (SKILL_FILE, "agents", CODEX_FILE):
-        if (skill / name).is_symlink():
-            raise InvocationError("invocation_path_unsafe", name)
+type _Plan = dict[str, tuple[str | None, str]]
 
 
-def _write(path: Path, text: str) -> None:
-    """Replace one file through a sibling temporary file, so a failure never leaves a half-written file."""
-    path.parent.mkdir(exist_ok=True)
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    replaced = False
+def _planned(skill: Path, settings: HostSettings) -> _Plan:
+    """Compute every new file text with the text it was computed from, before any write."""
+    planned: _Plan = {}
+    old = _raw(skill / SKILL_FILE)
+    claude = _claude_text(skill, settings.claude_disable_model_invocation)
+    _verified(skill, claude, settings.claude_disable_model_invocation)
+    if claude != old:
+        planned[SKILL_FILE] = (old, claude)
+    codex = _codex_text(skill, settings.codex_allow_implicit_invocation)
+    current = _current_codex_text(skill)
+    if codex is not None and codex != current:
+        planned[CODEX_FILE] = (current, codex)
+    return planned
+
+
+def _refuse_unsafe_paths(skill: Path) -> None:
+    """Block before planning on links and on a settings path that is not the expected kind."""
+    agents = skill / "agents"
+    for path, is_kind in (
+        (skill / SKILL_FILE, Path.is_file),
+        (agents, Path.is_dir),
+        (skill / CODEX_FILE, Path.is_file),
+    ):
+        if path.is_symlink() or (path.exists() and not is_kind(path)):
+            raise InvocationError("invocation_path_unsafe", path.relative_to(skill).as_posix())
+
+
+def _read_at(directory: int, name: str) -> str | None:
+    """Read one file relative to an already-open directory, never following a link."""
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-        os.chmod(name, mode)
-        os.replace(name, path)
-        replaced = True
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        return handle.read().decode("utf-8")
+
+
+def _stage(directory: int, name: str, text: str, mode: int) -> str:
+    """Write the new content to a fresh sibling file and return its name."""
+    temporary = f".{name}.{uuid.uuid4().hex}"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=directory)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(text.encode("utf-8"))
+        os.fchmod(handle.fileno(), mode)
+    return temporary
+
+
+def _publish(directory: int, name: str, expected: str | None, text: str) -> None:
+    """Replace one file inside an open directory, refusing when it changed since it was planned."""
+    if _read_at(directory, name) != expected:
+        raise InvocationError("invocation_source_changed", name)
+    mode = 0o644 if expected is None else os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode & 0o7777
+    temporary = _stage(directory, name, text, mode)
+    try:
+        os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+    except OSError:
+        os.unlink(temporary, dir_fd=directory)
+        raise
+
+
+def _directory_for(skill_fd: int, name: str) -> tuple[int, str]:
+    """Return the open directory holding `name` and its leaf; the agents directory is created only on demand."""
+    if "/" not in name:
+        return skill_fd, name
+    folder, leaf = name.split("/")
+    with suppress(FileExistsError):
+        os.mkdir(folder, 0o755, dir_fd=skill_fd)
+    return os.open(folder, _DIRECTORY, dir_fd=skill_fd), leaf
+
+
+def _publish_named(skill_fd: int, name: str, expected: str | None, text: str) -> None:
+    directory, leaf = _directory_for(skill_fd, name)
+    try:
+        _publish(directory, leaf, expected, text)
     finally:
-        if not replaced:
-            Path(name).unlink(missing_ok=True)
+        if directory != skill_fd:
+            os.close(directory)
 
 
-def _verified(skill: Path, planned: dict[str, str], settings: HostSettings) -> None:
-    """Re-read the planned SKILL.md text so a frontmatter shape the edit cannot handle is refused, not written."""
-    if SKILL_FILE not in planned:
-        return
-    with tempfile.TemporaryDirectory() as scratch:
-        probe = Path(scratch)
-        (probe / SKILL_FILE).write_text(planned[SKILL_FILE], encoding="utf-8")
-        if _claude_setting(probe) != settings.claude_disable_model_invocation:
-            raise InvocationError("skill_frontmatter_invalid", SKILL_FILE)
+def _write_error(error: OSError | InvocationError, name: str, written: list[str]) -> InvocationError:
+    """Name the failing file and, when another file was already replaced, say so."""
+    code = error.code if isinstance(error, InvocationError) else "invocation_write_failed"
+    return InvocationError("invocation_write_partial" if written else code, name, tuple(written))
+
+
+def _publish_all(skill_fd: int, planned: _Plan) -> None:
+    """Write the Codex file first, then SKILL.md, so a refusal on the first leaves SKILL.md untouched."""
+    written: list[str] = []
+    for name in (CODEX_FILE, SKILL_FILE):
+        if name not in planned:
+            continue
+        try:
+            _publish_named(skill_fd, name, *planned[name])
+        except (OSError, InvocationError) as error:
+            raise _write_error(error, name, written) from error
+        written.append(name)
+
+
+def _apply(skill: Path, planned: _Plan) -> None:
+    """Open the skill directory once and publish every planned file through it."""
+    try:
+        skill_fd = os.open(skill, _DIRECTORY)
+    except OSError as error:
+        raise InvocationError("invocation_write_failed", SKILL_FILE) from error
+    try:
+        _publish_all(skill_fd, planned)
+    finally:
+        os.close(skill_fd)
 
 
 def prepare_invocation(skill: Path, *, apply: bool = False) -> PreparationResult:
     """Write the two host settings the field implies; without `apply`, only report what would change.
 
     This is the only writing route. `validate_skill_package` and `build_skill_package` never call it.
+    A write is refused when a file changed after it was planned, and a failure after the first file is
+    reported as `invocation_write_partial` with the files already written.
     """
-    _refuse_links(skill)
+    _refuse_unsafe_paths(skill)
     settings = translate_invocation(skill)
     read_host_settings(skill)
     planned = _planned(skill, settings)
-    _verified(skill, planned, settings)
     if apply:
-        for name, text in planned.items():
-            _write(skill / name, text)
+        _apply(skill, planned)
     return PreparationResult(declared_mode(skill), tuple(sorted(planned)), apply)

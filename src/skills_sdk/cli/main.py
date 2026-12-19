@@ -179,12 +179,18 @@ def _prepare_invocation(arguments: argparse.Namespace) -> int:
     try:
         result = prepare_invocation(arguments.skill_root, apply=arguments.apply)
     except InvocationError as error:
-        print_human(f"prepare-invocation: blocked\n  {error.code}: {error.path}")
-        return 2
+        return _print_invocation_blocker(error)
     verb = "wrote" if result.applied else "would write"
     print_human(f"prepare-invocation: {result.mode}")
     print_human("\n".join(f"  {verb} {name}" for name in result.changed) or "  host settings already agree")
     return 0
+
+
+def _print_invocation_blocker(error: Exception) -> int:
+    written = getattr(error, "written", ())
+    done = f"\n  already written: {', '.join(written)}" if written else ""
+    print_human(f"prepare-invocation: blocked\n  {getattr(error, 'code', '')}: {getattr(error, 'path', '')}{done}")
+    return 2
 
 
 def _verify(arguments: argparse.Namespace) -> int:
