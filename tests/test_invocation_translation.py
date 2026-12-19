@@ -406,3 +406,14 @@ def test_a_directory_at_the_codex_path_is_malformed_not_absent(tmp_path: Path) -
     assert [(f.code, f.path) for f in invocation_findings(skill)] == [
         ("invocation_settings_invalid", "agents/openai.yaml")
     ]
+
+
+def test_a_complex_key_form_of_the_claude_entry_is_a_typed_blocker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill = _skill(tmp_path, '? disable-model-invocation\n: true\nmetadata:\n  invocation: "explicit"\n')
+    before = _tree(skill)
+    assert main(["prepare-invocation", str(skill), "--apply"]) == 2
+    captured = capsys.readouterr()
+    assert "skill_frontmatter_unsupported: SKILL.md" in captured.out + captured.err
+    assert _tree(skill) == before

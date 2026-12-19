@@ -1,6 +1,7 @@
 """Check the managed plugin checklist rows that have no SDK command.
 
-Rows 2, 8, 9, 10 and 11 of the SOP-03 managed plugin checklist have no SDK command.
+Rows 2, 8, 9, 10 and 11 of the SOP-03 managed plugin checklist have no SDK verification
+command; row 10 is repaired with `skills-sdk prepare-invocation`, not by this script.
 This read-only check finds the mechanical part of each: a duplicate OpenAI listing
 manifest (row 2), maintenance files in the delivered payload (row 8), a missing
 licence (row 9), skills whose Claude or Codex invocation setting disagrees with
