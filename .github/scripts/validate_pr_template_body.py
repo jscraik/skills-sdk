@@ -373,6 +373,7 @@ def _changelog_result(base: str, head: str, body: str) -> str:
     fields, _ = _field_values(_section_blocks(_visible(body)).get("Impact and risk", ""))
     impact = fields.get("Compatibility impact", "")
     if not paths and not impact.casefold().startswith(("breaking:", "security:")):
+        _check_preservation(_changelog(base), _changelog(head))
         return "no package or dependency changes"
     entries = _new_entries(_changelog(base), _changelog(head))
     if entries:

@@ -127,6 +127,26 @@ def test_range_requires_a_new_visible_note(tmp_path: Path, change: str) -> None:
     assert "Unreleased" in result.stdout
 
 
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        ("## Unreleased\n\n- Preserve old validation results.\n", "Preserve published"),
+        ("## Unreleased\n\n## 0.1.0\n\n- Support local receipt parsing.\n", "Retain existing Unreleased"),
+    ],
+)
+def test_documentation_change_cannot_delete_changelog_history(tmp_path: Path, change: str, message: str) -> None:
+    result = _range_check(tmp_path, "docs/guide.md", change, "None")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert message in result.stdout
+
+
+def test_documentation_change_may_add_a_changelog_note(tmp_path: Path) -> None:
+    change = _BEFORE.replace("## Unreleased\n", "## Unreleased\n\n- Document the new guide.\n", 1)
+    result = _range_check(tmp_path, "docs/guide.md", change, "None")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no package or dependency changes" in result.stdout
+
+
 def test_release_can_roll_notes_forward_without_net_growth(tmp_path: Path) -> None:
     release = _BEFORE.replace("## Unreleased", "## 0.2.0")
     after = "## Unreleased\n- Reject placeholder credentials during validation.\n\n" + release
