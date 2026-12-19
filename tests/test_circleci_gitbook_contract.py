@@ -121,7 +121,6 @@ def test_gitbook_rejects_a_partial_copy_of_the_main_controls(tmp_path: Path) -> 
     fixture = _gitbook_fixture(tmp_path, "scripts/circleci_pr_contract.sh")
     _configure_sync_main(fixture, matches_main=True)
     root = fixture.checkout.root
-    _git(root, "checkout", "--detach", fixture.checkout.head)
     (root / "AGENTS.md").write_text("# A second control that main changed\n")
     _git(root, "add", "AGENTS.md")
     _git(root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture main also changes a second control")
