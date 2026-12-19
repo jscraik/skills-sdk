@@ -31,7 +31,7 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 | Row | Check | Command |
 | --- | ----- | ------- |
 | 1 | Manifest declares `$schema` and validates | `skills-sdk validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` |
-| 2, 8, 9, 10 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings | `python scripts/check_managed_plugin.py ROOT --json` |
+| 2, 8, 9, 10, 11 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings, a reading note on every reference | `python scripts/check_managed_plugin.py ROOT --json` |
 | 3 | Plugin developer metadata | `skills-sdk check-developer-metadata ROOT --format openai-plugin --author NAME --email EMAIL --url URL --category CATEGORY` |
 | 4 | Each skill's metadata | the same command with `--format skill` on each skill folder |
 | 5 | Approved icon | `skills-sdk check-plugin-presentation`, with a request file |
@@ -54,7 +54,7 @@ List findings by row, each with its file and field. Leave out anything on the no
 
 ## When a condition applies
 
-* <important if="you are recording a finding"> Read `references/findings.md` for what blocks on sight and what is not a finding. </important>
+* <important if="you are recording a finding"> Read `references/findings.md` for what blocks on sight and what is not a finding; about 220 words; read it once in full. </important>
 * <important if="a row needs a judgement, such as a licence decision or icon approval"> Follow SOP-03 in the SOP library: https://github.com/jscraik/skills-sdk/blob/main/gitbook/skills-sdk-sop-library/author/check-package.md#managed-plugin-checklist </important>
 * <important if="you are writing or reviewing skill text"> Write for the target models recorded in the brief. For a Jamie-owned plugin these are GPT-6.3 Astra and Claude Opus 5.5 unless the brief says otherwise. Follow the shared rules in the SOP library: https://github.com/jscraik/skills-sdk/blob/main/gitbook/skills-sdk-sop-library/reference/target-models.md </important>
 * <important if="the task asks you to stage, publish or install"> Stop and report the status. Staging follows SOP-07 and needs its own authority. </important>
