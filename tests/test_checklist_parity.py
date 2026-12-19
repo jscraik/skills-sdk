@@ -40,7 +40,7 @@ def test_the_command_line_passes(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_reads_every_sop_row_and_expands_the_skill_row_group() -> None:
     assert set(parity._rows(SOP_TEXT, 2)) == set(range(1, max(parity._rows(SOP_TEXT, 2)) + 1))
-    assert {2, 8, 9, 10} <= set(parity._rows(SKILL_TEXT, 2))
+    assert {2, 8, 9, 10, 11} <= set(parity._rows(SKILL_TEXT, 2))
 
 
 def test_a_row_missing_from_the_skill_is_found() -> None:
@@ -70,22 +70,22 @@ def test_the_same_command_cell_inherits_the_previous_row() -> None:
 
 
 def test_a_script_row_missing_from_the_sop_sentence_is_found() -> None:
-    changed = _replaced(SOP_TEXT, "Rows 2, 8, 9 and 10 use", "Rows 2, 8 and 9 use")
+    changed = _replaced(SOP_TEXT, "Rows 2, 8, 9, 10 and 11 use", "Rows 2, 8, 9 and 10 use")
     assert set(_codes(sop=changed)) == {"script_rows_differ"}
 
 
 def test_a_new_script_finding_row_without_documentation_is_found() -> None:
-    changed = SCRIPT_TEXT + '\nFinding(11, "example", "path")\n'
+    changed = SCRIPT_TEXT + '\nFinding(12, "example", "path")\n'
     assert _codes(script=changed) == ["script_rows_differ"]
 
 
 def test_the_script_help_must_name_the_same_rows() -> None:
-    changed = _replaced(SCRIPT_TEXT, "checklist rows 2, 8, 9 and 10.", "checklist rows 2, 8 and 9.")
+    changed = _replaced(SCRIPT_TEXT, "checklist rows 2, 8, 9, 10 and 11.", "checklist rows 2, 8, 9 and 10.")
     assert _codes(script=changed) == ["script_rows_differ"]
 
 
 def test_the_skill_row_group_must_name_the_same_script_rows() -> None:
-    changed = _replaced(SKILL_TEXT, "| 2, 8, 9, 10 |", "| 2, 8, 9 |")
+    changed = _replaced(SKILL_TEXT, "| 2, 8, 9, 10, 11 |", "| 2, 8, 9, 10 |")
     assert "script_rows_differ" in _codes(skill=changed)
 
 
@@ -117,4 +117,4 @@ def test_the_same_command_follows_table_order() -> None:
 def test_a_wrapped_finding_call_still_counts_as_script_coverage() -> None:
     wrapped = _replaced(SCRIPT_TEXT, "Finding(9,", "Finding(\n        9,")
     assert _codes(script=wrapped) == []
-    assert _codes(script=SCRIPT_TEXT + '\nFinding(\n    11, "example", "path"\n)\n') == ["script_rows_differ"]
+    assert _codes(script=SCRIPT_TEXT + '\nFinding(\n    12, "example", "path"\n)\n') == ["script_rows_differ"]
