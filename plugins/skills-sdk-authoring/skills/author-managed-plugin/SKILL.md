@@ -31,7 +31,7 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 | Row | Check | Command |
 | --- | ----- | ------- |
 | 1 | Manifest declares `$schema` and validates | `skills-sdk validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` |
-| 2, 8, 9, 10 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings | `python scripts/check_managed_plugin.py ROOT --json` |
+| 2, 8, 9, 10, 11 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings, a reading note on every reference | `python scripts/check_managed_plugin.py ROOT --json` |
 | 3 | Plugin developer metadata | `skills-sdk check-developer-metadata ROOT --format openai-plugin --author NAME --email EMAIL --url URL --category CATEGORY` |
 | 4 | Each skill's metadata | the same command with `--format skill` on each skill folder |
 | 5 | Approved icon | `skills-sdk check-plugin-presentation`, with a request file |
