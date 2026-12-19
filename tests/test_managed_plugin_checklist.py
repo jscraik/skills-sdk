@@ -326,3 +326,64 @@ def test_row_10_rejects_a_present_policy_that_is_not_a_mapping(
     agents.mkdir()
     (agents / "openai.yaml").write_text(settings, encoding="utf-8")
     assert [code for _, code, _ in _hygiene(root)] == expected
+
+
+GOOD_NOTE = "Read `references/guide.md` when the request names a migration; about 1,500 words; search by heading.\n"
+
+
+def _with_reference(tmp_path: Path, note: str | None) -> Path:
+    """A licensed copy with one reference file and, when given, one SKILL.md line about it."""
+    root = _licensed_copy(tmp_path)
+    skill = root / "skills" / "example-skill"
+    (skill / "references").mkdir()
+    (skill / "references" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    if note is not None:
+        with (skill / "SKILL.md").open("a", encoding="utf-8") as handle:
+            handle.write(f"\n{note}")
+    return root
+
+
+def _row_11(root: Path) -> list[tuple[str, str]]:
+    return [(code, path) for row, code, path in _hygiene(root) if row == 11]
+
+
+GUIDE = "skills/example-skill/references/guide.md"
+
+
+@pytest.mark.parametrize(
+    ("note", "expected"),
+    [
+        (GOOD_NOTE, []),
+        (None, ["reference_unlinked"]),
+        ("Read `references/guide.md`; about 1,500 words; search by heading.\n", ["reference_condition_missing"]),
+        (
+            "Read `references/guide.md` when the request names a migration; search by heading.\n",
+            ["reference_size_missing"],
+        ),
+        (
+            "Read `references/guide.md` when the request names a migration; about 1,500 words.\n",
+            ["reference_read_mode_missing"],
+        ),
+        (
+            "See `references/guide.md`.\n",
+            ["reference_condition_missing", "reference_size_missing", "reference_read_mode_missing"],
+        ),
+        ("Read `references/guide.md` when needed; ~5,000 tokens; read once in full.\n", []),
+    ],
+)
+def test_row_11_requires_a_reading_note_on_every_reference(
+    tmp_path: Path, note: str | None, expected: list[str]
+) -> None:
+    assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]
+
+
+def test_row_11_ignores_a_skill_without_references(tmp_path: Path) -> None:
+    assert _row_11(_licensed_copy(tmp_path)) == []
+
+
+def test_row_11_checks_nested_reference_files(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, GOOD_NOTE)
+    nested = root / "skills" / "example-skill" / "references" / "deep"
+    nested.mkdir()
+    (nested / "more.md").write_text("# More\n", encoding="utf-8")
+    assert _row_11(root) == [("reference_unlinked", "skills/example-skill/references/deep/more.md")]
