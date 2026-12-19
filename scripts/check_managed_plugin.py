@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -41,16 +42,20 @@ MAINTENANCE_NAMES = frozenset(
 )
 LICENCE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md", "LICENCE.txt")
 READ_ERRORS = (OSError, ValueError, yaml.YAMLError)
-# Row 11: a reference's line in SKILL.md says when to read it, how big it is and how to read it.
-CONDITION = re.compile(r"\b(when|if|before|after|until|whenever|only for)\b", re.IGNORECASE)
+# Row 11: one line of SKILL.md names a reference and says when to read it, how big it is and how to read it.
+# The patterns are a presence heuristic: they accept common phrasings, not every possible one.
+CONDITION = re.compile(
+    r"\b(when|if|before|after|until|whenever|for|during|while|once|on request|as needed|only for)\b",
+    re.IGNORECASE,
+)
 SIZE = re.compile(
     r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
     r"(?:words?|tokens?|lines?|pages?|kb)\b",
     re.IGNORECASE,
 )
 READ_MODE = re.compile(
-    r"\b(read (?:it )?(?:once|in full|whole|fully|only the)|search (?:it )?by (?:heading|name|keyword)|"
-    r"skim|do not read (?:it )?(?:whole|in full))",
+    r"\b(read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete|only|first|top|section|relevant)"
+    r"|search (?:it |the file )?(?:by|for)|skim|scan|grep|do not read)",
     re.IGNORECASE,
 )
 
@@ -185,47 +190,74 @@ def invocation_mismatch(root: Path) -> list[Finding]:
     return [finding for finding in findings if finding is not None]
 
 
-def _reference_files(skill: Path) -> list[Path]:
-    references = skill / "references"
+def _regular_files(paths: list[Path]) -> list[Path]:
+    return [path for path in paths if not path.is_symlink()]
+
+
+def _walk_references(references: Path, on_error: Callable[[OSError], None]) -> list[Path]:
+    """Regular files under references/, reporting each directory it cannot list through on_error."""
     if not references.is_dir():
         return []
-    return sorted(path for path in references.rglob("*") if path.is_file() and not path.is_symlink())
+    paths = [Path(folder) / name for folder, _, names in os.walk(references, onerror=on_error) for name in names]
+    return sorted(_regular_files(paths))
 
 
-def _missing_notes(text: str) -> list[str]:
+def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]]:
+    """Every reference file, and a finding for each directory that cannot be listed."""
+    references = skill / "references"
+    errors: list[Finding] = []
+
+    def unreadable(error: OSError) -> None:
+        location = Path(error.filename) if error.filename else references
+        errors.append(Finding(11, "reference_dir_unreadable", location.relative_to(root).as_posix()))
+
+    return _walk_references(references, unreadable), errors
+
+
+def _missing_notes(line: str) -> list[str]:
     checks = (
         ("reference_condition_missing", CONDITION),
         ("reference_size_missing", SIZE),
         ("reference_read_mode_missing", READ_MODE),
     )
-    return [code for code, pattern in checks if not pattern.search(text)]
+    return [code for code, pattern in checks if not pattern.search(line)]
+
+
+def _mentions(relative: str, line: str) -> bool:
+    """True when the line names this exact path, not a longer path that contains it."""
+    return re.search(rf"(?<![\w-]){re.escape(relative)}(?![\w/-]|\.\w)", line) is not None
+
+
+def _fewest_missing(lines: list[str]) -> list[str]:
+    """The missing parts of the most complete line, since one line must carry the whole note."""
+    return min(map(_missing_notes, lines), key=len)
 
 
 def _reference_findings(root: Path, skill: Path, lines: list[str], reference: Path) -> list[Finding]:
-    """Findings for one reference, judged on the SKILL.md lines that mention it."""
+    """Findings for one reference. One mentioning line must carry the condition, size and reading mode."""
     relative = reference.relative_to(skill).as_posix()
-    mentions = [line for line in lines if relative in line]
+    mentions = [line for line in lines if _mentions(relative, line)]
     location = reference.relative_to(root).as_posix()
-    if not mentions:
-        return [Finding(11, "reference_unlinked", location)]
-    return [Finding(11, code, location) for code in _missing_notes(" ".join(mentions))]
+    codes = _fewest_missing(mentions) if mentions else ["reference_unlinked"]
+    return [Finding(11, code, location) for code in codes]
+
+
+def _skill_reference_findings(root: Path, skill: Path) -> list[Finding]:
+    references, findings = _reference_files(root, skill)
+    if not references:
+        return findings
+    try:
+        lines = (skill / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    except READ_ERRORS:
+        return [*findings, Finding(11, "skill_unreadable", (skill / "SKILL.md").relative_to(root).as_posix())]
+    for reference in references:
+        findings.extend(_reference_findings(root, skill, lines, reference))
+    return findings
 
 
 def reference_notes(root: Path) -> list[Finding]:
     """Every reference file is linked from SKILL.md with a condition, an approximate size and a reading mode."""
-    findings: list[Finding] = []
-    for skill in _skill_dirs(root):
-        references = _reference_files(skill)
-        if not references:
-            continue
-        try:
-            lines = (skill / "SKILL.md").read_text(encoding="utf-8").splitlines()
-        except READ_ERRORS:
-            findings.append(Finding(11, "skill_unreadable", (skill / "SKILL.md").relative_to(root).as_posix()))
-            continue
-        for reference in references:
-            findings.extend(_reference_findings(root, skill, lines, reference))
-    return findings
+    return [finding for skill in _skill_dirs(root) for finding in _skill_reference_findings(root, skill)]
 
 
 def check(root: Path) -> list[Finding]:

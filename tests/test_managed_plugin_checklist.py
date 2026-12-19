@@ -8,6 +8,7 @@ Rerun this module whenever the SOP checklist or the commands it names change.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -387,3 +388,56 @@ def test_row_11_checks_nested_reference_files(tmp_path: Path) -> None:
     nested.mkdir()
     (nested / "more.md").write_text("# More\n", encoding="utf-8")
     assert _row_11(root) == [("reference_unlinked", "skills/example-skill/references/deep/more.md")]
+
+
+def _add_reference_note(root: Path, lines: list[str]) -> None:
+    with (root / "skills" / "example-skill" / "SKILL.md").open("a", encoding="utf-8") as handle:
+        handle.write("\n" + "\n".join(lines) + "\n")
+
+
+def test_row_11_does_not_credit_a_longer_path_to_a_shorter_one(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, "Read `references/guide.md.bak` when migrating; about 1,500 words; read once.\n")
+    (root / "skills" / "example-skill" / "references" / "guide.md.bak").write_text("# Old\n", encoding="utf-8")
+    assert _row_11(root) == [("reference_unlinked", GUIDE)]
+
+
+def test_row_11_needs_the_whole_note_on_one_line(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, None)
+    _add_reference_note(
+        root,
+        [
+            "Read `references/guide.md` when migrating.",
+            "`references/guide.md` is about 1,500 words.",
+            "`references/guide.md`: search by heading.",
+        ],
+    )
+    assert _row_11(root) == [("reference_size_missing", GUIDE), ("reference_read_mode_missing", GUIDE)]
+
+
+def test_row_11_accepts_a_complete_second_line(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, "Read `references/guide.md`.\n")
+    _add_reference_note(root, [GOOD_NOTE.strip()])
+    assert _row_11(root) == []
+
+
+def test_row_11_accepts_a_markdown_link_with_ordinary_wording(tmp_path: Path) -> None:
+    note = "[Guide](references/guide.md): for migration requests; about 1,500 words; read the entire file.\n"
+    assert _row_11(_with_reference(tmp_path, note)) == []
+
+
+def test_row_11_reports_a_reference_folder_it_cannot_list(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, GOOD_NOTE)
+    folder = root / "skills" / "example-skill" / "references"
+    folder.chmod(0)
+    try:
+        if os.access(folder, os.R_OK):
+            pytest.skip("permissions are not enforced for this user")
+        assert _row_11(root) == [("reference_dir_unreadable", "skills/example-skill/references")]
+    finally:
+        folder.chmod(0o755)
+
+
+def test_row_11_reports_a_skill_file_it_cannot_read(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, None)
+    (root / "skills" / "example-skill" / "SKILL.md").write_bytes(b"\xff\xfe not utf-8")
+    assert _row_11(root) == [("skill_unreadable", "skills/example-skill/SKILL.md")]
