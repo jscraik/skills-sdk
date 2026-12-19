@@ -222,12 +222,12 @@ def _verified(frontmatter: dict[str, object], text: str, explicit: bool) -> None
 
 def _codex_text(document: dict[str, object], allowed: bool) -> str | None:
     """Return agents/openai.yaml with the policy key set, other fields kept; None when nothing needs writing."""
-    policy = document.setdefault("policy", {})
+    policy = document.get("policy", {})
     if not isinstance(policy, dict):
         raise InvocationError("invocation_settings_invalid", CODEX_FILE)
     if allowed and policy.get(CODEX_KEY, True) is True:
         return None
-    policy[CODEX_KEY] = allowed
+    document["policy"] = {**policy, CODEX_KEY: allowed}
     return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
 
 

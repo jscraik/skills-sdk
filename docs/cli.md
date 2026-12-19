@@ -775,7 +775,7 @@ existing host file; it is not the reserved `project` package-installation route.
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:42213ed58db8ffe13410fdfa0f111463e3dd9760d732f0f56433d27477fa2d5f -->
+<!-- coderabbit-ai-generated-section:v1:fa06413e44b584ddc6698746f6a3ad148a0092fa5b883f25805d089941808afd -->
 
 A skill declares how it is invoked once, as `metadata.invocation` in `SKILL.md`:
 `implicit` (the default when the field is absent) or `explicit`. Metadata values
@@ -794,7 +794,9 @@ code before any write. If a file changes after planning, the command exits `2`
 without replacing that file. If `SKILL.md` changes after planning and
 `agents/openai.yaml` has already been written, the command reports
 `invocation_write_partial` and lists the file already written. Other failures
-after the first write are reported the same way. `validate` and `build` never call it.
+after the first write are reported the same way. Duplicate keys and YAML aliases
+in `agents/openai.yaml` are rejected as `invocation_settings_invalid`. `validate`
+and `build` never call this command.
 Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
 setting with the field. Agreement of the files is not evidence that Claude or
 Codex honours them.
