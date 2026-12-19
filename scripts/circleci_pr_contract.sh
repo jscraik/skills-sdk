@@ -106,6 +106,8 @@ else
           git fetch --no-tags origin "+refs/heads/main:refs/ci/sync-main"
           [[ "$(git rev-parse --verify 'refs/ci/sync-main^{commit}')" == "$sync_main" ]]
         fi
+        # All controls must match main, not only the ones this PR changed, so they move together.
+        # A partial copy is rejected on purpose; tests/test_circleci_gitbook_contract.py pins that.
         if ! git diff --no-renames --quiet "$sync_main" "$revision" -- "${sync_controls[@]}"; then
           echo "GitBook validation controls must match accepted main" >&2
           exit 1

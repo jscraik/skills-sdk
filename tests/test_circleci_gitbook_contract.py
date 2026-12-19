@@ -116,6 +116,24 @@ def test_gitbook_copies_only_main_reviewed_control(tmp_path: Path, matches_main:
         _assert_rejected_checkout(fixture)
 
 
+def test_gitbook_rejects_a_partial_copy_of_the_main_controls(tmp_path: Path) -> None:
+    """Controls move together: copying one while main also changed another is rejected, by design."""
+    fixture = _gitbook_fixture(tmp_path, "scripts/circleci_pr_contract.sh")
+    _configure_sync_main(fixture, matches_main=True)
+    root = fixture.checkout.root
+    _git(root, "checkout", "--detach", fixture.checkout.head)
+    (root / "AGENTS.md").write_text("# A second control that main changed\n")
+    _git(root, "add", "AGENTS.md")
+    _git(root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture main also changes a second control")
+    accepted = _git(root, "rev-parse", "HEAD")
+    _git(root, "update-ref", _MAIN_REF, accepted)
+    _git(root, "checkout", "--detach", fixture.checkout.head)
+    _write_main_metadata(fixture.main_metadata.with_name("sync-main.json"), accepted)
+    result = _run_circleci_contract(fixture)
+    assert "GitBook validation controls must match accepted main" in result.stderr
+    _assert_rejected_checkout(fixture)
+
+
 def _configure_sync_main(fixture: _CircleCIFixture, matches_main: bool) -> None:
     checkout = fixture.checkout
     root = checkout.root
