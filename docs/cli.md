@@ -773,6 +773,10 @@ existing host file; it is not the reserved `project` package-installation route.
 
 ## Invocation preparation
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:42213ed58db8ffe13410fdfa0f111463e3dd9760d732f0f56433d27477fa2d5f -->
+
 A skill declares how it is invoked once, as `metadata.invocation` in `SKILL.md`:
 `implicit` (the default when the field is absent) or `explicit`. Metadata values
 are strings. `skills-sdk prepare-invocation SKILL_ROOT` reports the files it
@@ -785,13 +789,17 @@ YAML comments in `agents/openai.yaml` are not. It never creates
 value (an absent field is `implicit` and prepares normally), an unreadable
 `SKILL.md` or `agents/openai.yaml`, a non-boolean `disable-model-invocation`, a
 frontmatter shape it cannot edit without changing other fields, a symbolic link
-or a wrong kind of file at a path it would write, or a file that changed after it
-was planned, exits `2` with a located code and writes nothing. If a write fails
-after the first file, it exits `2` with `invocation_write_partial` and lists the
-files already written. `validate` and `build` never call it.
+or a wrong kind of file at a path it would write causes exit `2` with a located
+code before any write. If a file changes after planning, the command exits `2`
+without replacing that file. If `SKILL.md` changes after planning and
+`agents/openai.yaml` has already been written, the command reports
+`invocation_write_partial` and lists the file already written. Other failures
+after the first write are reported the same way. `validate` and `build` never call it.
 Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
 setting with the field. Agreement of the files is not evidence that Claude or
 Codex honours them.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## PR-sweep verification
 

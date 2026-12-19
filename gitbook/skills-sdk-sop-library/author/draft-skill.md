@@ -64,7 +64,13 @@ metadata:
   invocation: "explicit"
 ```
 
-You do not edit the two host settings by hand. Each host reads its own setting: Claude reads `disable-model-invocation: true` in `SKILL.md` frontmatter, and Codex reads `policy.allow_implicit_invocation: false` in the skill's `agents/openai.yaml`. From an SDK checkout, run `skills-sdk prepare-invocation SKILL_ROOT` to preview the files it would change, then add `--apply` to write them. It preserves other policy fields in `agents/openai.yaml` and the rest of `SKILL.md`, though not YAML comments in `agents/openai.yaml`. It is the only SDK route that writes these settings; `validate` and `build` never do. Rerun it after changing the field.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b098436ab1f6eca5b5c6e0010799c4b1c1406404d2233d7e4ffcadd8901a5a79 -->
+
+Each host reads its own setting: Claude reads `disable-model-invocation: true` in `SKILL.md` frontmatter, and Codex reads `policy.allow_implicit_invocation: false` in the skill's `agents/openai.yaml`. From an SDK checkout, run `skills-sdk prepare-invocation SKILL_ROOT` to preview the files it would change, then add `--apply` to write them. It preserves other policy fields in `agents/openai.yaml` and the rest of `SKILL.md`, though not YAML comments in `agents/openai.yaml`. It is the only SDK route that writes these settings; `validate` and `build` never do. Rerun it after changing the field. If malformed host settings block preparation, repair only the malformed settings by hand, then run `skills-sdk prepare-invocation SKILL_ROOT --apply` and repeat row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist).
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 [OpenAI’s skill documentation](https://developers.openai.com/codex/skills/) confirms that explicit `$skill` invocation remains supported. For an SDK-managed plugin, row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist) compares each host setting with the field and reports a disagreement or a malformed value as a finding. Passing row 10 shows the files agree; it does not show that either host honours the setting. Record the host release and observations using SOP-08 before relying on it.
 

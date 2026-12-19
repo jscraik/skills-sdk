@@ -134,7 +134,17 @@ def test_metadata_that_is_not_a_mapping_is_a_typed_finding(tmp_path: Path, extra
 
 
 @pytest.mark.parametrize(
-    "codex", ["policy: [unterminated\n", "[]\n", "policy: false\n", "policy:\n  allow_implicit_invocation: no?\n"]
+    "codex",
+    [
+        "policy: [unterminated\n",
+        "[]\n",
+        "null\n",
+        "policy: false\n",
+        "policy:\n  allow_implicit_invocation: no?\n",
+        "policy: {}\npolicy: {}\n",
+        "policy:\n  allow_implicit_invocation: true\n  allow_implicit_invocation: false\n",
+        "defaults: &defaults {allow_implicit_invocation: true}\npolicy: *defaults\n",
+    ],
 )
 def test_malformed_openai_yaml_is_a_typed_finding_and_is_never_overwritten(tmp_path: Path, codex: str) -> None:
     skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n', codex)
@@ -264,19 +274,73 @@ def test_a_wrong_kind_of_settings_path_blocks_before_any_write(tmp_path: Path, k
     assert {p: p.read_bytes() for p in skill.rglob("SKILL.md")} == before
 
 
-def test_a_file_changed_after_planning_is_not_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("codex", ["", "# settings\n"])
+def test_empty_openai_yaml_uses_defaults(tmp_path: Path, codex: str) -> None:
+    skill = _skill(tmp_path, codex=codex)
+    assert read_host_settings(skill) == IMPLICIT
+    assert prepare_invocation(skill, apply=True).changed == ()
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_unparseable_rendered_frontmatter_is_a_cli_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], apply: bool
+) -> None:
     from skills_sdk.host import invocation
 
     skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
-    planned = invocation._planned(skill, settings_for("explicit"))
-    edited = (skill / "SKILL.md").read_text(encoding="utf-8") + "edited meanwhile\n"
-    (skill / "SKILL.md").write_text(edited, encoding="utf-8")
-    monkeypatch.setattr(invocation, "_planned", lambda *_: planned)
+    monkeypatch.setattr(invocation, "_without_claude_entry", lambda block: [*block, "broken: [\n"])
+    before = _tree(skill)
+    args = ["prepare-invocation", str(skill)]
+    assert main([*args, "--apply"] if apply else args) == 2
+    captured = capsys.readouterr()
+    assert "skill_frontmatter_unsupported: SKILL.md" in captured.out + captured.err
+    assert _tree(skill) == before
+
+
+def _edit_after_read(monkeypatch: pytest.MonkeyPatch, target: Path, edited: str) -> None:
+    read_bytes = Path.read_bytes
+
+    def read_then_edit(path: Path) -> bytes:
+        content = read_bytes(path)
+        if path == target:
+            path.write_text(edited, encoding="utf-8")
+        return content
+
+    monkeypatch.setattr(Path, "read_bytes", read_then_edit)
+
+
+def test_a_codex_edit_after_its_first_read_is_not_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n', "interface: {display_name: Demo}\n")
+    target = skill / "agents/openai.yaml"
+    original_skill = (skill / "SKILL.md").read_text(encoding="utf-8")
+    edited = "interface: {display_name: Edited}\n"
+    _edit_after_read(monkeypatch, target, edited)
     with pytest.raises(InvocationError) as error:
         prepare_invocation(skill, apply=True)
-    assert error.value.code == "invocation_write_partial"
-    assert (skill / "SKILL.md").read_text(encoding="utf-8") == edited
-    assert error.value.written == ("agents/openai.yaml",)
+    assert (error.value.code, error.value.path, error.value.written) == (
+        "invocation_source_changed",
+        "agents/openai.yaml",
+        (),
+    )
+    assert target.read_text(encoding="utf-8") == edited
+    assert (skill / "SKILL.md").read_text(encoding="utf-8") == original_skill
+
+
+def test_skill_edit_causes_partial_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
+    target = skill / "SKILL.md"
+    edited = "new skill text\n"
+    _edit_after_read(monkeypatch, target, edited)
+    with pytest.raises(InvocationError) as error:
+        prepare_invocation(skill, apply=True)
+    assert (error.value.code, error.value.path, error.value.written) == (
+        "invocation_write_partial",
+        "SKILL.md",
+        ("agents/openai.yaml",),
+    )
+    assert target.read_text(encoding="utf-8") == edited
+    codex = yaml.safe_load((skill / "agents/openai.yaml").read_text(encoding="utf-8"))
+    assert codex == {"policy": {"allow_implicit_invocation": False}}
 
 
 def test_a_failed_second_write_reports_the_files_already_written(
