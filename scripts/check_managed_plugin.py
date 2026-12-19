@@ -1,10 +1,11 @@
 """Check the managed plugin checklist rows that have no SDK command.
 
-Rows 2, 8 and 9 of the SOP-03 managed plugin checklist were manual. This read-only
-check finds the mechanical part of each: a duplicate OpenAI listing manifest,
-maintenance files in the delivered payload, a missing licence, skills whose
-Claude and OpenAI invocation settings disagree, and reference files that SKILL.md
-does not introduce with a condition, an approximate size and a reading mode. Unreadable inputs become located
+Rows 2, 8, 9, 10 and 11 of the SOP-03 managed plugin checklist have no SDK command.
+This read-only check finds the mechanical part of each: a duplicate OpenAI listing
+manifest (row 2), maintenance files in the delivered payload (row 8), a missing
+licence (row 9), skills whose Claude and OpenAI invocation settings disagree
+(row 10), and reference files that SKILL.md does not introduce with a condition,
+an approximate size and a reading mode (row 11). Unreadable inputs become located
 findings rather than tracebacks. Exit 0 means no finding; exit 2 lists findings.
 The licence decision itself stays a human review.
 """
@@ -46,11 +47,11 @@ READ_ERRORS = (OSError, ValueError, yaml.YAMLError)
 # The patterns are a presence heuristic: they accept common phrasings, not every possible one.
 CONDITION = re.compile(
     r"\b(?:when|if|before|after|until|whenever|for|during|while|on request|as needed|only for)\b"
-    r"|\bonce\s+(?!in\s+full\b|and\b|through\b|only\b|\w+ly\s*(?:[.;,)]|$))\w",
+    r"|\bonce\s+(?!in\s+full\b|and\b|through\b|only\b|\w+ly\s*(?:[.;,)]|$)|\w+ly\s+and\b)\w",
     re.IGNORECASE,
 )
 # 'read once' is a reading mode, so what follows it ('once carefully') is not a condition.
-READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+|FILE\s+)?once\b", re.IGNORECASE)
+READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+)?once\b", re.IGNORECASE)
 SIZE = re.compile(
     r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
     r"(?:words?|tokens?|lines?|pages?|kb)\b",
