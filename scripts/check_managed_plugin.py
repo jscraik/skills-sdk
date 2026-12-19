@@ -46,24 +46,17 @@ READ_ERRORS = (OSError, ValueError, yaml.YAMLError)
 # Row 11: one line of SKILL.md names a reference and says when to read it, how big it is and how to read it.
 # The patterns are a presence heuristic: they accept common phrasings, not every possible one.
 CONDITION = re.compile(
-    r"\b(?:when|if|before|after|until|whenever|for|during|while|on request|as needed|only for)\b"
-    r"|\bonce\s+(?!in\s+full\b|and\b|through\b|only\b|\w+ly\s*(?:[.;,)]|$)|\w+ly\s+and\b)\w",
+    r"\b(?:when|whenever|if|unless|before|after|until|while|during|on request|as needed)\b",
     re.IGNORECASE,
 )
-# 'read once' is a reading mode, so what follows it ('once carefully') is not a condition.
-SEARCH_FOR = re.compile(r"\bsearch\s+(?:it\s+|the\s+file\s+)?for\b", re.IGNORECASE)
-READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+)?once(?:\s+and\s+for\s+all)?\b", re.IGNORECASE)
 SIZE = re.compile(
     r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
     r"(?:words?|tokens?|lines?|pages?|kb)\b",
     re.IGNORECASE,
 )
 READ_MODE = re.compile(
-    r"\b(read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete"
-    r"|only (?:the )?(?:relevant|matching|section)"
-    r"|(?:only (?:the )?)?(?:first|top)\s+(?:\d+\s+)?(?:sections?|headings?|lines?|pages?|parts?)"
-    r"|section|relevant)"
-    r"|search (?:it |the file )?(?:by|for)|skim|scan|grep|do not read)\b",
+    r"\b(?:read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete)"
+    r"|search (?:it |the file )?by|skim|scan|grep|do not read)\b",
     re.IGNORECASE,
 )
 
@@ -223,13 +216,12 @@ def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]
 
 
 def _missing_notes(line: str) -> list[str]:
-    condition_text = SEARCH_FOR.sub(" ", READ_ONCE.sub(" ", line))
     checks = (
-        ("reference_condition_missing", CONDITION, condition_text),
-        ("reference_size_missing", SIZE, line),
-        ("reference_read_mode_missing", READ_MODE, line),
+        ("reference_condition_missing", CONDITION),
+        ("reference_size_missing", SIZE),
+        ("reference_read_mode_missing", READ_MODE),
     )
-    return [code for code, pattern, text in checks if not pattern.search(text)]
+    return [code for code, pattern in checks if not pattern.search(line)]
 
 
 def _path_pattern(relative: str) -> re.Pattern[str]:

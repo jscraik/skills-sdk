@@ -103,7 +103,7 @@ def test_row_11_accepts_a_complete_second_line(tmp_path: Path) -> None:
 
 
 def test_row_11_accepts_a_markdown_link_with_ordinary_wording(tmp_path: Path) -> None:
-    note = "[Guide](references/guide.md): for migration requests; about 1,500 words; read the entire file.\n"
+    note = "[Guide](references/guide.md): when a migration request arrives; about 1,500 words; read the entire file.\n"
     assert _row_11(_with_reference(tmp_path, note)) == []
 
 
@@ -128,56 +128,45 @@ def test_row_11_reports_a_skill_file_it_cannot_read(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("note", "expected"),
     [
+        # A condition opens with when, if, before, after, until, unless, while or during.
+        ("Read `references/guide.md` if migrating; about 1,500 words; read in full.\n", []),
+        ("Read `references/guide.md` before you migrate; about 1,500 words; read in full.\n", []),
+        # A bare 'once', 'for' or 'search for' is not a condition.
         ("Read `references/guide.md`; about 1,500 words; read once.\n", ["reference_condition_missing"]),
-        ("Read `references/guide.md`; about 1,500 words; read once in full.\n", ["reference_condition_missing"]),
-        ("Read `references/guide.md` once migration begins; about 1,500 words; read in full.\n", []),
-    ],
-)
-def test_row_11_does_not_take_read_once_for_a_reading_condition(tmp_path: Path, note: str, expected: list[str]) -> None:
-    assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]
-
-
-@pytest.mark.parametrize(
-    ("note", "expected"),
-    [
         ("Read `references/guide.md`; about 1,500 words; read once carefully.\n", ["reference_condition_missing"]),
-        ("Read `references/guide.md`; about 1,500 words; read once completely.\n", ["reference_condition_missing"]),
+        ("Read `references/guide.md`; about 1,500 words; read once and for all.\n", ["reference_condition_missing"]),
         (
-            "Read `references/guide.md`; about 1,500 words; read once carefully and take notes.\n",
+            "Read `references/guide.md`; about 1,500 words; search for headings.\n",
+            ["reference_condition_missing", "reference_read_mode_missing"],
+        ),
+        (
+            "Read `references/guide.md` for migration; about 1,500 words; read in full.\n",
             ["reference_condition_missing"],
         ),
         (
-            "Read `references/guide.md`; about 1,500 words; search by heading; formatting notes.\n",
+            "Read `references/guide.md`; about 1,500 words; read in full; formatting notes.\n",
             ["reference_condition_missing"],
+        ),
+        # A reading mode is a whole read or a search by heading; timing words are not a mode.
+        (
+            "Read `references/guide.md` when migrating; about 1,500 words; read only if needed.\n",
+            ["reference_read_mode_missing"],
+        ),
+        (
+            "Read `references/guide.md` when migrating; about 1,500 words; read only the first time.\n",
+            ["reference_read_mode_missing"],
         ),
         (
             "Read `references/guide.md` when migrating; about 1,500 words; scanner settings.\n",
             ["reference_read_mode_missing"],
         ),
-        ("Read references/guide.md once migration begins; about 1,500 words; read in full.\n", []),
-        ("Read `references/guide.md`; about 1,500 words; search for headings.\n", ["reference_condition_missing"]),
-        ("Read `references/guide.md` for migration; about 1,500 words; search for headings.\n", []),
-        (
-            "Read `references/guide.md` when migrating; about 1,500 words; read only if needed.\n",
-            ["reference_read_mode_missing"],
-        ),
-        ("Read `references/guide.md` when migrating; about 1,500 words; read only the relevant section.\n", []),
-        ("Read `references/guide.md`; about 1,500 words; read once and for all.\n", ["reference_condition_missing"]),
-        (
-            "Read `references/guide.md` when migrating; about 1,500 words; read only the first time.\n",
-            ["reference_read_mode_missing"],
-        ),
-        ("Read `references/guide.md` when migrating; about 1,500 words; read the first 2 sections.\n", []),
-        (
-            "Read references/guide.md once carefully and take notes; about 1,500 words; read in full.\n",
-            ["reference_condition_missing"],
-        ),
-        ("Read references/guide.md once; about 1,500 words; read in full.\n", ["reference_condition_missing"]),
-        ("Read `references/guide.md` once fully automated checks pass; about 1,500 words; read in full.\n", []),
-        ("Read `references/guide.md` once migration begins; about 1,500 words; read once in full.\n", []),
+        ("Read `references/guide.md` when migrating; about 1,500 words; search by heading.\n", []),
+        ("Read `references/guide.md` when migrating; about 1,500 words; read once in full.\n", []),
     ],
 )
-def test_row_11_matches_whole_words_and_real_once_clauses(tmp_path: Path, note: str, expected: list[str]) -> None:
+def test_row_11_accepts_a_condition_clause_and_a_whole_or_searched_read(
+    tmp_path: Path, note: str, expected: list[str]
+) -> None:
     assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]
 
 
