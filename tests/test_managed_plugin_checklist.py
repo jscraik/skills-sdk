@@ -441,3 +441,15 @@ def test_row_11_reports_a_skill_file_it_cannot_read(tmp_path: Path) -> None:
     root = _with_reference(tmp_path, None)
     (root / "skills" / "example-skill" / "SKILL.md").write_bytes(b"\xff\xfe not utf-8")
     assert _row_11(root) == [("skill_unreadable", "skills/example-skill/SKILL.md")]
+
+
+@pytest.mark.parametrize(
+    ("note", "expected"),
+    [
+        ("Read `references/guide.md`; about 1,500 words; read once.\n", ["reference_condition_missing"]),
+        ("Read `references/guide.md`; about 1,500 words; read once in full.\n", ["reference_condition_missing"]),
+        ("Read `references/guide.md` once migration begins; about 1,500 words; read in full.\n", []),
+    ],
+)
+def test_row_11_does_not_take_read_once_for_a_reading_condition(tmp_path: Path, note: str, expected: list[str]) -> None:
+    assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]

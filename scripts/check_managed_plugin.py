@@ -45,7 +45,8 @@ READ_ERRORS = (OSError, ValueError, yaml.YAMLError)
 # Row 11: one line of SKILL.md names a reference and says when to read it, how big it is and how to read it.
 # The patterns are a presence heuristic: they accept common phrasings, not every possible one.
 CONDITION = re.compile(
-    r"\b(when|if|before|after|until|whenever|for|during|while|once|on request|as needed|only for)\b",
+    r"\b(when|if|before|after|until|whenever|for|during|while|on request|as needed|only for"
+    r"|once\s+(?!in\b|and\b|through\b|only\b|fully\b)\w)",
     re.IGNORECASE,
 )
 SIZE = re.compile(
