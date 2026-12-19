@@ -1,6 +1,6 @@
 # Principles and requirements reference
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed reference snapshot · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed reference snapshot · **Prepared:** 22 October 2026 · **Revised:** 19 December 2026
 
 **Form:** Reference
 
