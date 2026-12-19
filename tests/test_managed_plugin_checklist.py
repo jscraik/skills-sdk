@@ -473,6 +473,13 @@ def test_row_11_does_not_take_read_once_for_a_reading_condition(tmp_path: Path, 
             ["reference_read_mode_missing"],
         ),
         ("Read references/guide.md once migration begins; about 1,500 words; read in full.\n", []),
+        ("Read `references/guide.md`; about 1,500 words; search for headings.\n", ["reference_condition_missing"]),
+        ("Read `references/guide.md` for migration; about 1,500 words; search for headings.\n", []),
+        (
+            "Read `references/guide.md` when migrating; about 1,500 words; read only if needed.\n",
+            ["reference_read_mode_missing"],
+        ),
+        ("Read `references/guide.md` when migrating; about 1,500 words; read only the relevant section.\n", []),
         (
             "Read references/guide.md once carefully and take notes; about 1,500 words; read in full.\n",
             ["reference_condition_missing"],

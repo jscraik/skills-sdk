@@ -51,6 +51,7 @@ CONDITION = re.compile(
     re.IGNORECASE,
 )
 # 'read once' is a reading mode, so what follows it ('once carefully') is not a condition.
+SEARCH_FOR = re.compile(r"\bsearch\s+(?:it\s+|the\s+file\s+)?for\b", re.IGNORECASE)
 READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+)?once\b", re.IGNORECASE)
 SIZE = re.compile(
     r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
@@ -58,7 +59,8 @@ SIZE = re.compile(
     re.IGNORECASE,
 )
 READ_MODE = re.compile(
-    r"\b(read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete|only|first|top|section|relevant)"
+    r"\b(read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete"
+    r"|only (?:the )?(?:relevant|matching|top|first|section)|first|top|section|relevant)"
     r"|search (?:it |the file )?(?:by|for)|skim|scan|grep|do not read)\b",
     re.IGNORECASE,
 )
@@ -219,7 +221,7 @@ def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]
 
 
 def _missing_notes(line: str) -> list[str]:
-    condition_text = READ_ONCE.sub(" ", line)
+    condition_text = SEARCH_FOR.sub(" ", READ_ONCE.sub(" ", line))
     checks = (
         ("reference_condition_missing", CONDITION, condition_text),
         ("reference_size_missing", SIZE, line),
