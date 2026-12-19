@@ -395,6 +395,23 @@ Hosted body validation remains separate from local source proof and fails closed
 when a body omits, reorders, duplicates, or leaves required template content
 unclassified.
 
+### GitBook SOP publication lane
+
+CircleCI `prepare` accepts pull requests targeting `main` or `gitbook-sync`.
+It rejects other targets. Review SOP changes on `main` first, then carry only
+the approved SOP changes into a pull request targeting `gitbook-sync`.
+
+On that branch, both the PR head and GitHub's test merge may change only
+regular Markdown under `gitbook/skills-sdk-sop-library/` or the validation
+controls listed in [the Prepare contract](../scripts/circleci_pr_contract.sh).
+If a PR changes any of those controls, the entire listed set must match
+accepted `main` on both revisions. A partial copy that leaves any control
+out of sync is rejected.
+
+The publication lane always runs full [validation](#validation-scope-and-phases),
+not the ordinary-prose shortcut. Green checks do not establish publication:
+verify the changed pages on the live GitBook site after sync.
+
 ## Evidence boundary
 
 These checks prove repository source consistency for the exact candidate. They
