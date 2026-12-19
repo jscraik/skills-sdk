@@ -24,6 +24,8 @@ This page keeps dated amendments, evidence registers and review records for the 
 
 **18 December 2026, drift ledger: R register names.** Source: the private source Page's R register snapshot, unchanged. Destination: `reference/active-rules.md` in the SDK repository on branch `docs/managed-plugin-checklist`. Change: added a short name column to all 40 R rules and a paragraph on citing them; R identifiers, recorded labels, operative wording and evidence columns are unchanged. Unresolved difference: the source Page has no name column. The SOP maintainer decides whether to add the names there or to keep them as SDK-only navigation aids; until then, the source Page stays authoritative for operative wording.
 
+**19 December 2026, managed checklist row 8: README history.** A review of the Review Evals 0.6.1 candidate found a shipped README with a "Candidate 0.4.0" section and eight "Changes in" sections for earlier versions, and no SOP page said where release history belongs. Row 8 now says the shipped README describes the current version and points to the SOP-10 changelog for history. Unenforced: the row 8 script checks file names, not README content, so a reviewer makes this judgement and records it under the checklist's existing rule for the judgement part of rows 8 and 9. This follows the comparison of five skill collections, which suggested where to look; the Review Evals README is the observed failure that justifies the line.
+
 ## 29 October evidence register <a href="#id-29-october-evidence-register" id="id-29-october-evidence-register"></a>
 
 The October reviews informed the worked examples. Historical test counts and private release records cannot establish current SDK behaviour. Repeat the applicable checks on the candidate under review.
