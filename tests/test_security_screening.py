@@ -14,16 +14,17 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from test_pre_execution_safety import _bound
+from test_selected_case_evaluation import REVISION, _skill
 
 from skills_sdk.evaluation.pre_execution_safety import assess_pre_execution_safety
+from skills_sdk.models.packaging import PackageReceiptV2
 from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
 from skills_sdk.models.risk import SecurityScreeningResult
 from skills_sdk.models.safety import PackageSafetyBlocker
 from skills_sdk.packaging import build_skill_package
 from skills_sdk.validation.security_screening import screen_package_security
 from skills_sdk.validation.security_signatures import source_security_indicators
-from tests.test_pre_execution_safety import _bound
-from tests.test_selected_case_evaluation import REVISION, _skill
 
 
 class _ScanWorkBudget:
@@ -129,10 +130,15 @@ def _download_scan_sample(content: bytes, budget: _ScanWorkBudget, scan: Callabl
 
 def test_download_scanning_has_bounded_work_for_repeated_prefixes() -> None:
     """Keep the scan guard independent of a fixed CPU deadline."""
-    program = "from tests.test_security_screening import _check_download_scan_work; _check_download_scan_work()"
+    program = "from test_security_screening import _check_download_scan_work; _check_download_scan_work()"
     # The watchdog bounds a hung child; CPU work is calibrated to this runner.
     completed = subprocess.run(
-        [sys.executable, "-c", program], capture_output=True, text=True, timeout=120, check=False
+        [sys.executable, "-c", program],
+        cwd=Path(__file__).resolve().parent,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     assert completed.returncode == 0, completed.stderr
 
@@ -258,7 +264,7 @@ def test_real_capture_binds_all_files_rejects_drift_and_recovers(tmp_path: Path)
     assert command.read_text(encoding="utf-8") == "corrected input"
 
 
-def _assert_full_capture_review(root: Path, upstream: object) -> None:
+def _assert_full_capture_review(root: Path, upstream: PackageReceiptV2) -> None:
     result = screen_package_security(root, upstream)
     assert isinstance(result, SecurityScreeningResult)
     assert result.status == "needs_review"

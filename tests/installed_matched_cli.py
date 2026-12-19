@@ -10,6 +10,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_text
+
 from skills_sdk import models
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -47,7 +49,7 @@ def cloud_blocker_text(root: Path) -> None:
     receipt = run_cli(root, "matched-cloud-regression", {}, "matched-cloud-regression.v1", 2)
     invocation = _command("matched-cloud-regression", root / "host-input.json")
     result = subprocess.run(invocation, cwd=root, capture_output=True, text=True, check=False)
-    blocker = receipt["feedback"]["blocker"]
+    blocker = _record_field(_record_field(receipt, "feedback"), "blocker")
     assert result.returncode == 2 and not result.stderr, (result.returncode, result.stdout, result.stderr)
     assert f"{blocker['code']}: {blocker['message']}" in result.stdout
 
@@ -68,12 +70,12 @@ def _set_descriptor_modes(executions: list[dict[str, object]], mode: str) -> Non
     for execution in executions:
         variants = execution.values() if "baseline" in execution else (execution,)
         for variant in variants:
-            variant["provider"]["descriptor"]["mode"] = mode
+            _record_field(_record_field(variant, "provider"), "descriptor")["mode"] = mode
 
 
 def _set_lane_mode(plan: dict[str, object], lane: str, mode: str) -> None:
     """Change the declared generator protocol in the selected lane."""
-    for specification in plan["lanes"]:
+    for specification in _record_rows(plan, "lanes"):
         if specification["lane"] == lane:
             specification["generator_mode"] = mode
 
@@ -90,16 +92,16 @@ def identical_variants(payload: dict[str, object]) -> dict[str, object]:
 
 def _align_candidate_plan(plan: dict[str, object]) -> None:
     """Bind the candidate side of the plan to baseline capture and calibration."""
-    scope = plan["plugin_scope"]
+    scope = _record_field(plan, "plugin_scope")
     scope["candidate"] = scope["baseline"]
     scope["candidate_coverage"] = scope["baseline_coverage"]
     plan["candidate_scenarios"] = plan["baseline_scenarios"]
-    for case in scope["cases"]:
+    for case in _record_rows(scope, "cases"):
         case["candidate_scorer"] = case["baseline_scorer"]
-    for binding in plan["case_bindings"]:
+    for binding in _record_rows(plan, "case_bindings"):
         binding["candidate_input_sha256"] = binding["baseline_input_sha256"]
         binding["candidate_scenario_set_id"] = binding["baseline_scenario_set_id"]
-    for lane in plan["lanes"]:
+    for lane in _record_rows(plan, "lanes"):
         lane["candidate_calibration_sha256"] = lane["baseline_calibration_sha256"]
 
 
@@ -124,7 +126,7 @@ def _check_local_cli(root: Path, local: dict[str, object]) -> None:
     """Check installed execution recovery from input and mode failures."""
     for payload, code in (
         (local, 0),
-        (dict(local, executions=local["executions"][:-1]), 2),
+        (dict(local, executions=_fixture_list(local["executions"])[:-1]), 2),
         (provider_mode(local, "unsupported"), 2),
         (_mixed_mode(local), 2),
         (identical_variants(local), 2),
@@ -142,7 +144,7 @@ def _check_calibration_cli(root: Path, numeric: dict[str, object]) -> None:
         result = run_cli(root, "matched-calibration", payload, "matched-calibration.v1", code)
         assert result["status"] == ("pass" if code == 0 else "blocked")
         if code == 0:
-            assert result["calibration"]["judge_invocation_count"] == 12
+            assert _record_field(result, "calibration")["judge_invocation_count"] == 12
 
 
 def _check_regression_cli(root: Path, command: str, payload: dict[str, object], feedback_api: FeedbackCheck) -> None:
@@ -164,7 +166,7 @@ def _recovery_payload(payload: dict[str, object], initial: dict[str, object]) ->
     return {
         "initial": initial,
         "assignments": [{"case_id": "case-0", "owner": "SDK maintainer"}],
-        "plan": payload.get("plan") or payload["handoff"]["cloud_plan"],
+        "plan": payload.get("plan") or _record_field(payload, "handoff")["cloud_plan"],
         "calibrations": payload["calibrations"],
         "executions": payload["executions"],
     }
@@ -182,13 +184,15 @@ def _reject_regression_inputs(root: Path, route: str, schema: str, recovery: dic
 
 def _check_blocked_feedback(receipt: dict[str, object]) -> None:
     """Check the feedback proves no rerun occurred."""
-    feedback = receipt.get("feedback", receipt)
+    feedback = _fixture_mapping(receipt.get("feedback", receipt))
     assert feedback["status"] == "blocked" and feedback["rerun"] is None
 
 
 def _execution_mode(payload: dict[str, object]) -> str:
     """Read the candidate's supplied generator mode."""
-    return payload["executions"][0]["candidate"]["provider"]["descriptor"]["mode"]
+    pair = _fixture_list(payload["executions"])[0]
+    provider = _record_field(_record_field(pair, "candidate"), "provider")
+    return _fixture_text(_record_field(provider, "descriptor")["mode"])
 
 
 def _failure(payload: dict[str, object]) -> dict[str, object]:
@@ -247,3 +251,11 @@ def _mixed_roots(root: Path, payload: dict[str, object]) -> dict[str, object]:
     variant["package_root"] = str(root / context["driver_skill_path"])
     context["root"] = str(root)
     return changed
+
+
+def _record_field(value: object, field: str) -> dict[str, object]:
+    return _fixture_mapping(_fixture_mapping(value)[field])
+
+
+def _record_rows(value: dict[str, object], field: str) -> list[dict[str, object]]:
+    return list(map(_fixture_mapping, _fixture_list(value[field])))

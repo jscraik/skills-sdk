@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from PIL import Image
 
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginCapturedFile
@@ -34,7 +35,9 @@ def _image(path: Path, size: tuple[int, int] = (48, 48)) -> None:
 
 
 def _manifest(root: Path, interface: dict[str, object], *, inline: bool = True) -> None:
-    settings = {"interface": {key: value for key, value in interface.items() if key != "onboardingSkill"}}
+    settings: dict[str, object] = {
+        "interface": {key: value for key, value in interface.items() if key != "onboardingSkill"}
+    }
     if "onboardingSkill" in interface:
         settings["onboardingSkill"] = interface["onboardingSkill"]
     payload: dict[str, object] = {"$schema": PLUGIN_SCHEMA_URI, "name": "presentation-fixture"}
@@ -131,12 +134,13 @@ def _pass(root: Path, request: PluginPresentationRequest | dict[str, Any]) -> Pl
 @pytest.mark.parametrize("typed", [False, True])
 def test_padded_request_identity_blocks_and_recovers(tmp_path: Path, field: str, typed: bool) -> None:
     root, _ = _fixture(tmp_path)
-    request = _request(root)
+    request: dict[str, Any] | PluginPresentationRequest = _request(root)
     if typed:
         request = PluginPresentationRequest.model_validate(request)
         candidate = request.candidate.model_copy(update={field: " " + getattr(request.candidate, field) + " "})
         request = request.model_copy(update={"candidate": candidate})
     else:
+        assert isinstance(request, dict)
         request["candidate"][field] = " " + request["candidate"][field] + " "
     result = check_plugin_presentation(root, source_revision=REVISION, request=request)
     assert result.status == "blocked"
@@ -148,7 +152,7 @@ def test_padded_request_identity_blocks_and_recovers(tmp_path: Path, field: str,
 @pytest.mark.parametrize("typed", [False, True])
 def test_shared_icon_json_and_typed_acceptance(tmp_path: Path, typed: bool) -> None:
     root, _ = _fixture(tmp_path)
-    request = _request(root)
+    request: dict[str, Any] | PluginPresentationRequest = _request(root)
     if typed:
         request = PluginPresentationRequest.model_validate(request)
     result = _pass(root, request)
@@ -176,10 +180,11 @@ def test_request_binding_rejection_and_recovery(
     root, _ = _fixture(tmp_path)
     valid = _request(root)
     forged = copy.deepcopy(valid)
-    field = forged
+    field: object = forged
     for key in path[:-1]:
-        field = field[key]
-    field[path[-1]] = replacement
+        field = _fixture_list(field)[key] if isinstance(key, int) else _fixture_mapping(field)[key]
+    assert isinstance(path[-1], str)
+    _fixture_mapping(field)[path[-1]] = replacement
     _assert_blocked_request(root, forged, REVISION)
     _pass(root, valid)
 

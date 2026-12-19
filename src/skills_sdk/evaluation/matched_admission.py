@@ -31,13 +31,23 @@ if TYPE_CHECKING:
 class MatchedCompleteProviderAdapter(CompleteTextProviderAdapter, Protocol):
     """Complete-mode provider exposing the frozen matched generation settings."""
 
-    parameters: ScorerJudgeParameters
+    if TYPE_CHECKING:
+
+        @property
+        def parameters(self) -> ScorerJudgeParameters: ...
+    else:
+        parameters: ScorerJudgeParameters
 
 
 class MatchedStreamingProviderAdapter(StreamingTextProviderAdapter, Protocol):
     """Pull-stream provider exposing the frozen matched generation settings."""
 
-    parameters: ScorerJudgeParameters
+    if TYPE_CHECKING:
+
+        @property
+        def parameters(self) -> ScorerJudgeParameters: ...
+    else:
+        parameters: ScorerJudgeParameters
 
 
 type MatchedProviderAdapter = MatchedCompleteProviderAdapter | MatchedStreamingProviderAdapter

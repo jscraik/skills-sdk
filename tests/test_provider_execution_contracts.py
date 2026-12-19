@@ -102,7 +102,7 @@ _REQUEST = {
 
 def _request(status: str = "prepared") -> dict[str, object]:
     """Create an independent request with the selected preparation status."""
-    payload = deepcopy(_REQUEST)
+    payload: dict[str, object] = deepcopy(dict(_REQUEST))
     payload["status"] = status
     if status == "blocked":
         payload["blocker"] = {
@@ -140,7 +140,7 @@ _RESULT = {
 }
 
 
-_RESULT_CHANGES = {
+_RESULT_CHANGES: dict[str, dict[str, object]] = {
     "failed": {
         "output_sha256": None,
         "error": {
@@ -174,7 +174,7 @@ _RESULT_CHANGES = {
 
 def _result(status: str = "completed") -> dict[str, object]:
     """Create an independent result with evidence for the selected outcome."""
-    payload = deepcopy(_RESULT)
+    payload: dict[str, object] = deepcopy(dict(_RESULT))
     payload["status"] = status
     payload.update(deepcopy(_RESULT_CHANGES.get(status, {})))
     return payload

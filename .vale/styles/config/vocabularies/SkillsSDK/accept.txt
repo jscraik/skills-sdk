@@ -1,0 +1,4 @@
+CodeRabbit
+Gitleaks
+Pydantic
+PackageCandidateIdentity

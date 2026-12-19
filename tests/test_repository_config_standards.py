@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from mypy import api as mypy_api
 
 from scripts.repository_config_standards import (
     REQUIRED_MYPY_FILES,
@@ -49,7 +50,7 @@ def test_tooling_suppression_configuration_is_rejected() -> None:
 
 
 DRIFTED_PYPROJECT = {
-    "build-system": {"requires": ["uv_build==0.13.13"]},
+    "build-system": {"requires": ["uv_build==0.13.15"]},
     "project": {"requires-python": ">=3.12,<3.13"},
     "dependency-groups": {
         "dev": [
@@ -57,12 +58,12 @@ DRIFTED_PYPROJECT = {
             "pytest==9.2.0",
             "ruff==0.15.21",
             "types-jsonschema==4.26.0.20261006",
-            "types-pyyaml==6.0.12.20261122",
+            "types-pyyaml==6.0.12.20261206",
         ]
     },
 }
 
-DRIFTED_MISE = {"tools": {"python": "3.12", "uv": "0.13.13", "ruff": "0.17.6", "vale": "3.18.0"}}
+DRIFTED_MISE = {"tools": {"python": "3.12.16", "uv": "0.13.15", "ruff": "0.17.7", "vale": "3.18.0"}}
 
 DRIFTED_LOCK = {
     "package": [
@@ -70,7 +71,7 @@ DRIFTED_LOCK = {
         {"name": "pytest", "version": "9.2.0"},
         {"name": "ruff", "version": "0.15.21"},
         {"name": "types-jsonschema", "version": "4.26.0.20261006"},
-        {"name": "types-pyyaml", "version": "6.0.12.20261122"},
+        {"name": "types-pyyaml", "version": "6.0.12.20261206"},
     ]
 }
 
@@ -84,7 +85,7 @@ def test_tool_pin_drift_is_rejected() -> None:
     assert any(finding.code == "lock-pin" for finding in findings)
 
 
-@pytest.mark.parametrize(("uv_version", "rejected"), [("0.13.13", False), ("0.13.4", True), ("0.11.3", True)])
+@pytest.mark.parametrize(("uv_version", "rejected"), [("0.13.15", False), ("0.13.13", True), ("0.11.3", True)])
 def test_uv_cli_security_pin_is_enforced(uv_version: str, rejected: bool) -> None:
     pyproject = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     mise = tomllib.loads((REPOSITORY_ROOT / ".mise.toml").read_text(encoding="utf-8"))
@@ -93,8 +94,8 @@ def test_uv_cli_security_pin_is_enforced(uv_version: str, rejected: bool) -> Non
 
     findings = _tool_pin_findings(pyproject, mise, lock)
 
-    assert any(finding.message == "uv must be pinned to 0.13.13" for finding in findings) is rejected
-    assert pyproject["build-system"]["requires"] == ["uv_build==0.13.13"]
+    assert any(finding.message == "uv must be pinned to 0.13.15" for finding in findings) is rejected
+    assert pyproject["build-system"]["requires"] == ["uv_build==0.13.15"]
 
 
 WORKFLOW_WITHOUT_MISE = (
@@ -305,8 +306,34 @@ def test_pytest_selection_suppression_is_rejected(addopts: str) -> None:
     assert [finding.code for finding in findings] == ["test-selection"]
 
 
-def test_narrowed_mypy_target_set_is_rejected() -> None:
-    pyproject = {"tool": {"ruff": {"lint": {}}, "mypy": {"files": ["scripts/__init__.py"]}}}
+def test_mypy_discovers_new_modules_in_every_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    shutil.copyfile(REPOSITORY_ROOT / "pyproject.toml", "pyproject.toml")
+    modules = [Path("src/skills_sdk/new_source.py"), Path("scripts/new_script.py"), Path("tests/test_new.py")]
+    for module in modules:
+        module.parent.mkdir(parents=True)
+        module.write_text('value: int = "invalid"\n', encoding="utf-8")
+    stdout, stderr, status = mypy_api.run([])
+    assert status == 1, (stdout, stderr)
+    for module in modules:
+        assert f"{module}:1: error:" in stdout, (stdout, stderr)
+    assert stdout.count("[assignment]") == len(modules)
+
+
+def test_type_gates_cover_all_python_roots() -> None:
+    config = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text())
+    assert config["tool"]["mypy"]["files"] == ["src", "scripts", "tests"]
+    codestyle = (REPOSITORY_ROOT / "scripts/validate-codestyle.sh").read_text()
+    baseline = (REPOSITORY_ROOT / "scripts/validate-repository.sh").read_text()
+    assert "mise exec -- uv run --frozen --extra images mypy" in codestyle.splitlines()
+    assert '  run_timed ty mise exec -- uv tool run ty@1.4.0 check --python "$sdk_python_env"' in baseline.splitlines()
+
+
+@pytest.mark.parametrize("omitted", ["src", "scripts", "tests"])
+def test_narrowed_mypy_target_set_is_rejected(omitted: str) -> None:
+    pyproject = {
+        "tool": {"ruff": {"lint": {}}, "mypy": {"files": [root for root in REQUIRED_MYPY_FILES if root != omitted]}}
+    }
 
     findings = _tooling_suppression_findings(pyproject)
 

@@ -106,7 +106,7 @@ def _context(*, rights: bool = True) -> SkillPackageIntakeContext:
     )
 
 
-def _normalize(source: Path, destination: Path, *, rights: bool = True):
+def _normalize(source: Path, destination: Path, *, rights: bool = True) -> PluginNormalizationReceipt:
     """Prepare a synthetic one-skill plugin through the public API."""
     return normalize_standalone_skill_package(
         source,

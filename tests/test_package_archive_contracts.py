@@ -6,8 +6,10 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+from test_package_archive_verification import _archive, _blocker_code, _manifest, _receipt, _sha, _write_entries
 
 from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.core.errors import ContractError
@@ -21,7 +23,6 @@ from skills_sdk.models.packaging import (
     PackageReceiptV2,
 )
 from skills_sdk.packaging import verify_package_archive
-from tests.test_package_archive_verification import _archive, _blocker_code, _manifest, _receipt, _sha, _write_entries
 
 
 def test_accepts_canonical_archive_and_receipt(tmp_path: Path) -> None:
@@ -129,7 +130,7 @@ def _invalid_receipts(receipt: PackageReceiptV2, other: PackageManifest) -> Iter
         {"blocker": PackageReceiptBlocker(code="invalid", message="invalid")},
     ):
         yield receipt.model_copy(update=change)
-    yield PackageReceiptV2.model_construct(**{**receipt.__dict__, "mutation_performed": True})
+    yield PackageReceiptV2.model_construct(None, **{**receipt.__dict__, "mutation_performed": True})
 
 
 def test_unserializable_forged_receipt_returns_typed_blocker(tmp_path: Path) -> None:
@@ -208,7 +209,7 @@ def _check_draft_pass_receipt(
     validator: Draft202012Validator, passed: dict[str, object], blocked: dict[str, object]
 ) -> None:
     """Require intact and unique package proof with no blocker in a passing receipt."""
-    duplicated = {**passed, "verified_files": [passed["verified_files"][0]] * 2}
+    duplicated = {**passed, "verified_files": [_fixture_list(passed["verified_files"])[0]] * 2}
     assert list(validator.iter_errors(duplicated))
     for field in ("archive_sha256", "candidate", "package_digest", "manifest"):
         assert list(validator.iter_errors({**passed, field: None}))

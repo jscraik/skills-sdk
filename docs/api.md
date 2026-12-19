@@ -95,7 +95,7 @@ a release archive. Delivery state is in the [task record](projects/sdk-workflow/
 ## Whole-plugin quality composition
 
 Issue #92: PR #93 merged at `93526d6`; the asynchronous
-`await check_plugin_quality(plugin_root, request, *, assessments=None, presentation_request=None)`
+`await check_plugin_quality(plugin_root, request, *, assessments=None, presentation_request=None, baseline_root=None)`
 in `skills_sdk.evaluation` resolves to `PluginQualityResult`; calling it without
 `await` returns a coroutine, not a receipt. Omitting assessments uses an empty
 mapping and retains first-stop child semantics. If the earlier child gates pass,
@@ -103,6 +103,24 @@ missing supplied content review produces `plugin_quality_child_blocked`.
 With passing children, an omitted presentation
 request produces `plugin_quality_presentation_missing`. Two additive families carry the contract:
 `plugin-quality-request/v1` and `plugin-quality/v1`.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7b84db9a742b0e104be1cb9e99b677f814a5917c578088e742cd1937dfa30c3e -->
+
+For local in-place updates, pass a separate prior plugin directory as
+`baseline_root` and a `PluginQualityRequestV4` with its strict validation
+in `baseline`. The current and prior plugins must share a package ID and
+the same ordered skill paths. Each local v2 child request binds its own
+update baseline and supplied assessment. The service checks both roots
+before and after the child and presentation checks. It scans the prior tree
+before the final current-root capture. The checks are separate scans, so a
+change to the prior tree after its final scan may go undetected. Keep both
+trees stable throughout the check. A passing `PluginQualityResultV4` retains
+`baseline_final_capture`. It grants no release authority. Changes to skill
+membership remain unsupported.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Each supplied-only workflow runs sequentially in one worker, keeping filesystem
 scans and child composition off the caller's event loop. Cancellation releases
@@ -152,8 +170,8 @@ and recaptures the root before success. It stops at the first blocker and retain
 the partial evidence. Changed bytes, modes, settings or images, missing or
 unrequested assessments, and a missing presentation request block.
 
-The supported profile is skill-only, create or external check, with supplied
-content review. Update intent and `mcp.json` are rejected. Other ordinary plugin
+Versions 1–3 support creation and external checks. Version 4 requires update
+intent. All versions require supplied content review and reject `mcp.json`. Other ordinary plugin
 files are captured in the root candidate, retaining paths, content digests,
 byte sizes and modes rather than raw file contents, but
 receive no quality assessment beyond the presentation images that settings
@@ -784,6 +802,33 @@ unsafe state at its model and `SchemaRegistry` boundaries.
   `load_selected_case` validates one case from package-local
   `references/evals.yaml`, including exact mode eligibility, and projects its
   existing acceptance declarations into a candidate-bound `ScenarioSetV2`.
+  Use a positive assertion for each mandatory result. For example, this
+  fragment rejects a title without the required action even if the judge
+  accepts the answer.
+
+  ```yaml
+  expected_outcome: text
+  acceptance:
+    - {type: contains, value: review note}
+    - {type: contains, value: restore index}
+    - {type: not_contains, value: placeholder}
+    - {type: expected_signal, value: Explain why restoring the index fixes the regression.}
+  ```
+
+  Each phrase proves presence only. Review semantic quality separately.
+  Blank text fails even with optimistic semantic evidence. A completed
+  answer missing any required signal fails. Missing judge evidence blocks
+  assessment. The loader rejects contradictory literal checks and structured
+  output contracts. Structural scenario quality alone cannot grant execution.
+
+  With only `not_contains: placeholder` (the third assertion above), loading
+  fails unless the case declares `expected_outcome: diagnostic` for a narrow
+  exclusion or `expected_outcome: silence` for exactly zero characters.
+  Both controls accept only exclusion assertions. Use a positive check for
+  an explicit refusal or a reasoned no-change response. Verify actual file
+  state, absence of writes and external artefacts independently against the
+  same candidate. A control pass establishes only the declared observation.
+
   It rejects prompts above the provider input limit. When execution starts, the
   package definition must match its source: `execute_selected_case` reloads it
   and rejects a definition that no longer matches that source.
@@ -919,6 +964,50 @@ selected child documents and permitted references to fresh whole-plugin source.
 Hidden evaluation, scorer, calibration and rubric documents are excluded from
 the generator context. Context paths and source bytes remain private inputs;
 portable receipts retain identities and digests instead of source text.
+
+### Check a changed reference layout
+
+Use shared `reference_paths` for controlled matched scoring. Both captures
+must contain each selected path. The bytes may differ. Declaring a renamed
+guide shared fails even if the other version has an equivalent guide.
+
+For a rename, split or consolidation, keep two separate delivery checks.
+Use the verified driver and `PluginExecutionContext` for each version.
+Pin each whole-plugin identity independently and retain both returned
+probes privately before inspecting the observed generator inputs.
+
+```python
+from dataclasses import replace
+from skills_sdk.evaluation import prepare_plugin_delivery_probe
+
+before = prepare_plugin_delivery_probe(
+    old_case,
+    replace(old_context, reference_paths=("references/documentation-quality.md",)),
+    variant="baseline",
+    expected_candidate=old_identity,
+)
+after = prepare_plugin_delivery_probe(
+    new_case,
+    replace(new_context, reference_paths=("references/runbook-review.md",)),
+    variant="candidate",
+    expected_candidate=new_identity,
+)
+before.verify_input("baseline", observed_old_payload)
+after.verify_input("candidate", observed_new_payload)
+```
+
+Supply sorted, unique Markdown paths within the capture. Include every
+required part. Recreate the probe and compare it with the retained one
+after source or criteria changes. Each probe binds the variant, candidate,
+case, checks, ordered document hashes and complete generator input digest.
+An input mismatch raises `ContractError`. Only compare against a trusted
+probe. The SDK cannot authenticate a caller's observation.
+
+Report these as separate input checks. They establish neither host routing
+nor behavioural lift. Record missing host observations as unverified.
+Keep models, budgets, cases, trials and scoring fixed for any separate
+matched run. If omitting the changed guidance would invalidate the task,
+report that the managed route cannot answer that comparison.
 
 ### Explicit Codex profiles
 

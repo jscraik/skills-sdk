@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from typing import Never
 
 import pytest
 from content_review_execution_fixtures import (
@@ -40,8 +41,8 @@ class OrdinaryTransferFailure(Exception):
     """An arbitrary caller-defined pickling failure."""
 
 
-class CustomTransferFailureReviewer:
-    def __reduce_ex__(self, protocol: int) -> object:
+class CustomTransferFailureReviewer(FixtureReviewer):
+    def __reduce_ex__(self, protocol: object, /) -> Never:
         raise OrdinaryTransferFailure("private transfer diagnostic")
 
 
@@ -83,7 +84,7 @@ def test_daemon_spawn_context_blocks_and_recovers(tmp_path: Path, monkeypatch: p
     root = _review_package(tmp_path)
     existing = _active_worker_pids()
     with monkeypatch.context() as context:
-        context.setitem(review_module.multiprocessing.current_process()._config, "daemon", True)
+        context.setattr(review_module.multiprocessing.current_process(), "daemon", True)
         result = _run_review(root, FixtureReviewer())
     assert result.status == "blocked" and result.adapter_invoked is False
     assert result.findings[0].code == "unsupported_content_review_isolation"
@@ -92,7 +93,11 @@ def test_daemon_spawn_context_blocks_and_recovers(tmp_path: Path, monkeypatch: p
 
 
 class BlockingReviewer:
-    reviewer = PackageSafetyReviewer(
+    @property
+    def reviewer(self) -> PackageSafetyReviewer:
+        return self._reviewer
+
+    _reviewer = PackageSafetyReviewer(
         adapter_id="fixture-review", adapter_version_or_digest="1", method="static_analysis"
     )
 
@@ -109,7 +114,7 @@ class SlowStartingBlockingReviewer(BlockingReviewer):
     @property
     def reviewer(self) -> PackageSafetyReviewer:
         time.sleep(2)
-        return BlockingReviewer.reviewer
+        return BlockingReviewer._reviewer
 
 
 @pytest.mark.parametrize("adapter_type", [BlockingReviewer, SlowStartingBlockingReviewer])
@@ -172,7 +177,7 @@ class StartupDelayReviewer(FixtureReviewer):
         self.finished.write_text("metadata completed")
         if self.fail:
             raise OSError("private startup diagnostic")
-        return FixtureReviewer.reviewer
+        return FixtureReviewer._reviewer
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -325,7 +330,7 @@ class BlockingMetadataReviewer(FixtureReviewer):
     @property
     def reviewer(self) -> PackageSafetyReviewer:
         time.sleep(60)
-        return FixtureReviewer.reviewer
+        return FixtureReviewer._reviewer
 
 
 @pytest.mark.parametrize("adapter_type", [NeverReturningReviewer, BlockingMetadataReviewer])
@@ -348,8 +353,11 @@ def test_nonreturning_worker_is_bounded_and_reaped(
 
 def test_unsupported_adapter_transfer_blocks_without_invocation_and_recovers(tmp_path: Path) -> None:
     root = _review_package(tmp_path)
-    adapter = FixtureReviewer()
-    adapter.untransferable = lambda: None
+
+    class UntransferableReviewer(FixtureReviewer):
+        """Keep the adapter structurally valid while making the instance unpicklable."""
+
+    adapter = UntransferableReviewer()
     result = _run_review(root, adapter)
     assert result.status == "blocked" and result.adapter_invoked is False
     assert result.findings[0].code == "unsupported_content_review_isolation"

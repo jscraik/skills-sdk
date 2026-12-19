@@ -49,7 +49,7 @@ class _Case:
         request: ProviderExecutionRequest | None = None,
     ) -> EvaluationReceiptV2:
         request = self.request if request is None else request
-        inputs = SelectedCaseExecutionInput(self.payload, _safety_for(self.definition, request))
+        inputs = SelectedCaseExecutionInput(dict(self.payload), _safety_for(self.definition, request))
         return asyncio.run(execute_selected_case(self.definition, request, inputs, provider, evidence))
 
 

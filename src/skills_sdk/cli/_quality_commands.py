@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from skills_sdk.cli.display import _show_local_stages, _show_quality_result, print_human
 
@@ -121,9 +120,10 @@ def _quality_stages(arguments: argparse.Namespace, revision: str) -> _QualityChe
 def _scenario_quality_check(root: Path, revision: str, scenario_set: str) -> Callable[[], StageReceipt]:
     from skills_sdk.evaluation import assess_scenario_quality
 
-    return partial(
+    check = partial(
         assess_scenario_quality, root, source_revision=revision, scenario_set_id=scenario_set, contract_version="v2"
     )
+    return cast("Callable[[], StageReceipt]", check)
 
 
 def _emit_local_check(
@@ -192,6 +192,8 @@ def _quality_input_blocker() -> LocalCheckResultV2:
 
 
 def _check_quality(arguments: argparse.Namespace, request: Any, assessment: Any) -> LocalCheckResultV2:
+    import asyncio
+
     from skills_sdk.evaluation import check_local_quality
 
     return asyncio.run(

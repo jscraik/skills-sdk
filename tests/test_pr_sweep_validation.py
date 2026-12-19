@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -299,7 +300,9 @@ def _assert_deep_ledger_rejected(ledger: Path) -> None:
 def test_recurring_occurrences_bind_pull_identity_and_recover(tmp_path: Path, reference: str) -> None:
     path = tmp_path / "ledger.json"
     payload = _ledger()
-    payload["classes"][0]["occurrences"][0]["evidence_ref"] = reference
+    _fixture_mapping(_fixture_list(_fixture_mapping(_fixture_list(payload["classes"])[0])["occurrences"])[0])[
+        "evidence_ref"
+    ] = reference
     _write_ledger(path, payload)
     assert validate_recurring_findings(path).status == "fail"
     _write_ledger(path, _ledger())
@@ -309,7 +312,9 @@ def test_recurring_occurrences_bind_pull_identity_and_recover(tmp_path: Path, re
 def test_recurring_accepts_same_repository_actions_run_evidence(tmp_path: Path) -> None:
     path = tmp_path / "ledger.json"
     payload = _ledger()
-    payload["classes"][0]["occurrences"][0]["evidence_ref"] = "https://github.com/jscraik/example/actions/runs/12345"
+    _fixture_mapping(_fixture_list(_fixture_mapping(_fixture_list(payload["classes"])[0])["occurrences"])[0])[
+        "evidence_ref"
+    ] = "https://github.com/jscraik/example/actions/runs/12345"
     _write_ledger(path, payload)
     assert validate_recurring_findings(path).status == "pass"
 
@@ -334,7 +339,7 @@ def test_recurring_schema_errors_do_not_echo_host_input(tmp_path: Path) -> None:
 def test_recurring_rejects_unsafe_local_evidence(tmp_path: Path, reference: str) -> None:
     path = tmp_path / "ledger.json"
     payload = _ledger()
-    payload["classes"][0]["guardrail"]["artifact_ref"] = reference
+    _fixture_mapping(_fixture_mapping(_fixture_list(payload["classes"])[0])["guardrail"])["artifact_ref"] = reference
     _write_ledger(path, payload)
     assert validate_recurring_findings(path).status == "fail"
 

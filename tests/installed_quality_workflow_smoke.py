@@ -8,10 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from installed_observed_calibration_smoke import _fixture_instance
+
 import skills_sdk
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation import ContentReviewInput, check_local_quality
 from skills_sdk.models import LocalCheckResultV2, PackageSafetyReviewer
+from skills_sdk.models.content_review import ContentReviewExecutionResult
 
 REQUEST_FILE = "request.json"
 ASSESSMENT_FILE = "assessment.json"
@@ -106,7 +109,10 @@ def _check_observed_api(package: Path, request: dict[str, object], assessment: d
             adapter=FixtureReviewer(assessment),
         )
     )
-    assert observed.status == "local_checks_passed" and observed.stages[-1].receipt.adapter_invoked
+    assert (
+        observed.status == "local_checks_passed"
+        and _fixture_instance(observed.stages[-1].receipt, ContentReviewExecutionResult).adapter_invoked
+    )
     assert observed.evaluation_executed is False and observed.promotion_authorized is False
 
 

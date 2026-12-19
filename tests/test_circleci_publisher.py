@@ -12,6 +12,7 @@ from urllib.request import Request as HttpRequest
 
 import pytest
 import yaml
+from installed_observed_calibration_smoke import _fixture_present
 
 from scripts import circleci_publisher as publisher
 
@@ -21,12 +22,9 @@ NEW_FILE = (
     b"diff --git a/note.md b/note.md\nnew file mode 100644\n"
     b"--- /dev/null\n+++ b/note.md\n@@ -0,0 +1 @@\n+Publisher test\n"
 )
+PUBLICATION_EVENTS = ["prepare", "base", "mint token", "sign", "push"]
 RECEIPT_EVENTS = [
-    "prepare",
-    "base",
-    "mint token",
-    "sign",
-    "push",
+    *PUBLICATION_EVENTS,
     "verify pushed head and signature",
     "Write Dots create receipt",
     "Verify Dots create receipt",
@@ -139,22 +137,24 @@ def _fake_receipt(monkeypatch: pytest.MonkeyPatch, status: str, events: list[str
     monkeypatch.setattr(publisher.Runner, "run", run)
 
 
-def _record_draft(events: list[str]) -> dict[str, str]:
-    events.append("draft")
-    return {"pr_url": "fixture", "head_sha": HEAD}
+def _step[T](events: list[str], name: str, result: T) -> T:
+    events.append(name)
+    return result
 
 
-def _fake_publication(monkeypatch: pytest.MonkeyPatch, status: str, events: list[str]) -> None:
-    monkeypatch.setattr(publisher, "prepare", lambda *_: events.append("prepare"))
+def _fake_publication(monkeypatch: pytest.MonkeyPatch, status: str, log: list[str]) -> None:
+    monkeypatch.setattr(publisher, "prepare", lambda *_: log.append("prepare"))
     monkeypatch.setattr(publisher, "_remote_ref", lambda *_: "")
-    monkeypatch.setattr(publisher, "_require_remote_base", lambda *_: events.append("base"))
-    monkeypatch.setattr(publisher, "_installation_token", lambda *_: events.append("mint token") or "fixture")
+    monkeypatch.setattr(publisher, "_require_remote_base", lambda *_: log.append("base"))
+    monkeypatch.setattr(publisher, "_installation_token", lambda *_: _step(log, "mint token", "fixture"))
     monkeypatch.setattr(publisher, "_install_dots", lambda *_: Path("scope.json"))
-    monkeypatch.setattr(publisher, "_sign", lambda *_: events.append("sign") or HEAD)
-    monkeypatch.setattr(publisher, "_publish_branch", lambda *_: events.append("push"))
-    monkeypatch.setattr(publisher, "_verify_pushed", lambda *_: events.append("verify pushed head and signature"))
-    monkeypatch.setattr(publisher, "_open_draft", lambda *_: _record_draft(events))
-    _fake_receipt(monkeypatch, status, events)
+    monkeypatch.setattr(publisher, "_sign", lambda *_: _step(log, "sign", HEAD))
+    monkeypatch.setattr(publisher, "_publish_branch", lambda *_: log.append("push"))
+    monkeypatch.setattr(publisher, "_verify_pushed", lambda *_: log.append("verify pushed head and signature"))
+    monkeypatch.setattr(
+        publisher, "_open_draft", lambda *_: _step(log, "draft", {"pr_url": "fixture", "head_sha": HEAD})
+    )
+    _fake_receipt(monkeypatch, status, log)
 
 
 def _publish_fixture(tmp_path: Path) -> dict[str, str]:
@@ -224,11 +224,12 @@ def _verify_exchange(runner: publisher.Runner, key: Path, request: HttpRequest) 
     assert request.method == "POST"
     assert request.full_url == "https://api.github.com/app/installations/456/access_tokens"
     assert request.data is not None
+    assert isinstance(request.data, bytes)
     assert json.loads(request.data) == {
         "repository_ids": [1345531189],
         "permissions": {"contents": "write", "pull_requests": "write"},
     }
-    _verify_assertion(runner, key, request.get_header("Authorization").removeprefix("Bearer "))
+    _verify_assertion(runner, key, _fixture_present(request.get_header("Authorization")).removeprefix("Bearer "))
 
 
 def test_mints_fresh_repo_scoped_installation_tokens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -269,7 +270,7 @@ def test_exchange_hides_provider_diagnostics(monkeypatch: pytest.MonkeyPatch) ->
     class FailedExchange:
         def open(self, request: HttpRequest, timeout: int) -> None:
             assert timeout == 15
-            raise URLError(request.get_header("Authorization"))
+            raise URLError(_fixture_present(request.get_header("Authorization")))
 
     monkeypatch.setattr(publisher, "build_opener", lambda *_: FailedExchange())
     with pytest.raises(publisher.PublisherError, match=r"^GitHub App token exchange failed$"):
@@ -359,17 +360,19 @@ def test_publisher_routes_api_and_custom_webhook_separately() -> None:
 
 
 def test_only_the_dedicated_publisher_webhook_skips_validation() -> None:
-    """Normal API, main and PR events retain the existing validation jobs."""
     workflows = yaml.safe_load((ROOT / ".circleci/config.yml").read_text(encoding="utf-8"))["workflows"]
     publisher_event = workflows["cloud-publisher-webhook"]["when"]
     assert {"equal": ["c7678a58-95d7-4d5f-893e-f25d5187357b", "<< pipeline.trigger.id >>"]} in publisher_event["and"]
     assert {"equal": ["webhook", "<< pipeline.trigger.type >>"]} in publisher_event["and"]
-    assert workflows["validation"]["when"] == {"not": publisher_event}
+    cleanup = workflows["publisher-cleanup"]["when"]
+    no_preflight = {"equal": [False, "<< pipeline.parameters.publisher_preflight >>"]}
+    assert workflows["validation"]["when"] == {"not": {"or": [publisher_event, {"and": [cleanup, no_preflight]}]}}
     assert workflows["validation"]["jobs"] == [
         "prepare",
         {"tests": {"requires": ["prepare"]}},
         {"installed": {"requires": ["prepare"]}},
-        {"validate": {"requires": ["tests", "installed"]}},
+        {"osv-audit": {"requires": ["prepare"]}},
+        {"validate": {"requires": ["tests", "installed", "osv-audit"]}},
     ]
 
 

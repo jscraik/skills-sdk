@@ -75,12 +75,12 @@ def test_openai_selection_replaces_overlay_without_merging(tmp_path: Path) -> No
     root, metadata = _fixture(tmp_path)
     fallback = {"fallback": True}
     overlay = _write_overlay(root, json.dumps(fallback))
-    _assert_settings(root, "compatibility", fallback)
+    _assert_settings(root, "compatibility", dict(fallback))
     inline = {"notAdapterValidated": {"second": 2, "first": 1}}
     metadata["extensions"] = {"com.openai": inline}
     _manifest(root, metadata)
     overlay.write_text("malformed unused fallback", encoding="utf-8")
-    result = _assert_settings(root, "inline", inline)
+    result = _assert_settings(root, "inline", dict(inline))
     assert not _valid(root).execution_authorized
     metadata["extensions"] = {"com.openai": {"notAdapterValidated": {"first": 1, "second": 2}}}
     _manifest(root, metadata)
@@ -163,7 +163,7 @@ def test_openai_empty_inline_and_nonobject_fallback_selection(tmp_path: Path) ->
     overlay.write_text(json.dumps(fallback), encoding="utf-8")
     payload["extensions"] = {"com.openai": False, "opaque.namespace": None}
     _manifest(root, payload)
-    _assert_settings(root, "compatibility", fallback)
+    _assert_settings(root, "compatibility", dict(fallback))
     overlay.write_text("malformed selected fallback", encoding="utf-8")
     assert validate_plugin_package(root, source_revision=REVISION).status == "blocked"
     overlay.write_text(json.dumps(fallback), encoding="utf-8")

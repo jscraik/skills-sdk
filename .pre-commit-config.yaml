@@ -1,0 +1,22 @@
+repos:
+  - repo: local
+    hooks:
+      - id: staged-whitespace
+        name: Check staged whitespace
+        entry: git diff --cached --check
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: skills-sdk-python
+        name: Skills SDK Python lint
+        entry: bash scripts/check-python-hook.sh
+        language: system
+        types: [python]
+      - id: sdk-codestyle
+        name: Check SDK coding standards
+        entry: bash scripts/validate-codestyle.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]

@@ -118,7 +118,7 @@ def test_pull_request_template_scopes_mise_to_the_checkout() -> None:
     assert "Run the checkout-scoped commands below from the repository checkout root" in cli
     assert (
         'MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen '
-        "pytest tests/test_repository_standards.py -q"
+        "pytest tests/test_python_shape.py -q"
     ) in template
 
 
@@ -143,7 +143,7 @@ def _documented_prompt_commands(cli: str) -> list[str]:
     return [command for command in translations.split("`")[1::2] if "mise exec" in command]
 
 
-@pytest.mark.parametrize("command", ["uv sync --frozen", "uv run --frozen skills-sdk inventory --help"])
+@pytest.mark.parametrize("command", ["uv sync --frozen", "uv run --frozen skills-sdk validate --help"])
 def test_quick_start_detects_missing_trust_prefix(command: str) -> None:
     readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
     broken = readme.replace(TRUST_PREFIX + command, command, 1)
@@ -262,3 +262,42 @@ def test_documented_renewal_requires_expected_blocker(tmp_path: Path) -> None:
             )
             assert result.returncode == (0 if status == 2 else 1), result.stderr
             assert ("RECOVERY_REACHED" in result.stdout) == (status == 2)
+
+
+def test_discovery_skips_validation_and_evaluation_dependencies() -> None:
+    script = (
+        _DISCOVERY_SCRIPT
+        + """
+for name in ('skills_sdk.evaluation', 'skills_sdk.models', 'skills_sdk.providers', 'jsonschema', 'pydantic'):
+    assert name not in sys.modules, name
+"""
+    )
+    result = _python_script(script)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("suffix", ["", ".models", ".core", ".validation"])
+def test_deferred_exports_match_declared_imports(suffix: str) -> None:
+    from importlib import import_module
+
+    package = import_module("skills_sdk" + suffix)
+    assert set(package.__all__) <= set(dir(package))
+    for name in package.__all__:
+        assert getattr(package, name) is not None
+    assert package.__file__ is not None
+    source = ast.parse(Path(package.__file__).read_text(encoding="utf-8"))
+    _check_imports(package, source)
+
+
+def _check_imports(package: object, source: ast.Module) -> None:
+    from importlib import import_module
+
+    for node in ast.walk(source):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("skills_sdk."):
+            assert node.module is not None
+            _check_aliases(package, import_module(node.module), node.names)
+
+
+def _check_aliases(package: object, owner: object, names: list[ast.alias]) -> None:
+    for item in names:
+        assert getattr(package, item.asname or item.name) is getattr(owner, item.name)

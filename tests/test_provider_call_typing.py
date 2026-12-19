@@ -8,7 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from mypy import api as mypy_api
 from pydantic import ValidationError
-from test_provider_call import FakeAdapter, FakeClock, _provider_request, _run
+from test_provider_call import FakeAdapter, FakeClock, _cost_observation, _provider_request, _run
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -202,7 +202,7 @@ def test_malformed_and_forged_nested_adapter_evidence_is_rejected(
 ) -> None:
     request = _provider_request(None)
     valid_usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    valid_cost = ProviderCostObservation(amount="0.25", currency="USD", observed_at="2026-09-08T10:00:00Z")
+    valid_cost = _cost_observation("0.25", "USD")
     malformed = _forged_evidence(field_name, valid_usage, valid_cost)
     for value in (cast(ProviderUsageMetadata, {"total_units": 1}), malformed):
         usage = value if field_name == "usage" else valid_usage
@@ -248,7 +248,7 @@ def test_stream_accepts_valid_usage_and_cost_neighbors() -> None:
     request = _provider_request(None)
     adapter = FakeAdapter(request, mode="stream")
     usage = ProviderUsageMetadata(unit_kind="tokens", input_units=1, output_units=1, total_units=2)
-    cost = ProviderCostObservation(amount="0.25", currency="JPY", observed_at="2026-09-08T10:00:00Z")
+    cost = _cost_observation("0.25", "JPY")
     adapter.stream_values = [
         ProviderAdapterChunk("answer"),
         ProviderAdapterTerminal(("evidence/output.json",), usage=usage, cost=cost),

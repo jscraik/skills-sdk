@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, BinaryIO
+from typing import IO, TYPE_CHECKING
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 from skills_sdk.core.errors import ContractError
@@ -118,7 +118,7 @@ def _preflight_central_directory(snapshot: bytes, policy: PackageArchiveVerifica
     return nonempty_offset if nonempty_offset is not None else empty_offset
 
 
-def _read_bounded_bytes(stream: BinaryIO, limit: int) -> bytes:
+def _read_bounded_bytes(stream: IO[bytes], limit: int) -> bytes:
     with BytesIO() as data:
         while data.tell() <= limit:
             chunk = stream.read(min(1024 * 1024, limit - data.tell() + 1))

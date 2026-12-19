@@ -21,7 +21,13 @@ from skills_sdk.models.safety import PackageSafetyReviewer
 class FixtureReviewer:
     """Test-only semantic comparison of this script's two known descriptions."""
 
-    reviewer = PackageSafetyReviewer(adapter_id="smoke-review", adapter_version_or_digest="1", method="static_analysis")
+    @property
+    def reviewer(self) -> PackageSafetyReviewer:
+        return self._reviewer
+
+    _reviewer = PackageSafetyReviewer(
+        adapter_id="smoke-review", adapter_version_or_digest="1", method="static_analysis"
+    )
 
     async def review(self, inputs: ContentReviewInput) -> object:
         document = _entry_document(inputs)
@@ -76,7 +82,7 @@ class SlowStartingBlockingReviewer(BlockingReviewer):
     @property
     def reviewer(self) -> PackageSafetyReviewer:
         time.sleep(4)
-        return FixtureReviewer.reviewer
+        return FixtureReviewer._reviewer
 
 
 class StartupDelayReviewer(FixtureReviewer):
@@ -90,7 +96,7 @@ class StartupDelayReviewer(FixtureReviewer):
         self.finished.write_text("metadata completed")
         if self.fail:
             raise OSError("private startup diagnostic")
-        return FixtureReviewer.reviewer
+        return FixtureReviewer._reviewer
 
 
 class CompletedReviewer(FixtureReviewer):

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, cast
 
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -104,7 +104,7 @@ def _selected_settings(payloads: dict[str, bytes], validation: PluginPackageVali
 def _bind_settings(selected: object, digest: str | None) -> dict[str, object]:
     if type(selected) is not dict or canonical_json_sha256(selected) != digest:
         raise ValueError("selected settings must match captured validation")
-    return selected
+    return cast(dict[str, object], selected)
 
 
 def _reference(value: object, payloads: dict[str, bytes]) -> str:
@@ -123,7 +123,7 @@ def _references(
     interface = settings.get("interface")
     if type(interface) is not dict or not {"logo", "composerIcon"}.issubset(interface):
         raise ValueError("presentation requires an interface with logo and composerIcon")
-    references = _icon_references(interface, payloads)
+    references = _icon_references(cast(dict[str, object], interface), payloads)
     for path in _screenshot_references(interface.get("screenshots", []), payloads):
         references.setdefault(path, set()).add("screenshot")
     if "onboardingSkill" in settings:

@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import require_matched_reference_path, require_portable_relative_path
-from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, _revalidate_definition
+from skills_sdk.evaluation.selected_case import SelectedCaseDefinition, _canonical_input_payload, _revalidate_definition
+from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.plugin import (
     PluginCapturedFile,
     PluginPackageValidation,
@@ -19,8 +20,8 @@ from skills_sdk.models.plugin import (
 )
 from skills_sdk.models.provider_execution import ProviderExecutionRequest
 from skills_sdk.providers import DEFAULT_PROVIDER_CALL_LIMITS, JsonValue
-from skills_sdk.validation.plugin_capture import capture_plugin_source
 from skills_sdk.validation.plugin_evidence import verify_plugin_package_validation
+from skills_sdk.validation.plugin_package import _validate_plugin_with_payloads
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,13 +159,13 @@ def _documents(context: PluginExecutionContext) -> list[JsonValue]:
 def _capture_context_documents(
     context: PluginExecutionContext,
 ) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes]]:
-    try:
-        files, payloads, _directories = capture_plugin_source(context.root)
-    except (OSError, TypeError, ValueError, ContractError, RecursionError):
-        raise _error("matched_plugin_source_changed", "plugin context source could not be captured") from None
-    if files != context.validation.files:
-        raise _error("matched_plugin_source_changed", "plugin source changed during context capture")
-    return files, payloads
+    """Read documents from the initial verification, before the independent post-render check."""
+    retained = context.validation
+    assert retained.candidate is not None
+    fresh, payloads = _validate_plugin_with_payloads(context.root, retained.candidate.source_revision, retained.policy)
+    if fresh.status != "pass" or fresh != retained:
+        raise _error("matched_plugin_source_changed", "plugin context requires unchanged verified source")
+    return fresh.files, payloads
 
 
 def _decode_context_documents(
@@ -181,6 +182,12 @@ def _decode_context_documents(
 
 def prepare_matched_plugin_context(definition: SelectedCaseDefinition, context: PluginExecutionContext) -> JsonValue:
     """Prepare bounded generator input bound to fresh whole-plugin and child evidence."""
+    return _prepare_context(definition, context)[1]
+
+
+def _prepare_context(
+    definition: SelectedCaseDefinition, context: PluginExecutionContext
+) -> tuple[SelectedCaseDefinition, JsonValue]:
     if type(context) is not PluginExecutionContext or not isinstance(context.root, Path):
         raise _error("invalid_matched_plugin_context", "plugin execution context is invalid")
     definition = _revalidate_definition(definition)
@@ -188,11 +195,10 @@ def prepare_matched_plugin_context(definition: SelectedCaseDefinition, context: 
     policy = _validated_policy(context)
     _validated_paths(context)
     selected = _selected_bindings(definition, context)
-    _require_fresh(context, policy)
     payload = _render_context(definition, context, selected)
     _require_context_budget(payload)
     _require_fresh(context, policy)
-    return payload
+    return definition, payload
 
 
 def _validated_plugin_evidence(value: PluginPackageValidation) -> PluginPackageValidation:
@@ -266,4 +272,66 @@ def _request_matches_plugin_context(
     )
 
 
-__all__ = ["PluginExecutionContext", "prepare_matched_plugin_context"]
+@dataclass(frozen=True, slots=True)
+class PluginDeliveryProbe:
+    """Private input commitment only. No matched score, provider call or host routing proof."""
+
+    variant: Literal["baseline", "candidate"]
+    candidate: PackageCandidateIdentity
+    case_id: str
+    check_contract_sha256: str
+    documents: tuple[tuple[str, str], ...]
+    input_sha256: str
+
+    def verify_input(self, variant: Literal["baseline", "candidate"], payload: JsonValue) -> None:
+        """Check an observed SDK generator input against this independently frozen selection."""
+        if type(variant) is not str or variant != self.variant:
+            raise _error("invalid_plugin_delivery", "delivery variant differs from the frozen probe")
+        if canonical_json_sha256(_canonical_input_payload(payload)) != self.input_sha256:
+            raise _error("invalid_plugin_delivery", "delivery input differs from the frozen probe")
+
+
+def prepare_plugin_delivery_probe(
+    definition: SelectedCaseDefinition,
+    context: PluginExecutionContext,
+    *,
+    variant: Literal["baseline", "candidate"],
+    expected_candidate: PackageCandidateIdentity,
+) -> PluginDeliveryProbe:
+    """Freeze one explicitly selected reference layout outside matched scoring."""
+    if type(variant) is not str or variant not in ("baseline", "candidate"):
+        raise _error("invalid_plugin_delivery", "delivery requires a named variant")
+    definition, payload = _prepare_context(definition, context)
+    if not context.reference_paths or type(expected_candidate) is not PackageCandidateIdentity:
+        raise _error("invalid_plugin_delivery", "delivery requires references and a pinned identity")
+    return _freeze_delivery(definition, payload, variant, expected_candidate)
+
+
+def _document_hashes(documents: JsonValue) -> tuple[tuple[str, str], ...]:
+    files = cast(list[dict[str, str]], documents)
+    return tuple((item["path"], item["sha256"]) for item in files)
+
+
+def _freeze_delivery(
+    definition: SelectedCaseDefinition,
+    payload: JsonValue,
+    variant: Literal["baseline", "candidate"],
+    expected: PackageCandidateIdentity,
+) -> PluginDeliveryProbe:
+    plugin = cast(dict[str, dict[str, JsonValue]], payload)["plugin_context"]
+    candidate = PackageCandidateIdentity.model_validate(plugin["candidate"])
+    if candidate != expected:
+        raise _error("invalid_plugin_delivery", "delivery candidate differs from the pinned variant")
+    hashes = _document_hashes(plugin["documents"])
+    case_id = definition.scenario_set.cases[0].case_id
+    return PluginDeliveryProbe(
+        variant, candidate, case_id, definition.check_contract_sha256, hashes, canonical_json_sha256(payload)
+    )
+
+
+__all__ = [
+    "PluginDeliveryProbe",
+    "PluginExecutionContext",
+    "prepare_matched_plugin_context",
+    "prepare_plugin_delivery_probe",
+]

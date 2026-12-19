@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal, cast
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
@@ -21,7 +21,7 @@ from skills_sdk.models.intake import (
     SkillPackageIntakeReceiptV3,
     _intake_evidence_data,
 )
-from skills_sdk.models.inventory import PortablePath, _ContractModel
+from skills_sdk.models.inventory import PortablePath, _ContractModel, _literal_field, _model_field
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.quality_evidence import (
@@ -31,6 +31,13 @@ from skills_sdk.models.quality_evidence import (
 )
 from skills_sdk.models.scorer_quality import ScorerCalibrationReceipt, ScorerQualityReceipt
 from skills_sdk.models.validation import SkillPackageValidation
+
+_LocalCheckRequestV2Versions = Literal[
+    "local-check-request/v2", "local-check-request/v3", "local-check-request/v4", "native-local-check-request/v1"
+]
+_LocalCheckResultV2Versions = Literal["local-check/v2", "local-check/v3", "local-check/v4", "native-local-check/v1"]
+
+_IntakeContext = SkillPackageIntakeContext | SkillPackageIntakeContextV2 | SkillPackageIntakeContextV3
 
 
 class LocalQualityPolicy(_ContractModel):
@@ -62,6 +69,22 @@ class LocalQualityPolicy(_ContractModel):
         return values
 
 
+def _revalidate_quality_input(value: object) -> object:
+    _review_types_are_canonical(value)
+    normalized = _intake_evidence_data(value)
+    pending = [normalized]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            raise ValueError("quality workflow inputs require JSON text")
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return normalized
+
+
 class LocalCheckRequestV2(_ContractModel):
     """Bind supplied workflow inputs; baseline and source still need observation."""
 
@@ -81,10 +104,12 @@ class LocalCheckRequestV2(_ContractModel):
         },
     )
 
-    schema_version: Literal["local-check-request/v2"] = "local-check-request/v2"
+    schema_version: Annotated[_LocalCheckRequestV2Versions, _literal_field("local-check-request/v2")] = (
+        "local-check-request/v2"
+    )
     intent: Literal["create", "update", "external-check"]
     candidate: PackageCandidateIdentity
-    intake: SkillPackageIntakeContext
+    intake: Annotated[_IntakeContext, _model_field(SkillPackageIntakeContext)]
     policy: LocalQualityPolicy
     coverage_plan: ScenarioCoveragePlan
     content_review_mode: Literal["supplied", "observed"]
@@ -94,19 +119,7 @@ class LocalCheckRequestV2(_ContractModel):
     @classmethod
     def inputs_are_revalidated(cls, value: object) -> object:
         """Reuse bounded contract traversal so forged nested instances are checked."""
-        _review_types_are_canonical(value)
-        normalized = _intake_evidence_data(value)
-        pending = [normalized]
-        while pending:
-            item = pending.pop()
-            if isinstance(item, (bytes, bytearray, memoryview)):
-                raise ValueError("quality workflow inputs require JSON text")
-            if isinstance(item, dict):
-                pending.extend(item.keys())
-                pending.extend(item.values())
-            elif isinstance(item, (list, tuple)):
-                pending.extend(item)
-        return normalized
+        return _revalidate_quality_input(value)
 
     @model_validator(mode="after")
     def inputs_bind_candidate_and_intent(self) -> LocalCheckRequestV2:
@@ -163,7 +176,7 @@ class LocalQualityStage(_ContractModel):
     @classmethod
     def stage_evidence_is_revalidated(cls, value: object) -> object:
         """Inspect typed nested evidence at the standalone stage boundary too."""
-        return LocalCheckRequestV2.inputs_are_revalidated(value)
+        return _revalidate_quality_input(value)
 
     @model_validator(mode="after")
     def receipt_matches_name(self) -> LocalQualityStage:
@@ -191,12 +204,21 @@ def _intake_stage_passed(receipt: SkillPackageIntakeReceipt) -> bool:
     )
 
 
+def _revalidate_quality_result_input(value: object) -> object:
+    normalized = _revalidate_quality_input(value)
+    if isinstance(normalized, dict):
+        for name in ("promotion_authorized", "evaluation_executed"):
+            if name in normalized and normalized[name] is not False:
+                raise ValueError("quality proof flags require literal false")
+    return normalized
+
+
 class LocalCheckResultV2(_ContractModel):
     """Ordered local quality evidence; never admission or promotion permission."""
 
     model_config = ConfigDict(revalidate_instances="always")
     _stage_types: ClassVar[dict] = _QUALITY_TYPES
-    schema_version: Literal["local-check/v2"] = "local-check/v2"
+    schema_version: Annotated[_LocalCheckResultV2Versions, _literal_field("local-check/v2")] = "local-check/v2"
     status: Literal["local_checks_passed", "blocked"]
     request: LocalCheckRequestV2 | None
     applied_policy: LocalQualityPolicy | None = None
@@ -212,12 +234,7 @@ class LocalCheckResultV2(_ContractModel):
     @classmethod
     def evidence_is_revalidated(cls, value: object) -> object:
         """Revalidate nested evidence and require literal false values for proof flags."""
-        normalized = LocalCheckRequestV2.inputs_are_revalidated(value)
-        if isinstance(normalized, dict):
-            for name in ("promotion_authorized", "evaluation_executed"):
-                if name in normalized and normalized[name] is not False:
-                    raise ValueError("quality proof flags require literal false")
-        return normalized
+        return _revalidate_quality_result_input(value)
 
     @model_validator(mode="after")
     def result_matches_ordered_evidence(self) -> LocalCheckResultV2:
@@ -229,13 +246,16 @@ class LocalCheckResultV2(_ContractModel):
 class LocalCheckRequestV3(LocalCheckRequestV2):
     """Explicit saved-release quality input; v2 retains repository-only intake."""
 
-    schema_version: Literal["local-check-request/v3"] = "local-check-request/v3"
-    intake: SkillPackageIntakeContextV2
+    schema_version: Annotated[_LocalCheckRequestV2Versions, _literal_field("local-check-request/v3")] = (
+        "local-check-request/v3"
+    )
+    intake: Annotated[_IntakeContext, _model_field(SkillPackageIntakeContextV2)]
 
     @model_validator(mode="after")
     def saved_child_matches(self) -> LocalCheckRequestV3:
         """Reject another child or revision before any quality stage starts."""
-        if self.candidate != self.intake.source.candidate or self.intent != "external-check":
+        source = cast(SkillPackageIntakeContextV2, self.intake).source
+        if self.candidate != source.candidate or self.intent != "external-check":
             raise ValueError("saved-release quality requires its exact external-check child")
         return self
 
@@ -268,7 +288,7 @@ class LocalQualityStageV2(LocalQualityStage):
 class LocalCheckResultV3(LocalCheckResultV2):
     """Saved-release quality result preserving ordered checks and authority limits."""
 
-    schema_version: Literal["local-check/v3"] = "local-check/v3"
+    schema_version: Annotated[_LocalCheckResultV2Versions, _literal_field("local-check/v3")] = "local-check/v3"
     request: LocalCheckRequestV3 | None
     stages: tuple[LocalQualityStageV2, ...] = ()
 
@@ -276,8 +296,10 @@ class LocalCheckResultV3(LocalCheckResultV2):
 class LocalCheckRequestV4(LocalCheckRequestV3):
     """Archive-backed external check, preserving old request source boundaries."""
 
-    schema_version: Literal["local-check-request/v4"] = "local-check-request/v4"
-    intake: SkillPackageIntakeContextV3
+    schema_version: Annotated[_LocalCheckRequestV2Versions, _literal_field("local-check-request/v4")] = (
+        "local-check-request/v4"
+    )
+    intake: Annotated[_IntakeContext, _model_field(SkillPackageIntakeContextV3)]
 
 
 class LocalQualityStageV3(LocalQualityStageV2):
@@ -308,7 +330,7 @@ class LocalQualityStageV3(LocalQualityStageV2):
 class LocalCheckResultV4(LocalCheckResultV3):
     """Archive quality result; never execution, publication or release clearance."""
 
-    schema_version: Literal["local-check/v4"] = "local-check/v4"
+    schema_version: Annotated[_LocalCheckResultV2Versions, _literal_field("local-check/v4")] = "local-check/v4"
     request: LocalCheckRequestV4 | None
     stages: tuple[LocalQualityStageV3, ...] = ()
 

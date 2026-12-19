@@ -1,5 +1,5 @@
 """Expose the pre-execution safety evidence schema generator entrypoint."""
 
-from package_safety_schema import append_pre_execution_safety_constraints
+from scripts.package_safety_schema import append_pre_execution_safety_constraints
 
 __all__ = ["append_pre_execution_safety_constraints"]

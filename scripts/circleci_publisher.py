@@ -396,7 +396,13 @@ def _draft_header(pr: Any, request: Request, head: str, url: str) -> dict[str, s
 
 
 def _open_draft(candidate: Runner, request: Request, head: str, token: str) -> dict[str, str]:
-    payload = {"title": request.title, "body": request.body, "base": "main", "head": request.branch, "draft": True}
+    payload: dict[str, object] = {
+        "title": request.title,
+        "body": request.body,
+        "base": "main",
+        "head": request.branch,
+        "draft": True,
+    }
     created = _github(candidate, token, f"{API}/pulls", payload)
     number = created["number"]
     if type(number) is not int or number <= 0:

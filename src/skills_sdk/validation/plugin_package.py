@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.errors import ContractError
@@ -133,17 +134,24 @@ def validate_plugin_package(
     policy: PluginValidationPolicy | None = None,
 ) -> PluginPackageValidation:
     """Capture and validate a root-manifest plugin within the SDK inspection lane."""
+    return _validate_plugin_with_payloads(plugin_root, source_revision, policy)[0]
+
+
+def _validate_plugin_with_payloads(
+    plugin_root: Path, source_revision: str, policy: PluginValidationPolicy | None
+) -> tuple[PluginPackageValidation, dict[str, bytes]]:
+    """Keep confirmed bytes private to the immediate consumer of a passing inspection."""
     inspection = _PluginInspection()
     try:
         return _inspect_plugin(inspection, plugin_root, source_revision, policy)
     except (ContractError, OSError, ValueError, TypeError, KeyError, RecursionError):
         finding = _finding("plugin_input_invalid", inspection.diagnostic)
-        return PluginPackageValidation(status="blocked", policy=inspection.policy, findings=(finding,))
+        return PluginPackageValidation(status="blocked", policy=inspection.policy, findings=(finding,)), {}
 
 
 def _inspect_plugin(
     inspection: _PluginInspection, root: Path, revision: str, policy: PluginValidationPolicy | None
-) -> PluginPackageValidation:
+) -> tuple[PluginPackageValidation, dict[str, bytes]]:
     inspection.policy = PluginValidationPolicy.model_validate(policy if policy is not None else {})
     capture = _initial_capture(inspection, root, revision)
     inspection.diagnostic = (
@@ -153,8 +161,9 @@ def _inspect_plugin(
     proof = _bind_child_findings(inspection, capture, manifest, warnings, revision)
     inspection.diagnostic = "plugin source must remain safely readable for the confirming capture"
     if not _capture_is_unchanged(root, capture):
-        return _changed_source_result(inspection.policy)
-    return _bound_plugin_result(proof, inspection.policy)
+        return _changed_source_result(inspection.policy), {}
+    result = _bound_plugin_result(proof, inspection.policy)
+    return result, capture.payloads if result.status == "pass" else {}
 
 
 def _bind_child_findings(
@@ -230,7 +239,7 @@ def _changed_source_result(policy: PluginValidationPolicy) -> PluginPackageValid
 
 
 def _bound_plugin_result(proof: _PluginProof, policy: PluginValidationPolicy) -> PluginPackageValidation:
-    status = "blocked" if _has_blocker(proof.findings) else "pass"
+    status: Literal["blocked", "pass"] = "blocked" if _has_blocker(proof.findings) else "pass"
     candidate = _plugin_candidate(proof.manifest.name, proof.revision, proof.files)
     mode_digest = canonical_json_sha256([item.model_dump(mode="json") for item in proof.files])
     return PluginPackageValidation(

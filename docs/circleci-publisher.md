@@ -64,6 +64,55 @@ resubmitting. The publisher stops on an existing branch. A failed receipt can
 leave a signed branch without a draft. Preserve it for inspection. If `main`
 advanced, prepare a fresh patch against the new base.
 
+## Take a draft through review
+
+The protected Dots worker issues a **create** receipt only. If the draft needs
+changes, hand it to a maintainer with the
+[update tooling](../CONTRIBUTING.md#pull-request-receipts). A second submission
+cannot update the existing branch. Keep the draft open if the maintainer cannot
+update the protected branch or verify the new head.
+
+1. Compare the saved description, branch and signed head with the request
+   and publisher result. Investigate any mismatch before requesting review.
+2. Follow the [receipt procedure](../CONTRIBUTING.md#pull-request-receipts)
+   before refreshing the description. After a new commit, check the signature
+   again and refresh evidence for the new head.
+3. Before merging, check the [merge requirements](../CONTRIBUTING.md#before-merge),
+   including independent review, hosted checks, resolved findings and a passing
+   update receipt. Confirm the reviewed head still matches GitHub.
+4. After merge, verify the merge result on `main`. Record the PR number and
+   final branch head. Use that head for cleanup, even when GitHub created a
+   different merge commit.
+
+## Retire a merged branch
+
+From a full checkout with current `main` history, preview one or more exact
+targets. Replace the example with the branch and head from the merged PR.
+
+```sh
+python3 -I -B scripts/publisher_cleanup.py codex/cloud-e4c95b3bdc8d2156925a77d6df201397@0fadf65870c89eee5537c61a94f89edd3d6202ba
+```
+
+The preview reads public GitHub data without publisher credentials. It prints
+a JSON report and exits non-zero if any target is blocked. Preserve branches
+without a unique merged publisher PR into `main`, with a changed head or with
+an open dependent PR. Investigate incomplete responses before retrying.
+
+Once this workflow is on trusted `main`, use the maintainer pipeline API with
+`publisher_cleanup_target` set to **one** reviewed `branch@sha` value. Leave
+`publisher_request_ref` empty and `publisher_preflight` false. A dedicated cleanup
+request on trusted main runs the preview without repeating SDK validation.
+Inspect `publisher-cleanup.json` from `preview-cleanup`.
+For a rehearsal, leave `approve-cleanup` unapproved and cancel the workflow.
+
+Only approve after checking the exact head, merge, recovery copy and absence
+of active publisher work. The restricted job repeats the checks, requires
+current `main`, and uses the publisher App to delete only the expected head.
+The Git lease protects the head against concurrent updates. Open PR checks
+are point-in-time observations. Read the final artifact and GitHub ref before
+retrying any interruption. Recovery requires the publisher identity and the
+saved commit. Stop further retirements by withholding approval.
+
 ## Provision the publisher
 
 The job takes configuration and tooling from the same commit on
@@ -92,8 +141,8 @@ for the Skills SDK pipeline. Its trigger ID is
 `c7678a58-95d7-4d5f-893e-f25d5187357b`. Both config and checkout refs use
 `main`. Set `SDK_PUBLISHER_WEBHOOK_TRIGGER_ID` in the restricted context to
 that ID. The job rejects an absent or different ID before request admission.
-The webhook runs only the publisher workflow. Other triggers retain normal
-validation, including the checks started when the draft opens.
+The webhook runs only the publisher workflow. Apart from dedicated cleanup
+requests, other triggers retain normal validation, including draft PR checks.
 
 To admit the webhook in the restricted context, replace only the first
 condition in the expression above with the following expression. Substitute

@@ -7,6 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
+
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.intake import normalize_standalone_skill_package
 from skills_sdk.models.intake import SkillPackageIntakeContext
@@ -49,9 +51,9 @@ def _run_capture_probe(command: list[str], root: Path, destination: Path, *, exp
 def _check_capture_rejected(receipt: dict[str, object], destination: Path) -> None:
     """Check the capture resource blocker occurs before candidate creation."""
     assert receipt["status"] == "blocked" and not receipt["candidate_created"]
-    assert receipt["blocker"]["code"] == "package_resource_limit"
-    assert receipt["source_intake"]["status"] == "blocked" and not destination.exists()
-    assert receipt["source_intake"]["blocker"]["code"] == "package_resource_limit"
+    assert _fixture_mapping(receipt["blocker"])["code"] == "package_resource_limit"
+    assert _fixture_mapping(receipt["source_intake"])["status"] == "blocked" and not destination.exists()
+    assert _fixture_mapping(_fixture_mapping(receipt["source_intake"])["blocker"])["code"] == "package_resource_limit"
     assert receipt["plugin_validation"] is None and receipt["normalized_package"] is None
 
 
@@ -59,9 +61,14 @@ def _check_capture_recovery(command: list[str], root: Path, baseline_candidate: 
     """Verify the recovered plugin binds exactly the previously captured source."""
     recovered = _run_capture_probe(command, root, root / "capture-recovered-plugin", expected_exit=0)
     assert recovered["status"] == "prepared"
-    assert recovered["source_intake"]["status"] == "normalized"
-    assert recovered["source_intake"]["candidate"] == baseline_candidate
-    assert recovered["plugin_validation"]["skills"][0]["validation"]["candidate"] == baseline_candidate
+    assert _fixture_mapping(recovered["source_intake"])["status"] == "normalized"
+    assert _fixture_mapping(recovered["source_intake"])["candidate"] == baseline_candidate
+    assert (
+        _fixture_mapping(
+            _fixture_mapping(_fixture_list(_fixture_mapping(recovered["plugin_validation"])["skills"])[0])["validation"]
+        )["candidate"]
+        == baseline_candidate
+    )
     SchemaRegistry().validate(SCHEMA, recovered)
 
 
@@ -119,6 +126,7 @@ def _check_file_capacity_rejection(command: list[str], root: Path) -> PluginNorm
 
 def _check_matched_blocker(cli: PluginNormalizationReceipt, api: PluginNormalizationReceipt) -> None:
     """Check the CLI rejected candidate creation with the API blocker code."""
+    assert api.blocker is not None
     assert not cli.candidate_created and cli.blocker is not None and cli.blocker.code == api.blocker.code
 
 

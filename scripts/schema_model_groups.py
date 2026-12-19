@@ -86,9 +86,11 @@ from skills_sdk.models.plugin_quality import (
     PluginQualityRequest,
     PluginQualityRequestV2,
     PluginQualityRequestV3,
+    PluginQualityRequestV4,
     PluginQualityResult,
     PluginQualityResultV2,
     PluginQualityResultV3,
+    PluginQualityResultV4,
 )
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
 from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
@@ -199,7 +201,9 @@ INTAKE_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
     (LocalCheckRequestV4, "local-check-request.v4.schema.json"),
     (LocalCheckResultV4, "local-check.v4.schema.json"),
     (PluginQualityRequestV3, "plugin-quality-request.v3.schema.json"),
+    (PluginQualityRequestV4, "plugin-quality-request.v4.schema.json"),
     (PluginQualityResultV3, "plugin-quality.v3.schema.json"),
+    (PluginQualityResultV4, "plugin-quality.v4.schema.json"),
     (SavedReleaseSnapshot, "saved-release-snapshot.v1.schema.json"),
     (SavedReleaseProvenance, "saved-release-provenance.v1.schema.json"),
     (SavedReleasePackageSource, "saved-release-package-source.v1.schema.json"),

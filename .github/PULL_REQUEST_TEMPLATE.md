@@ -19,6 +19,9 @@ This layout follows the shared jscraik/.github pull request template.
 - Provider impact:
 - Runtime impact:
 - Distribution impact:
+<!-- Add a new bullet under ## Unreleased in CHANGELOG.md for shipped changes.
+Start Compatibility impact with Breaking: for a breaking change and add a
+Migration: bullet. See CONTRIBUTING.md for internal refactors and security fixes. -->
 - Compatibility impact:
 <!-- Name the affected consumers, recovery steps, and any untested recovery. -->
 - Risk and rollback:
@@ -37,7 +40,7 @@ environment, link the evidence, and label any inference. -->
 - Regression coverage:
 <!-- Run commands from the repository checkout root. Add one evidence line for each command:
 - Command: `bash scripts/validate-repository.sh` -> pass
-- Command: `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest tests/test_repository_standards.py -q` -> blocked (reason)
+- Command: `MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest tests/test_python_shape.py -q` -> blocked (reason)
 -->
 - Untested or blocked paths:
 
