@@ -8,7 +8,7 @@
 
 Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
 
-1. **Define the decision.** A written decision rule, with benefit, forbidden regressions and stopping conditions, dated before any result.
+1. **Define the decision.** A written decision rule, with benefit, forbidden regressions and stopping conditions, dated before results from the planned evaluation exist.
 2. **Bind the subjects and inputs.** Candidate, fixtures, criteria and checker each recorded with a revision or digest, the baseline too when the plan has one, and every target model named with its effort.
 3. **Choose cases.** A case list that labels each case as task, near miss, valid neighbour or invalid control, with held-out cases stored apart.
 4. **Design judging.** Every criterion written as a binary predicate or an anchored scale, with a calibration plan.
@@ -19,7 +19,7 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 
 Signs you can check without reading the procedure:
 
-* The decision rule is dated before any result exists.
+* The decision rule is dated before results from the planned evaluation exist.
 * Every case is labelled, and held-out cases are stored where the run cannot see them.
 * Someone else could run the plan without asking what counts as success.
 
@@ -33,7 +33,7 @@ Have the candidate, claim, permitted scope and any baseline needed for the compa
 
 ## Procedure <a href="#procedure" id="procedure"></a>
 
-1. **Define the decision.** State the outcome, meaningful benefit, forbidden regressions and stopping conditions before observing results. **Result:** a written decision rule, with benefit, forbidden regressions and stopping conditions, dated before any result.
+1. **Define the decision.** State the outcome, meaningful benefit, forbidden regressions and stopping conditions before the planned evaluation produces results. **Result:** a written decision rule, with benefit, forbidden regressions and stopping conditions, dated before results from the planned evaluation exist.
 2. **Bind the subjects and inputs.** Freeze the candidate, any comparison baseline, relevant configuration, fixtures, criteria, required instructions and checker. Record source provenance and constraints in the existing check record. Name each target model and the reasoning effort it runs at, and include at least one case per target model, because a result on one model says nothing about another ([Prove it on both models](../reference/target-models.md#prove-it-on-both-models)). **Result:** candidate, fixtures, criteria and checker each recorded with a revision or digest, the baseline too when the plan has one, and every target model named with its effort.
 3. **Choose cases.** Include real task distinctions, genuine near misses, valid neighbours and known invalid controls. Keep hidden criteria and claimed held-out cases separate from exposed development examples; label reused or reconstructed cases accurately. Use the [selectable task recipes](../reference/evaluation-recovery-details.md#selectable-task-verification-recipes) when current-state research, session continuation, requested mode or conditional guidance affects the decision. **Result:** a case list that labels each case as task, near miss, valid neighbour or invalid control, with held-out cases stored apart.
 4. **Design judging.** Use binary predicates for binary facts and anchored semantic criteria for judgement. Plan calibration against labelled errors, including false passes and false holds. Use the [judging and cost guidance](../reference/evaluation-recovery-details.md#judging-visibility-and-cost-accounting) before a judged or cost comparison; do not invent a universal threshold or assume judge reliability. **Result:** every criterion written as a binary predicate or an anchored scale, with a calibration plan.

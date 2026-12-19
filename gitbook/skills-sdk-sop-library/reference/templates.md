@@ -77,21 +77,21 @@ The complete manifest still needs its contract's required fields. Use accompanyi
 
 ### Jamie’s developer metadata profile
 
-Use Jamie Scott Craik, jscraik@brainwav.io and https://jscraik.com for Jamie’s author or developer details on packages where he holds that role. Choose and record the category for each package before validation. Use a category accepted by the destination for an OpenAI listing. Preserve supplier and third-party authorship and required notices.
+Use Jamie Scott Craik and https://jscraik.com for Jamie’s author or developer details on packages where he holds that role. Include his email only when he explicitly approves it for that package. If he has not approved it, omit the field and record any developer metadata check that requires it as blocked. Choose and record the category for each package before validation. Use a category accepted by the destination for an OpenAI listing. Preserve supplier and third-party authorship and required notices.
 
-For an original skill, add the fields below to the existing `SKILL.md` frontmatter. The category shown is an example. Use the value agreed for the skill. These are local string-valued metadata keys.
+For an original skill, add the applicable fields below to the existing `SKILL.md` frontmatter. Replace the email placeholder with the approved address or omit the line. The category shown is an example. Use the value agreed for the skill. These are local string-valued metadata keys.
 
 {% code collapsedlinecount="10" %}
 ```yaml
 metadata:
   author: "Jamie Scott Craik"
-  email: "jscraik@brainwav.io"
+  email: "<approved email>"
   url: "https://jscraik.com"
   category: "Developer Tools"
 ```
 {% endcode %}
 
-For a Jamie-authored plugin, set `author.name`, `author.email` and `author.url` in the manifest that supplies package identity. If Jamie only publishes the plugin, preserve the manifest’s original author fields, additional credits and required notices. Use Jamie’s details in the listing fields only when the destination identifies Jamie in that role. For a portable root manifest with an OpenAI listing, set `developerName`, `websiteURL` and `category` in `extensions.com.openai.interface`. When that inline extension is absent, an applicable compatibility manifest supplies the listing through its root `interface`. A Codex-only package uses `.codex-plugin/plugin.json` for both the author and interface. A portable-only root manifest has no category field.
+For a Jamie-authored plugin, set `author.name` and `author.url` in the manifest that supplies package identity. Add `author.email` only with Jamie’s approval for that package. If Jamie only publishes the plugin, preserve the manifest’s original author fields, additional credits and required notices. Use Jamie’s details in the listing fields only when the destination identifies Jamie in that role. For a portable root manifest with an OpenAI listing, set `developerName`, `websiteURL` and `category` in `extensions.com.openai.interface`. When that inline extension is absent, an applicable compatibility manifest supplies the listing through its root `interface`. A Codex-only package uses `.codex-plugin/plugin.json` for both the author and interface. A portable-only root manifest has no category field.
 
 A public OpenAI listing displays the selected verified developer identity. Verify the chosen identity and saved listing fields on the host. [OpenAI listing metadata](https://developers.openai.com/plugins/deploy/submission#listing-metadata).
 
@@ -100,7 +100,7 @@ A public OpenAI listing displays the selected verified developer identity. Verif
 Start a new Jamie-owned, SDK-managed plugin from the [template in the SDK repository](https://github.com/jscraik/skills-sdk/tree/main/examples/managed-plugin-template). It already carries the fields that rows 1, 3 and 4 of the [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) check: the Agent Plugins `$schema`, name, version, description, Jamie's author details, the listing fields and per-skill `metadata`. An SDK test keeps those three rows passing on the template.
 
 1. Copy the template to a new plugin root and rename `example-plugin` and `skills/example-skill`. The skill folder name must match its `name` field.
-2. Replace every placeholder description and prompt with text that matches what the skills actually do.
+2. Replace every placeholder description and prompt with text that matches what the skills actually do. Remove the template email from the manifest and each skill unless Jamie explicitly approves it for this package.
 3. Set the category agreed in the task brief in the listing and in each skill's `metadata`. The template uses `Developer Tools` as an example.
 4. Add the approved artwork at `assets/icon.png`, or change `logo` and `composerIcon` to its actual path. Row 5 fails until approved artwork exists; the template deliberately ships no placeholder image.
 5. Run the full checklist on the new candidate. Passing rows 1, 3 and 4 on the copy says nothing about rows 2 and 5 to 9.
