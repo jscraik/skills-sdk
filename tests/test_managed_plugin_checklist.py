@@ -461,6 +461,10 @@ def test_row_11_does_not_take_read_once_for_a_reading_condition(tmp_path: Path, 
         ("Read `references/guide.md`; about 1,500 words; read once carefully.\n", ["reference_condition_missing"]),
         ("Read `references/guide.md`; about 1,500 words; read once completely.\n", ["reference_condition_missing"]),
         (
+            "Read `references/guide.md`; about 1,500 words; read once carefully and take notes.\n",
+            ["reference_condition_missing"],
+        ),
+        (
             "Read `references/guide.md`; about 1,500 words; search by heading; formatting notes.\n",
             ["reference_condition_missing"],
         ),

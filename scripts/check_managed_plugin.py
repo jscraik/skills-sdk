@@ -49,6 +49,8 @@ CONDITION = re.compile(
     r"|\bonce\s+(?!in\s+full\b|and\b|through\b|only\b|\w+ly\s*(?:[.;,)]|$))\w",
     re.IGNORECASE,
 )
+# 'read once' is a reading mode, so what follows it ('once carefully') is not a condition.
+READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+|FILE\s+)?once\b", re.IGNORECASE)
 SIZE = re.compile(
     r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
     r"(?:words?|tokens?|lines?|pages?|kb)\b",
@@ -216,12 +218,13 @@ def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]
 
 
 def _missing_notes(line: str) -> list[str]:
+    condition_text = READ_ONCE.sub(" ", line)
     checks = (
-        ("reference_condition_missing", CONDITION),
-        ("reference_size_missing", SIZE),
-        ("reference_read_mode_missing", READ_MODE),
+        ("reference_condition_missing", CONDITION, condition_text),
+        ("reference_size_missing", SIZE, line),
+        ("reference_read_mode_missing", READ_MODE, line),
     )
-    return [code for code, pattern in checks if not pattern.search(line)]
+    return [code for code, pattern, text in checks if not pattern.search(text)]
 
 
 def _path_pattern(relative: str) -> re.Pattern[str]:
@@ -234,8 +237,8 @@ def _mentions(relative: str, line: str) -> bool:
 
 
 def _note_text(relative: str, line: str) -> str:
-    """The line without the reference path, so a word in the file name cannot pass for a note."""
-    return _path_pattern(relative).sub(" ", line)
+    """The line with the reference path replaced by FILE, so a word in the file name cannot pass for a note."""
+    return _path_pattern(relative).sub("FILE", line)
 
 
 def _fewest_missing(lines: list[str]) -> list[str]:
