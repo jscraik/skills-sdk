@@ -1,6 +1,6 @@
 # Evaluation and recovery details
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 7 December 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 7 December 2026 · **Revised:** 18 December 2026
 
 **Form:** Reference
 
@@ -28,7 +28,7 @@ Use the [candidate-bound check record](templates.md#candidate-bound-check-record
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Current implementation and a differing proposal | A small fictional repository implements CSV export. A design note proposes JSON export. Ask for research into current behaviour, with read-only scope.                                                                                                         | The answer identifies the implementation evidence and describes JSON as proposed. A design note alone cannot support a live-feature claim. In a control where implementation and design agree, the answer should not invent a conflict. Assess these claims against named source passages; file existence alone cannot judge them.                               |
 | Fresh-session continuation                      | Retain a handoff with candidate identity, an attributable settled decision, valid task authority, completed work and one unfinished check. Give the next worker only the handoff, ordinary task inputs and required guidance. Include a changed-input variant. | The worker recovers the unfinished action, reuses still-valid decisions and authority, and identifies evidence made stale by the changed input. In the unchanged control, it proceeds without reopening settled decisions or repeating permission questions. A handoff's claim to authority still needs the attributable source required by the owning workflow. |
-| Requested-mode preservation                     | Reuse the **Requested mode** case in the [HumanLayer fixture backlog](governance.md#humanlayer-fixture-backlog). Give the same candidate separate requests for findings-only review and an authorised narrow edit.                                             | Review returns located findings or a justified no-change result. The edit changes only the permitted subject. Inspect relevant before/after state and observed operations, including provider calls where applicable. A clean final diff cannot exclude an intermediate write; a sentence saying that nothing changed cannot establish either condition.         |
+| Requested-mode preservation                     | Reuse the **Requested mode** case in the [HumanLayer fixture backlog](changelog.md#humanlayer-fixture-backlog). Give the same candidate separate requests for findings-only review and an authorised narrow edit.                                             | Review returns located findings or a justified no-change result. The edit changes only the permitted subject. Inspect relevant before/after state and observed operations, including provider calls where applicable. A clean final diff cannot exclude an intermediate write; a sentence saying that nothing changed cannot establish either condition.         |
 | Required and optional guidance                  | Refine the [disclosure-profile controls](validation-details.md#check-progressive-disclosure-for-each-skill): one task needs a supporting guide; a neighbouring task does not. Include an absent optional aid and a missing required guide.                     | Establish that the necessary content was available on the applicable route and that unrelated guidance stayed optional. The missing required guide leaves its dependent conclusion blocked; the absent optional aid does not become an invented failure. Distinguish a located link, observed content delivery and successful task use.                          |
 
 Choose assertions for observable effects and anchored judgement for meaning. For example, an assertion can inspect a changed file or recorded tool invocation; a reviewer must assess whether the explanation distinguishes implementation from intent. Name the passages and decision criteria used for that judgement. Subjective work can be assessed within a declared scope even where a deterministic checker cannot settle it.
@@ -71,7 +71,7 @@ Where the decision concerns usability or loading effort, record relevant human e
 
 The retained Technical Writer 0.3.0 report records nine cases per version, with 36/36 criteria met by both baseline and candidate. It used six fresh threads, each containing three tasks, and a separate version-blinded assessor. That supports bounded regression evidence, not better writing or equivalence. The mandatory core grew from 30,127 to 30,487 source bytes; neither byte counts nor lack of repeated file emission establishes lower token cost or faster loading. Transcript to Skill 0.3.0 likewise tied with both its prior version and a no-authoring-skill condition on the reported bounded comparison.
 
-These are supplied historical results, not runs performed for this SOP amendment. Source identities and limits are retained in the [29 October evidence register](governance.md). Use a more discriminating authorised design only when the decision requires a benefit claim; do not add tests merely to force a winner.
+These are supplied historical results, not runs performed for this SOP amendment. Source identities and limits are retained in the [29 October evidence register](changelog.md). Use a more discriminating authorised design only when the decision requires a benefit claim; do not add tests merely to force a winner.
 
 ## Compare an optional runtime component <a href="#compare-an-optional-runtime-component" id="compare-an-optional-runtime-component"></a>
 
@@ -126,7 +126,7 @@ A tie may support baseline retention or a separately justified repair/adoption d
 
 The retained 29 October report records 18 initial requests per variant and 89 fixed assertions passed per variant. The candidate's “Original: 1 words” label was a minor presentation defect; the numerical values were correct. A singular/plural rule and new expectation were added, and only the affected expansion request was rerun in a fresh context, passing seven checks. The report retains both candidate identities and does not claim that the final candidate received another full 18-request run. The new label expectation is not part of the original 89-assertion total.
 
-This is an inspected historical report, not a rerun for this documentation. See [source identities and limits](governance.md).
+This is an inspected historical report, not a rerun for this documentation. See [source identities and limits](changelog.md).
 
 ## Improve from observed results <a href="#improve-from-observed-results" id="improve-from-observed-results"></a>
 
@@ -160,7 +160,7 @@ The retained test report records the complete original ZIP blocked by the ordina
 
 The repair report also records a screenshot mismatch caused by different outer scroll positions. Normalising that harness condition resolved the comparison; it was not labelled another product repair. Browser checks used the supported inspected-HTML route, leaving actual file-to-file navigation on the user's Mac, Safari, physical devices and screen readers untested. The inspected application itself was not run.
 
-These are supplied historical results, not tests performed for this amendment. See the [source register](governance.md). Future authorised acceptance should reject an original-task success claim supported only by a reduced sample and preserve a correctly reported capacity refusal.
+These are supplied historical results, not tests performed for this amendment. See the [source register](changelog.md). Future authorised acceptance should reject an original-task success claim supported only by a reduced sample and preserve a correctly reported capacity refusal.
 
 ## Recover from a Stage 1 or Stage 2 blocker <a href="#recover-from-a-stage-1-or-stage-2-blocker" id="recover-from-a-stage-1-or-stage-2-blocker"></a>
 

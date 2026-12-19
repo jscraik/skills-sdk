@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "skills-sdk-authoring",
+  "version": "0.1.0",
+  "description": "Create, check and hand off a managed Agent Skills plugin using the Skills SDK checklist.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Jamie Scott Craik",
+    "email": "jscraik@brainwav.io",
+    "url": "https://jscraik.com"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Skills SDK Authoring",
+        "shortDescription": "Check a managed plugin against the SDK checklist",
+        "longDescription": "Runs the Skills SDK managed plugin checklist on a plugin candidate, reports a Draft, Blocked or Ready for staging status with located findings, and never publishes or installs.",
+        "developerName": "Jamie Scott Craik",
+        "websiteURL": "https://jscraik.com",
+        "category": "Developer Tools",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png",
+        "defaultPrompt": [
+          "Check this plugin against the Skills SDK managed plugin checklist."
+        ]
+      }
+    }
+  }
+}

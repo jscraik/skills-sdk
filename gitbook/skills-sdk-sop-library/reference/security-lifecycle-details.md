@@ -1,6 +1,8 @@
 # Security and lifecycle details
 
-**Status:** Editorial/source-reviewed reference; operational checks not performed. **Revised:** 11 December 2026.
+**Form:** Reference
+
+**Status:** Editorial/source-reviewed reference; operational checks not performed. **Revised:** 18 December 2026.
 
 Open the relevant section from [SOP-04](../author/review-risks.md) or [SOP-10](../evaluate/manage-lifecycle.md) before its dependent action. These sections retain the existing requirements, exceptions, source qualifications and dated examples.
 
@@ -10,7 +12,7 @@ Retaining acquisition evidence and distributing evidence are separate decisions.
 
 Inspect the complete recipient-facing artefact, including metadata and duplicated references. Keep private redaction specifications, raw private captions/transcripts and unnecessary identifiers outside it. A literal-replacement helper only removes the specified literals; passing canary checks is not comprehensive personal-data detection, security clearance, rights approval or permission to share. Record residual risks and uninspected content without presenting screening matches as confirmed secrets.
 
-The retained Transcript to Skill 0.3.0 report records an actual local smoke check in which specified synthetic canaries were absent from the export and original acquisition hashes were unchanged. That is supplied bounded evidence of that transformation, not a new run here. Use the [distribution fields](templates.md) and [source register](governance.md); SOP-07 separately governs the destination and effective access.
+The retained Transcript to Skill 0.3.0 report records an actual local smoke check in which specified synthetic canaries were absent from the export and original acquisition hashes were unchanged. That is supplied bounded evidence of that transformation, not a new run here. Use the [distribution fields](templates.md) and [source register](changelog.md); SOP-07 separately governs the destination and effective access.
 
 ## Declared versus used capabilities <a href="#declared-versus-used-capabilities" id="declared-versus-used-capabilities"></a>
 
@@ -36,7 +38,7 @@ Carry the requested review, planning or editing mode through each selected skill
 * **Permitted exceptions:** Apply only explicitly documented scopes or tolerances authorised by the owning workflow. Apply already-granted scope before requesting renewal; evidence may need rebinding even when the authorised action remains covered. Record why a change is non-material; do not infer blanket update approval or bypass the hold by keeping the display name unchanged.
 * **Evidence check — planned, not performed:** Change a benign referenced payload at the same URL or alter the action/target after approval. Check that the old approval cannot authorise the changed action and that the review record exposes the changed context. No live fetch, self-update or behavioural test is authorised by this text.
 
-For example, an unchanged installed skill can fetch a changed playbook or resolve a different tool through `@latest`; a local dependency pin does not necessarily control that route. Record the materially relevant resolved instructions, tool and decision-configuration identities when the approval or result depends on them. Apply the authorised tolerance above rather than banning mutable references universally. The [source register](governance.md), under **1 November HumanLayer operational-contract refinements**, records the source and proposed cases illustrating these existing boundaries; no candidate execution is implied.
+For example, an unchanged installed skill can fetch a changed playbook or resolve a different tool through `@latest`; a local dependency pin does not necessarily control that route. Record the materially relevant resolved instructions, tool and decision-configuration identities when the approval or result depends on them. Apply the authorised tolerance above rather than banning mutable references universally. The [source register](changelog.md), under **1 November HumanLayer operational-contract refinements**, records the source and proposed cases illustrating these existing boundaries; no candidate execution is implied.
 
 ## Uninspectable required content cannot receive clean clearance <a href="#uninspectable-required-content-cannot-receive-clean-clearance" id="uninspectable-required-content-cannot-receive-clean-clearance"></a>
 

@@ -1,8 +1,27 @@
 # SOP-05: Prepare an evaluation
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
+
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Define the decision.** A written decision rule, with benefit, forbidden regressions and stopping conditions, dated before any result.
+2. **Bind the subjects and inputs.** Candidate, fixtures, criteria and checker each recorded with a revision or digest, the baseline too when the plan has one, and every target model named with its effort.
+3. **Choose cases.** A case list that labels each case as task, near miss, valid neighbour or invalid control, with held-out cases stored apart.
+4. **Design judging.** Every criterion written as a binary predicate or an anchored scale, with a calibration plan.
+5. **Specify execution prerequisites.** Authority, isolation, settings, budget and required evidence each recorded as met, blocked or not run.
+6. **Review coverage and scope.** A go or no-go for SOP-06, with the reason for any blocker.
+
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The decision rule is dated before any result exists.
+* Every case is labelled, and held-out cases are stored where the run cannot see them.
+* Someone else could run the plan without asking what counts as success.
 
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
@@ -14,12 +33,12 @@ Have the candidate, claim, permitted scope and any baseline needed for the compa
 
 ## Procedure <a href="#procedure" id="procedure"></a>
 
-1. **Define the decision.** State the outcome, meaningful benefit, forbidden regressions and stopping conditions before observing results.
-2. **Bind the subjects and inputs.** Freeze the candidate, any comparison baseline, relevant configuration, fixtures, criteria, required instructions and checker. Record source provenance and constraints in the existing check record.
-3. **Choose cases.** Include real task distinctions, genuine near misses, valid neighbours and known invalid controls. Keep hidden criteria and claimed held-out cases separate from exposed development examples; label reused or reconstructed cases accurately. Use the [selectable task recipes](../reference/evaluation-recovery-details.md#selectable-task-verification-recipes) when current-state research, session continuation, requested mode or conditional guidance affects the decision.
-4. **Design judging.** Use binary predicates for binary facts and anchored semantic criteria for judgement. Plan calibration against labelled errors, including false passes and false holds. Use the [judging and cost guidance](../reference/evaluation-recovery-details.md#judging-visibility-and-cost-accounting) before a judged or cost comparison; do not invent a universal threshold or assume judge reliability.
-5. **Specify execution prerequisites.** Record authority, security/isolation, host/model settings, endpoints, data, budget and required evidence. Static preparation may precede security review; execution cannot skip required review. Give reasons for blocked or not-run prerequisites.
-6. **Review coverage and scope.** Check retention and what would make the result inconclusive. Proceed to SOP-06 only when its comparison is authorised and its prerequisites are met; otherwise retain the dependent blocker or finish the requested planning work.
+1. **Define the decision.** State the outcome, meaningful benefit, forbidden regressions and stopping conditions before observing results. **Result:** a written decision rule, with benefit, forbidden regressions and stopping conditions, dated before any result.
+2. **Bind the subjects and inputs.** Freeze the candidate, any comparison baseline, relevant configuration, fixtures, criteria, required instructions and checker. Record source provenance and constraints in the existing check record. Name each target model and the reasoning effort it runs at, and include at least one case per target model, because a result on one model says nothing about another ([Prove it on both models](../reference/target-models.md#prove-it-on-both-models)). **Result:** candidate, fixtures, criteria and checker each recorded with a revision or digest, the baseline too when the plan has one, and every target model named with its effort.
+3. **Choose cases.** Include real task distinctions, genuine near misses, valid neighbours and known invalid controls. Keep hidden criteria and claimed held-out cases separate from exposed development examples; label reused or reconstructed cases accurately. Use the [selectable task recipes](../reference/evaluation-recovery-details.md#selectable-task-verification-recipes) when current-state research, session continuation, requested mode or conditional guidance affects the decision. **Result:** a case list that labels each case as task, near miss, valid neighbour or invalid control, with held-out cases stored apart.
+4. **Design judging.** Use binary predicates for binary facts and anchored semantic criteria for judgement. Plan calibration against labelled errors, including false passes and false holds. Use the [judging and cost guidance](../reference/evaluation-recovery-details.md#judging-visibility-and-cost-accounting) before a judged or cost comparison; do not invent a universal threshold or assume judge reliability. **Result:** every criterion written as a binary predicate or an anchored scale, with a calibration plan.
+5. **Specify execution prerequisites.** Record authority, security/isolation, host/model settings, endpoints, data, budget and required evidence. Static preparation may precede security review; execution cannot skip required review. Give reasons for blocked or not-run prerequisites. **Result:** authority, isolation, settings, budget and required evidence each recorded as met, blocked or not run.
+6. **Review coverage and scope.** Check retention and what would make the result inconclusive. Proceed to SOP-06 only when its comparison is authorised and its prerequisites are met; otherwise retain the dependent blocker or finish the requested planning work. **Result:** a go or no-go for SOP-06, with the reason for any blocker.
 
 ## Choose the evidence purpose before interpreting results <a href="#choose-the-evidence-purpose-before-interpreting-results" id="choose-the-evidence-purpose-before-interpreting-results"></a>
 
@@ -57,7 +76,7 @@ Before a judged or cost comparison, define assessor access, calibration, blindin
 
 For a separately assessed visual task, give the reviewer the actual requirements, applicable exceptions, candidate output and evidence needed to judge them. A shortened brief is suitable only if it preserves every acceptance-relevant constraint. Withhold the builder's rationale, self-assessment and proposed verdict until the reviewer records initial findings; then retain the subsequent response or adjudication separately. Record remaining identity cues and unavailable evidence rather than claiming complete blinding.
 
-This selectively adapts [StageShow's fresh-eye review](../reference/governance.md#2-november-stageshow-review-and-amendment). It is intended to limit anchoring without hiding what the user asked for. Teaching examples remain separate from claimed held-out cases under the rules above. A fresh-eye acceptance review does not by itself establish calibrated judging, comparative improvement or release approval.
+This selectively adapts [StageShow's fresh-eye review](../reference/changelog.md#2-november-stageshow-review-and-amendment). It is intended to limit anchoring without hiding what the user asked for. Teaching examples remain separate from claimed held-out cases under the rules above. A fresh-eye acceptance review does not by itself establish calibrated judging, comparative improvement or release approval.
 
 ## Dated example: a ceiling is not measured improvement <a href="#dated-example-a-ceiling-is-not-measured-improvement" id="dated-example-a-ceiling-is-not-measured-improvement"></a>
 
@@ -75,4 +94,4 @@ Resolve missing inputs needed for the selected decision, including a baseline fo
 
 [Principles and requirements](../reference/active-rules.md): R5/R23/R25/R34/R37/R49/R52. [SOP-06](run-evaluation.md) covers authorised execution.
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). For a Jamie-owned, SDK-managed plugin and its skills, the [default roles](../reference/decision-authority.md#default-roles-for-jamie-owned-plugins) apply: the author does the work and keeps the evidence with the candidate, and Jamie approves. For other packages, operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
