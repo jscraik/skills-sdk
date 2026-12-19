@@ -52,7 +52,7 @@ CONDITION = re.compile(
 )
 # 'read once' is a reading mode, so what follows it ('once carefully') is not a condition.
 SEARCH_FOR = re.compile(r"\bsearch\s+(?:it\s+|the\s+file\s+)?for\b", re.IGNORECASE)
-READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+)?once\b", re.IGNORECASE)
+READ_ONCE = re.compile(r"\bread\s+(?:it\s+|this\s+|them\s+)?once(?:\s+and\s+for\s+all)?\b", re.IGNORECASE)
 SIZE = re.compile(
     r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
     r"(?:words?|tokens?|lines?|pages?|kb)\b",
@@ -60,7 +60,9 @@ SIZE = re.compile(
 )
 READ_MODE = re.compile(
     r"\b(read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete"
-    r"|only (?:the )?(?:relevant|matching|top|first|section)|first|top|section|relevant)"
+    r"|only (?:the )?(?:relevant|matching|section)"
+    r"|(?:only (?:the )?)?(?:first|top)\s+(?:\d+\s+)?(?:sections?|headings?|lines?|pages?|parts?)"
+    r"|section|relevant)"
     r"|search (?:it |the file )?(?:by|for)|skim|scan|grep|do not read)\b",
     re.IGNORECASE,
 )

@@ -56,7 +56,7 @@ Bind every row to the same candidate: the plugin root and its 40-character sourc
 
 Rows 2, 8, 9, 10 and 11 use a repository script, not an installed `skills-sdk` command; run it from an SDK checkout. Read the finding codes in its `--json` output: exit `2` means at least one finding for any of its rows, so the exit code alone does not say which row failed. It reports an unreadable root `plugin.json` as a row 1 finding and keeps its other findings. The script covers only the mechanical part of rows 8, 9 and 11: it finds a missing note, not a wrong size. Record who made the remaining judgement, when, and against which candidate.
 
-The SDK test `tests/test_managed_plugin_checklist.py` runs rows 1 to 4 and 8 to 11 against the [managed plugin template](../reference/templates.md#managed-plugin-template) and a known-bad plugin. Run it whenever this checklist or the commands it names change. A passing test shows the checklist still catches those defects; it does not check your candidate.
+The SDK tests `tests/test_managed_plugin_checklist.py` and `tests/test_reference_notes.py` run rows 1 to 4 and 8 to 11 against the [managed plugin template](../reference/templates.md#managed-plugin-template) and a known-bad plugin. Run it whenever this checklist or the commands it names change. A passing test shows the checklist still catches those defects; it does not check your candidate.
 
 **Status.** Give the candidate one of three statuses:
 
