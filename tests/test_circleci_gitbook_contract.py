@@ -116,8 +116,8 @@ def test_gitbook_copies_only_main_reviewed_control(tmp_path: Path, matches_main:
         _assert_rejected_checkout(fixture)
 
 
+# A partial copy is rejected when main changed another validation control.
 def test_gitbook_rejects_a_partial_copy_of_the_main_controls(tmp_path: Path) -> None:
-    """Controls move together: copying one while main also changed another is rejected, by design."""
     fixture = _gitbook_fixture(tmp_path, "scripts/circleci_pr_contract.sh")
     _configure_sync_main(fixture, matches_main=True)
     root = fixture.checkout.root
