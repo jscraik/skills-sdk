@@ -1,8 +1,28 @@
 # SOP-03: Check structure and delivery
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
+
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Run the managed plugin checklist.** Draft, Blocked or Ready for staging, for a Jamie-owned plugin.
+2. **Identify the requirements that apply.** Every requirement marked mandatory or advisory.
+3. **Inspect the files without running them.** Every finding located by file and field; no candidate code run.
+4. **Check the checker.** The checker recorded as safe to run, or the run recorded as blocked.
+5. **Run the permitted checks.** A command, exit code and candidate revision for every check.
+6. **Check delivery when the task authorises it.** Delivery recorded for each stage, or not run with the reason.
+7. **Review meaning separately.** Semantic findings recorded apart from structural results.
+
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* Every recorded result has a command, an exit code and the candidate revision beside it.
+* Known defects, such as a missing `$schema` or an absent icon, block before anyone calls the plugin ready.
+* No finding on the not-a-finding list appears in the report.
 
 ## Purpose and scope <a href="#purpose-and-scope" id="purpose-and-scope"></a>
 
@@ -14,20 +34,88 @@ Have the candidate identity, selected package/host contract and required-resourc
 
 For your candidate, follow [Check your skill or plugin](../start/check-skill-or-plugin.md) and its setup prerequisites. [Run your first SDK validation](../start/first-validation.md) provides a worked introduction for readers new to SDK validation.
 
+## Managed plugin checklist <a href="#managed-plugin-checklist" id="managed-plugin-checklist"></a>
+
+Use this checklist for every Jamie-owned, SDK-managed plugin, including a plugin with one skill. It collects existing requirements and the commands that check them. It does not add rules or replace the [managed release gates](https://github.com/jscraik/skills-sdk/blob/main/docs/product-acceptance.md#managed-release-gates). For third-party plugins, apply the rows the selected contract requires and preserve upstream authorship and artwork.
+
+Bind every row to the same candidate: the plugin root and its 40-character source revision. Any edit to the candidate makes earlier results stale. Run the commands in the verified SDK environment, for example with `mise exec -- uv run --frozen skills-sdk …`. Confirm that your installed SDK lists each command in `skills-sdk --help`. Check request inputs, limits and exit codes against the [CLI reference](https://github.com/jscraik/skills-sdk/blob/main/docs/cli.md).
+
+| # | Requirement | Check | Passes when |
+| - | ----------- | ----- | ----------- |
+| 1 | Root `plugin.json` is the canonical manifest. It declares `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"`; without it the SDK rejects the manifest and later metadata checks report only `plugin.json: invalid`. Skills sit at `skills/<skill-name>/SKILL.md`. Name, version and description are present. | `validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` | Exit `0` |
+| 2 | OpenAI listing fields live once, in `extensions.com.openai.interface` of root `plugin.json`, because that extension replaces `.codex-plugin/plugin.json` and a second copy drifts unseen. | `mise exec -- uv run --frozen python scripts/check_managed_plugin.py ROOT --json` from the SDK checkout | No `duplicate_listing_manifest` finding |
+| 3 | Root `plugin.json` has `author.name`, `author.email` and `author.url` from Jamie's profile. Its `extensions.com.openai.interface` has `developerName`, `websiteURL` and the category recorded in the task brief before the check. Do not take the expected category from the manifest being checked. | `check-developer-metadata ROOT --format openai-plugin` with the [developer metadata profile](../reference/templates.md#jamies-developer-metadata-profile) and recorded category | Exit `0` |
+| 4 | Every bundled skill carries `metadata` author, email, URL and its own recorded category. | `check-developer-metadata SKILL_DIR --format skill --author AUTHOR --email EMAIL --url URL --category CATEGORY` with the [developer metadata profile](../reference/templates.md#jamies-developer-metadata-profile) and that skill's recorded category, once per skill | Exit `0` for every skill |
+| 5 | Approved artwork exists. `logo` and `composerIcon` resolve to packaged files that decode. | `check-plugin-presentation ROOT --source-revision SHA --request REQUEST --json --robot`. Raster files need the SDK `images` extra. Record independent visual and rights approval using the [plugin icon acceptance](#plugin-icon-acceptance) steps. | Exit `0` and a recorded approval |
+| 6 | Every child skill and the presentation pass together on unchanged source. | `check-plugin-quality ROOT --request REQUEST --assessments ASSESSMENTS --presentation-request PRESENTATION --json --robot` | Exit `0` |
+| 7 | Every skill has a progressive-disclosure record and an independent design review. | The pinned Codestyle verifier for `jamie-skill-disclosure-v1`, as described in the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) | A current pass for every skill |
+| 8 | The delivered payload holds runtime guidance, scripts, assets, selected host metadata and required notices. Maintenance files such as `tests/`, `AGENTS.md`, `CODESTYLE.md`, `CONTRIBUTING.md` and Codestyle policy files stay in the source repository, because users load what ships. | `mise exec -- uv run --frozen python scripts/check_managed_plugin.py ROOT --json` from the SDK checkout finds known maintenance names at any depth, except `.git`, which a source checkout is expected to have. Then map every other shipped file to its source and run the [archive closure checks](../reference/validation-details.md#candidate-and-archive-closure-checks). | No `maintenance_file_in_payload` finding, or a recorded contract reason; every other file mapped |
+| 9 | A licence ships, and it permits the intended distribution route. | `mise exec -- uv run --frozen python scripts/check_managed_plugin.py ROOT --json` from the SDK checkout finds a missing or empty licence. Decide whether the licence permits the route under [SOP-04](review-risks.md). | No `licence_missing` finding and a recorded decision for the named route |
+| 10 | Each skill has the same invocation route in both hosts, because a mismatch lets one host fire a skill the other keeps manual. Codex allows implicit invocation unless `agents/openai.yaml` sets `policy.allow_implicit_invocation: false`. Portable `SKILL.md` cannot carry Claude's `disable-model-invocation`: row 1 blocks it as unsupported frontmatter. So a managed skill is currently implicit in both hosts, and an explicit-only skill is Blocked until the SDK supports a host invocation setting; record that blocker rather than dropping the choice. | `mise exec -- uv run --frozen python scripts/check_managed_plugin.py ROOT --json` from the SDK checkout | No `invocation_settings_disagree`, `invocation_settings_invalid` or `skill_frontmatter_invalid` finding |
+
+Rows 2, 8, 9 and 10 use a repository script, not an installed `skills-sdk` command; run it from an SDK checkout. Read the finding codes in its `--json` output: exit `2` means at least one finding for any of its rows, so the exit code alone does not say which row failed. It reports an unreadable root `plugin.json` as a row 1 finding and keeps its other findings. The script covers only the mechanical part of rows 8 and 9. Record who made the remaining judgement, when, and against which candidate.
+
+The SDK test `tests/test_managed_plugin_checklist.py` runs rows 1 to 4 and 8 to 10 against the [managed plugin template](../reference/templates.md#managed-plugin-template) and a known-bad plugin. Run it whenever this checklist or the commands it names change. A passing test shows the checklist still catches those defects; it does not check your candidate.
+
+**Status.** Give the candidate one of three statuses:
+
+* **Draft:** at least one row is not run. A drafting or authoring handoff may finish here. List the rows not run.
+* **Blocked:** every row has run and at least one failed, blocked or is stale. Name each blocking row and its diagnostic.
+* **Ready for staging:** every row passed on the same candidate. Continue with [SOP-07](../evaluate/stage-release.md).
+
+A missing, failed, blocked or stale row prevents **Ready for staging**. Do not describe a draft or blocked candidate as releasable, even when its tests pass. **Ready for staging** is not release approval. The managed release gates, security review and Jamie's release decision still apply.
+
 ## Procedure <a href="#procedure" id="procedure"></a>
 
-1. **Identify applicable requirements.** Determine package type, intended operation and host/version. Name the selected conformance profile and distinguish mandatory requirements from advisory heuristics using the existing contract register. **Result:** a scoped checklist; unknown contracts leave only the corresponding claim blocked.
-2. **Inspect files statically.** Check names, frontmatter, manifests, required references, dependency declarations and nested paths against that contract. Separate required bundled resources, external prerequisites and optional guidance. Inspect archive members and link destinations for escape or unexpected origins. For plugins, complete the [plugin icon acceptance check](check-package.md#plugin-icon-acceptance) below. **Result:** located structure findings without executing subject code.
-3. **Assess the checker.** Verify its owner, version, inputs, coverage and side effects. Inspect which field types, paths and dependencies it actually checks. An allowed-key check does not establish value-type conformance; reference-text parsing does not establish dependency closure. Distinguish an independently trusted structural checker from candidate-controlled code. **Result:** an authorised safe check or an explicit execution blocker.
-4. **Run only permitted checks.** In the verified environment, record the exact command or action, time, exit/result and candidate binding, including the selected profile and relevant check inputs. Complete the applicable developer metadata check below alongside structural validation. **Result:** actual outcomes limited to the checker contract; per-skill passes do not establish whole-plugin acceptance.
-5. **Check delivery only when authorised.** Inspect the selected body and all required guidance actually delivered to the target host. Separate initial catalogue visibility, explicit invocation and later context/delegation delivery. **Result:** bounded delivery evidence; if the check cannot proceed, record its actual not-run or blocked status and the specific missing prerequisite.
-6. **Review meaning separately.** Compare the candidate with source constraints and intended output, including consistency between descriptions, UI metadata, instructions, references and current operator guidance. Verify claimed authorship, adaptation and revision-specific review against the actual source and evidence; populated credit fields do not establish truth. Preserve material exceptions, source scope and meaningful code boundaries in summaries and captured examples. **Result:** semantic findings are not hidden behind a structural pass or confused with observed runtime behaviour.
+Each result below proves only what [What a check proves](../start/concepts.md#what-a-check-proves) says. Run a validator, script or hook only inside the [safe-execution boundary](../reference/status-evidence.md#safe-execution-boundary).
+
+1. **Identify the requirements that apply.** Name the package type, the operation, the host and its version, and the conformance profile. Mark each requirement mandatory or advisory using the [contract register](../reference/contracts-gates.md), because only mandatory requirements block. **Result:** a list where every requirement is marked mandatory or advisory; an unknown contract appears as blocked for the claims that depend on it.
+2. **Inspect the files without running them.** Check names, frontmatter, manifests, references, dependency declarations and nested paths against the contract. Sort resources into bundled, external prerequisite and optional. Check archive members and link targets for paths that leave the package root. For plugins, run the [plugin icon acceptance check](#plugin-icon-acceptance). Reading first keeps candidate code from running before you know it is safe. **Result:** every finding names a file and a field, and no candidate code has run.
+3. **Check the checker.** Record its owner, version, inputs, what it covers, its side effects and whether the candidate controls it. A checker proves only what it inspects: an allowed-keys check says nothing about value types, and a reference parser says nothing about dependency closure. **Result:** the checker is recorded as safe to run, or the run is recorded as blocked with its reason.
+4. **Run the permitted checks.** In the verified environment, record each command, its time, exit code, candidate revision, profile and inputs. Run the [developer metadata check](#check-developer-metadata-for-jamie-owned-packages) alongside structural validation. **Result:** every check has a recorded command, exit code and candidate revision. One skill's pass covers only that skill.
+5. **Check delivery when the task authorises it.** Inspect what the target host actually delivered, recording catalogue visibility, explicit invocation and later context loading separately, because a skill can appear in one stage and be missing in the next. **Result:** delivery is recorded for each stage, or recorded as not run with the missing prerequisite named.
+6. **Review meaning separately.** Compare the candidate with its sources and intended output. Descriptions, UI metadata, instructions, references and operator guidance must agree, and claimed authorship must match the source and evidence. A structural pass cannot catch a wrong instruction. **Result:** semantic findings recorded apart from structural results, each with its location.
 
 When instructions come from several sources, compare the authorised, observable combination of entry point, selected references, project guidance, tool descriptions and injected reminders. Check for conflicting directions, misleading tool contracts and missing conditions. Record unavailable layers. A source inventory alone cannot establish what the host delivered. Use the [runtime checks](../reference/release-runtime-details.md#trace-a-runtime-decision) for claims about execution.
 
+## Blocking findings <a href="#blocking-findings" id="blocking-findings"></a>
+
+For a Jamie-owned, SDK-managed plugin, each of these blocks acceptance on sight. Record it with its location and stop the dependent claim:
+
+1. `validate-plugin` does not exit `0` on the candidate.
+2. Required developer metadata is missing or does not match the recorded profile and category.
+3. The icon is missing, unapproved, or its manifest reference does not resolve to a packaged file.
+4. A path in the package or archive leaves the package root.
+5. A check is recorded as passed without its command, exit code and candidate revision.
+6. Evidence from another revision is counted for this candidate.
+
+Every checklist row must still pass before Ready for staging. Beyond the checklist rows and these conditions, a finding is weighed, not an automatic block.
+
+## Not a finding <a href="#not-a-finding" id="not-a-finding"></a>
+
+Check each finding against this list before you record it. A false finding teaches authors to ignore real ones.
+
+* A third-party plugin without SDK-style artwork. Preserve its upstream branding instead.
+* A skill whose headings or body shape differ from another skill's. The SDK has no universal body template.
+* Length alone. Report a concrete disclosure problem instead, under the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill).
+* A portable-only manifest with no category. That format has no category field.
+* A field the selected contract does not require.
+* A host-provided tool that is not bundled.
+* An advisory warning. Record it as advisory; it does not block.
+
 ## Plugin icon acceptance <a href="#plugin-icon-acceptance" id="plugin-icon-acceptance"></a>
 
-Apply this project standard to every new or updated plugin. Standalone skills do not need a separate plugin icon. If an app or host owns the artwork, preserve it, record the owner and supporting contract, and assess the visible result. Mark only the fields outside your control as not applicable.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7fdf0859abdce36323f42372d94ce55785881a3f0f5bba28d89cbfbd1f3fd967 -->
+
+Require an approved icon under this project standard only for Jamie-owned, SDK-managed plugins. Standalone skills do not need a separate plugin icon.
+
+For third-party plugins, preserve upstream artwork and its licence. An absent icon alone does not fail this project check. Apply any independent icon requirement of the selected destination separately.
+
+If an app or host owns the artwork, preserve it, record the owner and supporting contract, and assess the visible result. Mark only the fields outside your control as not applicable.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 1. **Recognise the task.** Choose a symbol that conveys the plugin’s purpose without a label. Place it beside related plugins. Keep the family’s shapes, spacing and visual weight consistent while making each silhouette distinct. Colour alone must not distinguish two plugins.
 2. **Check small sizes.** Preview the final asset at 20 and 32 pixels on light and dark backgrounds, plus the actual host size and mask where known. Check that the symbol remains recognisable, its edges stay clear of the crop and foreground details contrast with the background. Reject clipped, blurred or indistinguishable marks. These preview sizes are local review targets.
@@ -54,20 +142,9 @@ Use the [retained example](../reference/validation-details.md#dated-example-hemi
 
 For Jamie-authored skills and Jamie-owned plugins using this profile, apply the [per-skill disclosure check](../reference/validation-details.md#check-progressive-disclosure-for-each-skill) to the final candidate and complete included-skill inventory. Run only the mechanical checks and reviews authorised for this assessment. Route behavioural probes to the applicable authorised evaluation/task-verification stage; this structural/delivery SOP does not itself grant execution authority. Keep mechanical results, independent review and task evidence distinct from package-schema validation. Missing, failed or stale evidence required for full adoption or release prevents that acceptance, even if every file and link exists. A bounded structural-review handoff may complete with the downstream probes recorded as not run. The consuming full-acceptance wrapper or admission route must preserve unresolved required outcomes; its invocation needs evidence.
 
-### Dated example: StageShow rehearsal result propagation
+### Dated example: StageShow rehearsal result propagation <a href="#dated-example-stageshow-rehearsal-result-propagation" id="dated-example-stageshow-rehearsal-result-propagation"></a>
 
-Static inspection on 2 November 2026 found that StageShow's `film.mjs` can set a failed `--gate` exit status and then overwrite it with the general report's status. When `--gate` is used without `--strict`, capture coverage is complete, no recorded errors remain, and a gate-listed finding is present, the general result returns zero. The console can therefore report a rehearsal failure while the process succeeds. Conversely, no gate-listed findings can produce a rehearsal-pass message even when incomplete coverage makes the general result inconclusive. The written JSON contains the general report, without a separate gate decision. These are source-derived findings, not executed failures; exact sources are in the [dated record](../reference/governance.md#2-november-stageshow-review-and-amendment).
-
-For an authorised repair, select controls that compare the message, structured result, exit status and consuming decision:
-
-| Control              | Required distinction under the selected contract                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Known-invalid        | A prohibited gate finding remains a failure through final reporting.                                          |
-| Legitimate neighbour | Complete acceptable output passes; a permitted advisory alone does not silently become a mandatory rejection. |
-| Incomplete           | Missing or inadequate capture remains inconclusive or blocked for the dependent claim, never a clean pass.    |
-| Corrected input      | The repaired candidate passes the affected check while retaining the original failure and its identity.       |
-
-These proposed controls apply the existing checker rules. They neither certify StageShow nor add a universal visual gate; a stricter flag is not proof that the original gate semantics were repaired.
+Use the [retained example](../reference/validation-details.md#dated-example-stageshow-rehearsal-result-propagation) when a checker can report one result in its message and another in its exit status.
 
 ## Candidate and archive closure checks <a href="#candidate-and-archive-closure-checks" id="candidate-and-archive-closure-checks"></a>
 

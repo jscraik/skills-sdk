@@ -1,8 +1,27 @@
 # SOP-06: Run an authorised evaluation
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
+
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Check authority and prerequisites.** Authority and every prerequisite recorded as met, or the run recorded as blocked.
+2. **Verify bindings and settings.** Digests, model identity, configuration, tool versions and run time recorded for both sides.
+3. **Run the authorised local comparison.** Outputs, errors, costs and regressions recorded for every matched case.
+4. **Decide from declared criteria.** A decision against the declared rule, with raw judgements and every outcome kept.
+5. **Use the cloud branch only where required and authorised.** A cloud comparison from the frozen local baseline; a recorded reason it was not needed; or, when it is required but a prerequisite is unmet, such as authority or remaining budget, the comparison recorded as blocked with that reason.
+6. **Close with bounded claims.** A report giving denominators, variability, costs, regressions and omissions, bound to exact versions.
+
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* Both sides of the comparison have recorded digests and settings.
+* Rejected, inconclusive and unchanged outcomes appear in the report alongside the winners.
+* The report gives denominators and costs, not only a headline score.
 
 ## Purpose and scope
 
@@ -14,12 +33,12 @@ Have an approved comparison plan, frozen variants, calibrated judging evidence, 
 
 ## Procedure
 
-1. **Check authority and prerequisites.** Check scope, safety, capability, calibration and budget. Reuse valid authority; readiness labels and handoffs cannot expand it. Record dependent blockers and continue independent authorised work.
-2. **Verify bindings and settings.** Record candidate/baseline digests, model identity, configuration, tools, versions and time. Bind fixtures, criteria, required references and checker inputs. Include relevant staged, unstaged and untracked changes in the existing record; do not claim controls the adapter cannot apply.
-3. **Run the authorised local comparison.** Use the verified owning route with matched cases and same-model controls. Record outputs, errors, costs and regressions. Controlled/offline proof remains distinct from live lift.
-4. **Decide from declared criteria.** Preserve raw judgements and adjudications, including unchanged, rejected, inconclusive and not-selected outcomes. A low score does not automatically require rewriting.
-5. **Use the cloud branch only where required and authorised.** Take the qualifying frozen local selection as baseline with same-cloud-model controls. Preserve supported, origin-verified provider-managed exemptions. Comparing local and cloud scores does not measure skill lift.
-6. **Close with bounded claims.** Report denominators, variability, costs, regressions, omissions and plausible alternative explanations. Bind the selection or uncertainty to the exact versions.
+1. **Check authority and prerequisites.** Check scope, safety, capability, calibration and budget. Reuse valid authority; readiness labels and handoffs cannot expand it. Record dependent blockers and continue independent authorised work. **Result:** authority and every prerequisite recorded as met, or the run recorded as blocked.
+2. **Verify bindings and settings.** Record candidate/baseline digests, model identity, configuration, tools, versions and time. Bind fixtures, criteria, required references and checker inputs. Include relevant staged, unstaged and untracked changes in the existing record; do not claim controls the adapter cannot apply. **Result:** digests, model identity, configuration, tool versions and run time recorded for both sides.
+3. **Run the authorised local comparison.** Use the verified owning route with matched cases and same-model controls. Record outputs, errors, costs and regressions. Controlled/offline proof remains distinct from live lift. **Result:** outputs, errors, costs and regressions recorded for every matched case.
+4. **Decide from declared criteria.** Preserve raw judgements and adjudications, including unchanged, rejected, inconclusive and not-selected outcomes. A low score does not automatically require rewriting. **Result:** a decision against the declared rule, with raw judgements and every outcome kept.
+5. **Use the cloud branch only where required and authorised.** Take the qualifying frozen local selection as baseline with same-cloud-model controls. Preserve supported, origin-verified provider-managed exemptions. Comparing local and cloud scores does not measure skill lift. **Result:** a cloud comparison from the frozen local baseline; a recorded reason it was not needed; or, when it is required but a prerequisite is unmet, such as authority or remaining budget, the comparison recorded as blocked with that reason.
+6. **Close with bounded claims.** Report denominators, variability, costs, regressions, omissions and plausible alternative explanations. Bind the selection or uncertainty to the exact versions. **Result:** a report giving denominators, variability, costs, regressions and omissions, bound to exact versions.
 
 ## Record the planned measurement boundaries
 
@@ -53,4 +72,4 @@ Stop on scope mismatch, unexpected real data, unsafe behaviour or budget limits.
 
 [Principles and requirements](../reference/active-rules.md): R23/R25/R34/R37/R42/R47/R48/R49/R52. [SOP-05](prepare-evaluation.md); [SOP-07](stage-release.md).
 
-Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). Operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
+Use the [check record](../reference/templates.md) and [status/evidence legend](../reference/status-evidence.md). For a Jamie-owned, SDK-managed plugin and its skills, the [default roles](../reference/decision-authority.md#default-roles-for-jamie-owned-plugins) apply: the author does the work and keeps the evidence with the candidate, and Jamie approves. For other packages, operational doer, approving reviewer and evidence keeper remain **UNASSIGNED** unless an attributable task-specific decision supplies them. Documentation maintenance is separate: the [authority record](../reference/decision-authority.md) records Jnr as SOP maintainer, Codey, Skillify, Grumps and Red Team as reviewers, and Jamie's retained approval decisions. Reviewing does not confer implementation ownership or approval power.
