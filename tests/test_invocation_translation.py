@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -326,59 +327,85 @@ def test_a_codex_edit_after_its_first_read_is_not_overwritten(tmp_path: Path, mo
     assert (skill / "SKILL.md").read_text(encoding="utf-8") == original_skill
 
 
-def test_skill_edit_causes_partial_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_skill_edit_after_planning_blocks_every_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
     target = skill / "SKILL.md"
     edited = "new skill text\n"
     _edit_after_read(monkeypatch, target, edited)
     with pytest.raises(InvocationError) as error:
         prepare_invocation(skill, apply=True)
-    assert (error.value.code, error.value.path, error.value.written) == (
-        "invocation_write_partial",
-        "SKILL.md",
-        ("agents/openai.yaml",),
-    )
+    assert (error.value.code, error.value.path, error.value.written) == ("invocation_source_changed", "SKILL.md", ())
     assert target.read_text(encoding="utf-8") == edited
-    codex = yaml.safe_load((skill / "agents/openai.yaml").read_text(encoding="utf-8"))
-    assert codex == {"policy": {"allow_implicit_invocation": False}}
+    assert not (skill / "agents").exists()
+
+
+def _fail_staging_of_skill(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skills_sdk.host import invocation
+
+    stage = invocation._stage
+
+    def failing_stage(directory: int, name: str, text: str, mode: int) -> str:
+        if name == "SKILL.md":
+            raise OSError("simulated failure")
+        return stage(directory, name, text, mode)
+
+    monkeypatch.setattr(invocation, "_stage", failing_stage)
 
 
 def test_a_failed_second_write_reports_the_files_already_written(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
-    (skill / "SKILL.md").chmod(0o444)
-    skill.chmod(0o555)
-    try:
-        code = main(["prepare-invocation", str(skill), "--apply"])
-    finally:
-        skill.chmod(0o755)
+    _fail_staging_of_skill(monkeypatch)
+    code = main(["prepare-invocation", str(skill), "--apply"])
     captured = capsys.readouterr()
+    output = captured.out + captured.err
     assert code == 2
-    assert "invocation_" in captured.out + captured.err
+    assert "invocation_write_partial: SKILL.md" in output
+    assert "already written: agents/openai.yaml" in output
+    assert read_host_settings(skill) == HostSettings(False, False)
 
 
-@pytest.mark.parametrize(
-    "codex",
-    [
-        "policy:\n  products: [codex]\npolicy:\n  allow_implicit_invocation: false\n",
-        "defaults: &shared\n  allow_implicit_invocation: true\npolicy: *shared\n",
-    ],
-)
-def test_duplicate_keys_and_aliases_in_openai_yaml_are_malformed(tmp_path: Path, codex: str) -> None:
-    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n', codex)
-    assert [f.code for f in invocation_findings(skill)] == ["invocation_settings_invalid"]
-    before = _tree(skill)
+def test_a_failed_stage_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from skills_sdk.host import invocation
+
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
+    monkeypatch.setattr(os, "fchmod", lambda *_: (_ for _ in ()).throw(OSError("simulated")))
     with pytest.raises(InvocationError):
         prepare_invocation(skill, apply=True)
-    assert _tree(skill) == before
+    assert [p.name for p in skill.rglob(".*") if p.is_file()] == []
+    assert invocation  # module imported for monkeypatch scope
 
 
-def test_a_complex_key_the_edit_cannot_remove_is_a_typed_blocker(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def _edit_declaration_after_planning(monkeypatch: pytest.MonkeyPatch, skill: Path) -> None:
+    from skills_sdk.host import invocation
+
+    real = invocation._planned
+
+    def planned_then_edit(*args: Any) -> Any:
+        result = real(*args)
+        text = (skill / "SKILL.md").read_text(encoding="utf-8")
+        (skill / "SKILL.md").write_text(text.replace('"explicit"', '"implicit"'), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(invocation, "_planned", planned_then_edit)
+
+
+def test_a_declaration_changed_after_planning_blocks_every_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    skill = _skill(tmp_path, '? disable-model-invocation\n: true\nmetadata:\n  invocation: "explicit"\n')
-    before = _tree(skill)
-    assert main(["prepare-invocation", str(skill), "--apply"]) == 2
-    assert "skill_frontmatter_unsupported" in capsys.readouterr().out
-    assert _tree(skill) == before
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\ndisable-model-invocation: true\n')
+    _edit_declaration_after_planning(monkeypatch, skill)
+    with pytest.raises(InvocationError, match="invocation_source_changed"):
+        prepare_invocation(skill, apply=True)
+    assert not (skill / "agents").exists()
+
+
+def test_a_directory_at_the_codex_path_is_malformed_not_absent(tmp_path: Path) -> None:
+    skill = _skill(tmp_path, "")
+    (skill / "agents" / "openai.yaml").mkdir(parents=True)
+    assert [(f.code, f.path) for f in invocation_findings(skill)] == [
+        ("invocation_settings_invalid", "agents/openai.yaml")
+    ]

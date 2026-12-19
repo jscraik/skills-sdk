@@ -790,11 +790,13 @@ value (an absent field is `implicit` and prepares normally), an unreadable
 `SKILL.md` or `agents/openai.yaml`, a non-boolean `disable-model-invocation`, a
 frontmatter shape it cannot edit without changing other fields, a symbolic link
 or a wrong kind of file at a path it would write causes exit `2` with a located
-code before any write. If a file changes after planning, the command exits `2`
-without replacing that file. If `SKILL.md` changes after planning and
-`agents/openai.yaml` has already been written, the command reports
-`invocation_write_partial` and lists the file already written. Other failures
-after the first write are reported the same way. Duplicate keys and YAML aliases
+code before any write. If `SKILL.md` or a file it would replace changes after
+planning, the command exits `2` with `invocation_source_changed` before replacing it, and no file is
+written when the change is seen before the first write. If the change appears
+only after `agents/openai.yaml` was written, or any other write fails after the
+first file, the command reports `invocation_write_partial` and lists the files
+already written. A very small window between the final check and the replacement
+remains, because the operating system offers no conditional replace. Duplicate keys and YAML aliases
 in `agents/openai.yaml` are rejected as `invocation_settings_invalid`. `validate`
 and `build` never call this command.
 Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host

@@ -233,10 +233,16 @@ def _codex_text(document: dict[str, object], allowed: bool) -> str | None:
 
 def _current_codex_text(skill: Path) -> str | None:
     path = skill / CODEX_FILE
+    if not path.exists() and not path.is_symlink():
+        return None
     try:
-        return _raw(path) if path.is_file() else None
+        return _raw(path) if path.is_file() else _wrong_kind()
     except _READ_ERRORS as error:
         raise InvocationError("invocation_settings_invalid", CODEX_FILE) from error
+
+
+def _wrong_kind() -> str:
+    raise ValueError("settings path is not a regular file")
 
 
 type _Plan = dict[str, tuple[str | None, str]]
@@ -285,9 +291,15 @@ def _stage(directory: int, name: str, text: str, mode: int) -> str:
     """Write the new content to a fresh sibling file and return its name."""
     temporary = f".{name}.{uuid.uuid4().hex}"
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=directory)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(text.encode("utf-8"))
-        os.fchmod(handle.fileno(), mode)
+    staged = False
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+            os.fchmod(handle.fileno(), mode)
+        staged = True
+    finally:
+        if not staged:
+            os.unlink(temporary, dir_fd=directory)
     return temporary
 
 
@@ -326,30 +338,38 @@ def _publish_named(skill_fd: int, name: str, expected: str | None, text: str) ->
 def _write_error(error: OSError | InvocationError, name: str, written: list[str]) -> InvocationError:
     """Name the failing file and, when another file was already replaced, say so."""
     code = error.code if isinstance(error, InvocationError) else "invocation_write_failed"
-    return InvocationError("invocation_write_partial" if written else code, name, tuple(written))
+    path = SKILL_FILE if isinstance(error, InvocationError) and error.path == SKILL_FILE else name
+    return InvocationError("invocation_write_partial" if written else code, path, tuple(written))
 
 
-def _publish_all(skill_fd: int, planned: _Plan) -> None:
+def _recheck_declaration(skill_fd: int, snapshot: str) -> None:
+    """Refuse to write any host file when SKILL.md no longer matches the text the plan was computed from."""
+    if _read_at(skill_fd, SKILL_FILE) != snapshot.encode("utf-8"):
+        raise InvocationError("invocation_source_changed", SKILL_FILE)
+
+
+def _publish_all(skill_fd: int, planned: _Plan, snapshot: str) -> None:
     """Write the Codex file first, then SKILL.md, so a refusal on the first leaves SKILL.md untouched."""
     written: list[str] = []
     for name in (CODEX_FILE, SKILL_FILE):
         if name not in planned:
             continue
         try:
+            _recheck_declaration(skill_fd, snapshot)
             _publish_named(skill_fd, name, *planned[name])
         except (OSError, InvocationError) as error:
             raise _write_error(error, name, written) from error
         written.append(name)
 
 
-def _apply(skill: Path, planned: _Plan) -> None:
+def _apply(skill: Path, planned: _Plan, snapshot: str) -> None:
     """Open the skill directory once and publish every planned file through it."""
     try:
         skill_fd = os.open(skill, _DIRECTORY)
     except OSError as error:
         raise InvocationError("invocation_write_failed", SKILL_FILE) from error
     try:
-        _publish_all(skill_fd, planned)
+        _publish_all(skill_fd, planned, snapshot)
     finally:
         os.close(skill_fd)
 
@@ -367,5 +387,5 @@ def prepare_invocation(skill: Path, *, apply: bool = False) -> PreparationResult
     mode = _declared_mode(frontmatter)
     planned = _planned(skill, old, frontmatter, settings_for(mode))
     if apply:
-        _apply(skill, planned)
+        _apply(skill, planned, old)
     return PreparationResult(mode, tuple(sorted(planned)), apply)
