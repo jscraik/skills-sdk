@@ -369,14 +369,11 @@ def test_a_failed_second_write_reports_the_files_already_written(
 def test_a_failed_stage_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 
-    from skills_sdk.host import invocation
-
     skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
     monkeypatch.setattr(os, "fchmod", lambda *_: (_ for _ in ()).throw(OSError("simulated")))
     with pytest.raises(InvocationError):
         prepare_invocation(skill, apply=True)
     assert [p.name for p in skill.rglob(".*") if p.is_file()] == []
-    assert invocation  # module imported for monkeypatch scope
 
 
 def _edit_declaration_after_planning(monkeypatch: pytest.MonkeyPatch, skill: Path) -> None:
