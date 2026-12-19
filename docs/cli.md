@@ -23,8 +23,9 @@ after a local check.
 
 ## Command reference
 
-The CLI exposes these routes. Existing-copy maintenance is the only route
-below that permits a host/runtime write, and requires explicit `--apply`.
+The CLI exposes these routes. Existing-copy maintenance and
+`prepare-invocation` are the only routes below that permit a write to an
+existing file, and each requires explicit `--apply`.
 `normalize-plugin` is a separate create-only operation: it writes a new plugin
 candidate at the caller's destination and refuses to replace an existing path.
 Apart from those two documented write operations, the other routes are
@@ -34,7 +35,7 @@ update, external-intake, registry delivery, or host installation workflow:
 ```text
 inventory   intake   check-local   check-quality   validate   build   review-content   eval   package   project   verify
 tessl prepare   tessl verify
-compare-copy   maintain-entrypoint   validate-plugin   normalize-plugin   check-plugin-presentation   check-plugin-quality
+compare-copy   maintain-entrypoint   prepare-invocation   validate-plugin   normalize-plugin   check-plugin-presentation   check-plugin-quality
 check-developer-metadata
 ```
 
@@ -769,6 +770,29 @@ The explicit `compare-copy` and `maintain-entrypoint` routes are documented in
 [Runtime copy integration](runtime-copy-integration.md). Comparison is read-only.
 Entrypoint maintenance requires `--apply` for a digest-bound change to an
 existing host file; it is not the reserved `project` package-installation route.
+
+## Invocation preparation
+
+A skill declares how it is invoked once, as `metadata.invocation` in `SKILL.md`:
+`implicit` (the default when the field is absent) or `explicit`. Metadata values
+are strings. `skills-sdk prepare-invocation SKILL_ROOT` reports the files it
+would change and exits `0`; with `--apply` it writes the Claude setting
+(`disable-model-invocation: true` in `SKILL.md` frontmatter, absent for
+`implicit`) and the Codex setting (`policy.allow_implicit_invocation` in
+`agents/openai.yaml`). Other policy fields and the rest of `SKILL.md` are kept;
+YAML comments in `agents/openai.yaml` are not. It never creates
+`agents/openai.yaml` for an implicit skill that has none. An invalid field
+value (an absent field is `implicit` and prepares normally), an unreadable
+`SKILL.md` or `agents/openai.yaml`, a non-boolean `disable-model-invocation`, a
+frontmatter shape it cannot edit without changing other fields, a symbolic link
+or a wrong kind of file at a path it would write, exits `2` with a located code and writes nothing. A file that changed after
+planning is refused the same way, except that when `agents/openai.yaml` was already
+written the command exits `2` with `invocation_write_partial` and lists it. Any
+write failure after the first file is reported the same way. `agents/openai.yaml`
+with duplicate keys or YAML aliases is malformed. `validate` and `build` never call it.
+Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
+setting with the field. Agreement of the files is not evidence that Claude or
+Codex honours them.
 
 ## PR-sweep verification
 
