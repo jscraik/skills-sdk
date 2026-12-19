@@ -8,6 +8,7 @@ writes. The portable core knows nothing of either host's setting.
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import uuid
@@ -19,6 +20,7 @@ from typing import Final
 import yaml
 
 from skills_sdk.validation.skill_ir import read_frontmatter
+from skills_sdk.validation.yaml_cache import load_closed_yaml
 
 FIELD: Final = "invocation"
 MODES: Final = ("implicit", "explicit")
@@ -74,9 +76,9 @@ def settings_for(mode: str) -> HostSettings:
     return HostSettings(claude_disable_model_invocation=explicit, codex_allow_implicit_invocation=not explicit)
 
 
-def _frontmatter(skill: Path) -> dict[str, object]:
+def _frontmatter_of(text: str) -> dict[str, object]:
     try:
-        loaded, _, closed = read_frontmatter((skill / SKILL_FILE).read_text(encoding="utf-8"))
+        loaded, _, closed = read_frontmatter(text)
     except _READ_ERRORS as error:
         raise InvocationError("skill_frontmatter_invalid", SKILL_FILE) from error
     if not closed:
@@ -84,13 +86,17 @@ def _frontmatter(skill: Path) -> dict[str, object]:
     return loaded
 
 
-def declared_mode(skill: Path) -> str:
-    """Return the declared mode; a skill without the field is implicit."""
-    metadata = _frontmatter(skill).get("metadata", {})
+def _mode_of(text: str) -> str:
+    metadata = _frontmatter_of(text).get("metadata", {})
     mode = metadata.get(FIELD, "implicit") if isinstance(metadata, dict) else None
     if mode not in MODES:
         raise InvocationError("invocation_field_invalid", SKILL_FILE)
     return str(mode)
+
+
+def declared_mode(skill: Path) -> str:
+    """Return the declared mode; a skill without the field is implicit."""
+    return _mode_of(_read_skill(skill))
 
 
 def translate_invocation(skill: Path) -> HostSettings:
@@ -98,33 +104,34 @@ def translate_invocation(skill: Path) -> HostSettings:
     return settings_for(declared_mode(skill))
 
 
-def _claude_setting(skill: Path) -> bool:
-    value = _frontmatter(skill).get(CLAUDE_KEY, False)
+def _claude_of(text: str) -> bool:
+    value = _frontmatter_of(text).get(CLAUDE_KEY, False)
     if not isinstance(value, bool):
         raise InvocationError("invocation_claude_invalid", SKILL_FILE)
     return value
 
 
-def _load_codex(path: Path) -> object:
-    """Parse the settings file; an empty or comment-only file is the default mapping."""
+def _parse_codex(text: str | None) -> object:
     try:
-        text = path.read_text(encoding="utf-8")
-        return {} if yaml.compose(text, Loader=yaml.SafeLoader) is None else yaml.safe_load(text)
+        return {} if text is None or yaml.compose(text, Loader=yaml.SafeLoader) is None else load_closed_yaml(text)
     except _READ_ERRORS as error:
         raise InvocationError("invocation_settings_invalid", CODEX_FILE) from error
 
 
-def _codex_document(skill: Path) -> dict[str, object]:
-    """Return the settings mapping; any other root, or a policy that is not a mapping, is malformed."""
-    path = skill / CODEX_FILE
-    loaded = _load_codex(path) if path.is_file() else {}
+def _codex_document_of(text: str | None) -> dict[str, object]:
+    """Parse the settings text with the closed loader, so duplicate keys and aliases are malformed.
+
+    An absent, empty or comment-only file is the default mapping; any other root, or a policy that is not a
+    mapping, is malformed.
+    """
+    loaded = _parse_codex(text)
     if not isinstance(loaded, dict) or not isinstance(loaded.get("policy", {}), dict):
         raise InvocationError("invocation_settings_invalid", CODEX_FILE)
-    return loaded
+    return copy.deepcopy(loaded)
 
 
-def _codex_setting(skill: Path) -> bool:
-    policy = _codex_document(skill).get("policy", {})
+def _codex_of(text: str | None) -> bool:
+    policy = _codex_document_of(text).get("policy", {})
     allowed = policy.get(CODEX_KEY, True) if isinstance(policy, dict) else True
     if not isinstance(allowed, bool):
         raise InvocationError("invocation_settings_invalid", CODEX_FILE)
@@ -133,7 +140,7 @@ def _codex_setting(skill: Path) -> bool:
 
 def read_host_settings(skill: Path) -> HostSettings:
     """Return what the two host files say today; a missing setting is that host's default."""
-    return HostSettings(_claude_setting(skill), _codex_setting(skill))
+    return HostSettings(_claude_of(_read_skill(skill)), _codex_of(_current_codex_text(skill)))
 
 
 def _disagreements(expected: HostSettings, actual: HostSettings) -> list[InvocationFinding]:
@@ -155,7 +162,19 @@ def invocation_findings(skill: Path) -> list[InvocationFinding]:
 
 def _raw(path: Path) -> str:
     """Read without newline translation, so a CRLF file keeps its line endings."""
-    return path.read_bytes().decode("utf-8")
+    try:
+        return path.read_bytes().decode("utf-8")
+    except _READ_ERRORS as error:
+        raise InvocationError("skill_frontmatter_invalid", path.name) from error
+
+
+def _read_skill(skill: Path) -> str:
+    return _raw(skill / SKILL_FILE)
+
+
+def _current_codex_text(skill: Path) -> str | None:
+    path = skill / CODEX_FILE
+    return _raw(path) if path.is_file() else None
 
 
 def _frontmatter_span(lines: list[str]) -> int:
@@ -174,11 +193,12 @@ def _without_claude_entry(block: list[str]) -> list[str]:
     return kept
 
 
-def _claude_text(skill: Path, explicit: bool) -> str:
-    """Return SKILL.md with the Claude key first (explicit) or absent (implicit), leaving the rest as it was.
+def _claude_text(old: str, explicit: bool) -> str:
+    """Return SKILL.md text with the Claude key first (explicit) or absent (implicit), the rest as it was.
 
-    The key goes first so it never changes the trailing newline of a block scalar that ended the frontmatter."""
-    lines = _raw(skill / SKILL_FILE).splitlines(keepends=True)
+    The key goes first so it never changes the trailing newline of a block scalar that ended the frontmatter.
+    """
+    lines = old.splitlines(keepends=True)
     closing = _frontmatter_span(lines)
     kept = _without_claude_entry(lines[1:closing])
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
@@ -186,48 +206,43 @@ def _claude_text(skill: Path, explicit: bool) -> str:
     return "".join([lines[0], *added, *kept, *lines[closing:]])
 
 
-def _expected_frontmatter(skill: Path, explicit: bool) -> dict[str, object]:
-    others = {key: value for key, value in _frontmatter(skill).items() if key != CLAUDE_KEY}
+def _expected_frontmatter(old: str, explicit: bool) -> dict[str, object]:
+    others = {key: value for key, value in _frontmatter_of(old).items() if key != CLAUDE_KEY}
     return {**others, CLAUDE_KEY: True} if explicit else others
 
 
-def _verified(skill: Path, text: str, explicit: bool) -> None:
+def _verified(old: str, text: str, explicit: bool) -> None:
     """Refuse a frontmatter shape the edit cannot handle: only the Claude key may differ after the edit."""
-    after, _, closed = read_frontmatter(text)
-    if not closed or after != _expected_frontmatter(skill, explicit):
+    try:
+        after, _, closed = read_frontmatter(text)
+    except _READ_ERRORS as error:
+        raise InvocationError("skill_frontmatter_unsupported", SKILL_FILE) from error
+    if not closed or after != _expected_frontmatter(old, explicit):
         raise InvocationError("skill_frontmatter_unsupported", SKILL_FILE)
 
 
-def _codex_text(skill: Path, allowed: bool) -> str | None:
-    """Return agents/openai.yaml with the policy key set, other fields kept; None when nothing needs writing."""
-    document = _codex_document(skill)
-    policy = document.setdefault("policy", {})
-    if not isinstance(policy, dict):
-        raise InvocationError("invocation_settings_invalid", CODEX_FILE)
+def _codex_text(current: str | None, allowed: bool) -> str | None:
+    """Return the settings text with the policy key set, other fields kept; None when nothing needs writing."""
+    document = _codex_document_of(current)
+    existing = document.get("policy", {})
+    policy = dict(existing) if isinstance(existing, dict) else {}
     if allowed and policy.get(CODEX_KEY, True) is True:
         return None
-    policy[CODEX_KEY] = allowed
+    document["policy"] = {**policy, CODEX_KEY: allowed}
     return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
-
-
-def _current_codex_text(skill: Path) -> str | None:
-    path = skill / CODEX_FILE
-    return _raw(path) if path.is_file() else None
 
 
 type _Plan = dict[str, tuple[str | None, str]]
 
 
-def _planned(skill: Path, settings: HostSettings) -> _Plan:
-    """Compute every new file text with the text it was computed from, before any write."""
+def _planned(old: str, current: str | None, settings: HostSettings) -> _Plan:
+    """Compute every new file text from the one text read of each file, before any write."""
     planned: _Plan = {}
-    old = _raw(skill / SKILL_FILE)
-    claude = _claude_text(skill, settings.claude_disable_model_invocation)
-    _verified(skill, claude, settings.claude_disable_model_invocation)
+    claude = _claude_text(old, settings.claude_disable_model_invocation)
+    _verified(old, claude, settings.claude_disable_model_invocation)
     if claude != old:
         planned[SKILL_FILE] = (old, claude)
-    codex = _codex_text(skill, settings.codex_allow_implicit_invocation)
-    current = _current_codex_text(skill)
+    codex = _codex_text(current, settings.codex_allow_implicit_invocation)
     if codex is not None and codex != current:
         planned[CODEX_FILE] = (current, codex)
     return planned
@@ -336,9 +351,10 @@ def prepare_invocation(skill: Path, *, apply: bool = False) -> PreparationResult
     reported as `invocation_write_partial` with the files already written.
     """
     _refuse_unsafe_paths(skill)
-    settings = translate_invocation(skill)
-    read_host_settings(skill)
-    planned = _planned(skill, settings)
+    old, current = _read_skill(skill), _current_codex_text(skill)
+    mode = _mode_of(old)
+    _claude_of(old), _codex_of(current)
+    planned = _planned(old, current, settings_for(mode))
     if apply:
         _apply(skill, planned)
-    return PreparationResult(declared_mode(skill), tuple(sorted(planned)), apply)
+    return PreparationResult(mode, tuple(sorted(planned)), apply)

@@ -268,7 +268,7 @@ def test_a_file_changed_after_planning_is_not_overwritten(tmp_path: Path, monkey
     from skills_sdk.host import invocation
 
     skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n')
-    planned = invocation._planned(skill, settings_for("explicit"))
+    planned = invocation._planned((skill / "SKILL.md").read_text(encoding="utf-8"), None, settings_for("explicit"))
     edited = (skill / "SKILL.md").read_text(encoding="utf-8") + "edited meanwhile\n"
     (skill / "SKILL.md").write_text(edited, encoding="utf-8")
     monkeypatch.setattr(invocation, "_planned", lambda *_: planned)
@@ -292,3 +292,29 @@ def test_a_failed_second_write_reports_the_files_already_written(
     captured = capsys.readouterr()
     assert code == 2
     assert "invocation_" in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    "codex",
+    [
+        "policy:\n  products: [codex]\npolicy:\n  allow_implicit_invocation: false\n",
+        "defaults: &shared\n  allow_implicit_invocation: true\npolicy: *shared\n",
+    ],
+)
+def test_duplicate_keys_and_aliases_in_openai_yaml_are_malformed(tmp_path: Path, codex: str) -> None:
+    skill = _skill(tmp_path, 'metadata:\n  invocation: "explicit"\n', codex)
+    assert [f.code for f in invocation_findings(skill)] == ["invocation_settings_invalid"]
+    before = _tree(skill)
+    with pytest.raises(InvocationError):
+        prepare_invocation(skill, apply=True)
+    assert _tree(skill) == before
+
+
+def test_a_complex_key_the_edit_cannot_remove_is_a_typed_blocker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill = _skill(tmp_path, '? disable-model-invocation\n: true\nmetadata:\n  invocation: "explicit"\n')
+    before = _tree(skill)
+    assert main(["prepare-invocation", str(skill), "--apply"]) == 2
+    assert "skill_frontmatter_unsupported" in capsys.readouterr().out
+    assert _tree(skill) == before

@@ -785,10 +785,11 @@ YAML comments in `agents/openai.yaml` are not. It never creates
 value (an absent field is `implicit` and prepares normally), an unreadable
 `SKILL.md` or `agents/openai.yaml`, a non-boolean `disable-model-invocation`, a
 frontmatter shape it cannot edit without changing other fields, a symbolic link
-or a wrong kind of file at a path it would write, or a file that changed after it
-was planned, exits `2` with a located code and writes nothing. If a write fails
-after the first file, it exits `2` with `invocation_write_partial` and lists the
-files already written. `validate` and `build` never call it.
+or a wrong kind of file at a path it would write, exits `2` with a located code and writes nothing. A file that changed after
+planning is refused the same way, except that when `agents/openai.yaml` was already
+written the command exits `2` with `invocation_write_partial` and lists it. Any
+write failure after the first file is reported the same way. `agents/openai.yaml`
+with duplicate keys or YAML aliases is malformed. `validate` and `build` never call it.
 Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
 setting with the field. Agreement of the files is not evidence that Claude or
 Codex honours them.
