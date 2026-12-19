@@ -229,7 +229,7 @@ def test_unknown_and_forged_inputs_are_revalidated(form: str) -> None:
     elif form == "copy":
         value = good.model_copy(update={"release_ready": True})
     else:
-        value = PluginPresentationCheck.model_construct(**{**good.__dict__, "release_ready": True})
+        value = PluginPresentationCheck.model_construct(None, **{**good.__dict__, "release_ready": True})
     with pytest.raises((ValidationError, ValueError)):
         PluginPresentationCheck.model_validate(value)
 
@@ -326,7 +326,7 @@ def _validate_forged_candidate(good: PluginPresentationCopyApproval, raw: dict[s
     if form == "json":
         PluginPresentationCopyApproval.model_validate_json(json.dumps(raw))
         return
-    value = raw
+    value: object = raw
     if form == "copy":
         value = good.model_copy(update={"candidate": good.candidate.model_copy(update=raw["candidate"])})
     elif form == "construct":
@@ -340,9 +340,9 @@ def test_padded_finding_code_rejects_and_canonical_input_recovers(form: str) -> 
     raw = good.model_dump(mode="json")
     finding = {**raw["findings"][0], "code": " presentation_invalid "}
     if form == "copy":
-        entry = good.findings[0].model_copy(update=finding)
+        entry: object = good.findings[0].model_copy(update=finding)
     elif form == "construct":
-        entry = SkillPackageFinding.model_construct(**finding)
+        entry = SkillPackageFinding.model_construct(None, **finding)
     else:
         entry = finding
     with pytest.raises(ValidationError):

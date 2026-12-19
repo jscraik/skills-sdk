@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from skills_sdk.evaluation.live_selected_case import SelectedCaseJudgeInput
 from skills_sdk.evaluation.observed_calibration import (
@@ -35,8 +35,16 @@ class DimensionalJudgeInput:
 
 
 class DimensionalJudgeAdapter(Protocol):
-    identity: ProviderIdentityV2
-    parameters: ScorerJudgeParameters
+    if TYPE_CHECKING:
+
+        @property
+        def identity(self) -> ProviderIdentityV2: ...
+
+        @property
+        def parameters(self) -> ScorerJudgeParameters: ...
+    else:
+        identity: ProviderIdentityV2
+        parameters: ScorerJudgeParameters
 
     async def judge(self, inputs: DimensionalJudgeInput) -> object: ...
 
@@ -58,7 +66,7 @@ class _DimensionalCalibrationJudge:
     def parameters(self) -> ScorerJudgeParameters:
         return self.delegate.parameters
 
-    async def judge(self, inputs: SelectedCaseJudgeInput) -> object:
+    async def judge(self, inputs: SelectedCaseJudgeInput) -> CalibrationJudgeVerdict:
         rubric = MatchedComparisonRubric.model_validate(self.rubric)
         callback = self.delegate.judge
         if not callable(callback):

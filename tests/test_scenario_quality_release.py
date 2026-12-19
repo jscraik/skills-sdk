@@ -310,7 +310,7 @@ def _v2_receipt(policy: dict[str, int]) -> dict[str, Any]:
         status="blocked",
         scenario_count=0,
         effective_policy=ScenarioQualityAppliedPolicyV2.model_validate(policy),
-        findings=({"code": "missing_evals_yaml", "message": "No evaluation file."},),
+        findings=(ScenarioQualityFinding(code="missing_evals_yaml", message="No evaluation file."),),
     ).model_dump(mode="json")
 
 

@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import stat
 from datetime import UTC, datetime, timedelta, tzinfo
-from itertools import count
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import pytest
 import yaml
@@ -40,7 +39,7 @@ class _SerializerTrap(PluginPreExecutionSafetyEvidence):
 class _MappingTrap(dict[str, object]):
     """Reject any attempt to treat a dictionary subclass as canonical input."""
 
-    def items(self) -> object:
+    def items(self) -> Never:
         """Fail if the boundary iterates a noncanonical mapping."""
         raise AssertionError("mapping subclass hook must not run")
 
@@ -319,7 +318,7 @@ def test_top_level_copied_and_constructed_authority_is_revalidated(tmp_path: Pat
     evidence = _evidence(root)
     copied = evidence.model_copy(update={"promotion_authorized": True})
     constructed = PluginPreExecutionSafetyEvidence.model_construct(
-        **{**evidence.__dict__, "review_authenticity_verified": True}
+        None, **{**evidence.__dict__, "review_authenticity_verified": True}
     )
     for forged in (copied, constructed):
         with pytest.raises(ValidationError):
@@ -376,15 +375,31 @@ def test_source_is_reverified_after_static_screening(tmp_path: Path, monkeypatch
 
 
 def _change_before_confirmation(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original = service.verify_plugin_package_validation
-    calls = count(1)
+    original = service._screening_result
 
-    def verify(*args: Any, **kwargs: Any) -> object:
-        if next(calls) == 2:
-            (root / "shared.md").write_text("changed after scan\n", encoding="utf-8")
-        return original(*args, **kwargs)
+    def screen(*args: Any, **kwargs: Any) -> object:
+        result = original(*args, **kwargs)
+        (root / "shared.md").write_text("changed after scan\n", encoding="utf-8")
+        return result
 
-    monkeypatch.setattr(service, "verify_plugin_package_validation", verify)
+    monkeypatch.setattr(service, "_screening_result", screen)
+
+
+def test_screening_reuses_confirmed_bytes_only_within_one_call(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from skills_sdk.validation import plugin_capture
+
+    root = _plugin(tmp_path)
+    validation = validate_plugin_package(root, source_revision=REVISION)
+    capture = plugin_capture._capture_plugin_descriptor
+    with patch.object(plugin_capture, "_capture_plugin_descriptor", wraps=capture) as observed:
+        assert isinstance(screen_plugin_security(root, validation), SecurityScreeningResult)
+        assert observed.call_count == 4
+        (root / "shared.md").write_text("changed between scans\n", encoding="utf-8")
+        blocked = screen_plugin_security(root, validation)
+        assert not isinstance(blocked, SecurityScreeningResult) and blocked.code == "plugin_security_source_changed"
+        assert observed.call_count == 6
 
 
 def test_symlink_source_blocks_without_reading_target_and_recovers(tmp_path: Path) -> None:
@@ -412,10 +427,18 @@ def test_finding_paths_must_belong_to_complete_capture(tmp_path: Path) -> None:
         PluginPreExecutionSafetyEvidence.model_validate(payload)
 
 
+class _FixtureTimezone(tzinfo):
+    def tzname(self, value: datetime | None) -> str:
+        raise AssertionError("timezone callback must not execute")
+
+    def dst(self, value: datetime | None) -> timedelta:
+        raise AssertionError("timezone callback must not execute")
+
+
 def test_caller_timezone_is_rejected_without_invoking_its_hook(tmp_path: Path) -> None:
     calls: list[str] = []
 
-    class CallerTimezone(tzinfo):
+    class CallerTimezone(_FixtureTimezone):
         def utcoffset(self, value: datetime | None) -> timedelta:
             calls.append("timezone")
             return timedelta(0)
@@ -433,7 +456,7 @@ def test_matched_ingress_also_rejects_callback_timezone_without_invocation() -> 
     """The sibling new matched boundary must not serialize a caller timezone."""
     from skills_sdk.models.matched_ingress import _canonical_matched_input
 
-    class CallerTimezone(tzinfo):
+    class CallerTimezone(_FixtureTimezone):
         def utcoffset(self, value: datetime | None) -> timedelta:
             raise AssertionError("timezone callback must not execute")
 

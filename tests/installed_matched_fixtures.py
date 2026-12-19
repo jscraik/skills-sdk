@@ -6,11 +6,17 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from installed_matched_cli import run_cli
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 
-from skills_sdk import evaluation
+from skills_sdk import evaluation, models
 from skills_sdk.providers.codex_profiles import CodexProfileSource, describe_codex_profile
+
+if TYPE_CHECKING:
+    from matched_execution_fixtures import MatchedFixture
+
 
 PROFILE_CASES = (
     ("profile-local", "matched-local", "matched-execution.v1"),
@@ -122,7 +128,7 @@ def _profile_numeric_payload(directory: Path) -> dict[str, object]:
     }
 
 
-def _configured_profile_plan() -> object:
+def _configured_profile_plan() -> models.MatchedComparisonPlan:
     """Load the configured plan only in the fixture-producing environment."""
     from test_codex_profile_binding import _profile_plan
     from test_codex_profile_invocation import _CONFIGURED
@@ -130,16 +136,17 @@ def _configured_profile_plan() -> object:
     return _profile_plan(_CONFIGURED)
 
 
-def _profile_local_receipt(local: dict[str, object]) -> object:
+def _profile_local_receipt(local: dict[str, object]) -> models.MatchedExecutionReceipt:
     """Execute the profile-bound local handoff with supplied offline capability."""
     from skills_sdk.cli.matched_offline import _batch
     from skills_sdk.cli.matched_profiles import _profile_batch
 
+    baseline, candidate = _fixture_list(local["calibrations"])
     return asyncio.run(
         evaluation.execute_matched_lane(
             local["plan"],
             "local",
-            tuple(local["calibrations"]),
+            (baseline, candidate),
             _profile_batch(_batch(local["executions"]), local["plan"], local["profiles"]),
         )
     )
@@ -167,7 +174,9 @@ def _prepare_profile_cloud(root: Path, local: dict[str, object]) -> None:
     _write_payload(root, "profile-cloud", _profile_cloud_payload(directory, source, receipt))
 
 
-def _profile_cloud_payload(directory: Path, source: CodexProfileSource, local: object) -> dict[str, object]:
+def _profile_cloud_payload(
+    directory: Path, source: CodexProfileSource, local: models.MatchedExecutionReceipt
+) -> dict[str, object]:
     """Bind the supplied cloud workflow to captured profile and local evidence."""
     from test_matched_offline_cli import _pairs
     from test_matched_profile_cli_inputs import _profiles
@@ -182,7 +191,7 @@ def _profile_cloud_payload(directory: Path, source: CodexProfileSource, local: o
     }
 
 
-def _profile_cloud_executions(directory: Path, source: CodexProfileSource) -> tuple[object, ...]:
+def _profile_cloud_executions(directory: Path, source: CodexProfileSource) -> MatchedFixture:
     """Build supplied cloud executions for the configured profile."""
     from test_matched_execution import _matched
 
@@ -193,7 +202,7 @@ def _profile_cloud_executions(directory: Path, source: CodexProfileSource) -> tu
     )
 
 
-def _ready_handoff(handoff: object) -> dict[str, object]:
+def _ready_handoff(handoff: models.MatchedCloudHandoff) -> dict[str, object]:
     """Require a ready handoff before emitting cloud inputs."""
     assert handoff.status == "ready"
     return handoff.model_dump(mode="json")
@@ -225,15 +234,19 @@ def _malformed_profile(payload: dict[str, object]) -> dict[str, object]:
 
 def _check_profile_recovery(command: str, payload: dict[str, object], accepted: dict[str, object]) -> None:
     """Check recovered profile execution remains bound to its plan and lane."""
-    execution = accepted.get("execution") or accepted
+    execution = _fixture_mapping(accepted.get("execution") or accepted)
     assert execution["external_authenticity_verified"] is False
     if command == "matched-local":
         assert accepted["plan"] == payload["plan"]
         assert accepted["provider_invocation_count"] == 40
-        assert len(accepted["plan"]["case_bindings"]) == 10
+        assert len(_fixture_list(_fixture_mapping(accepted["plan"])["case_bindings"])) == 10
     if command == "matched-cloud":
-        assert (
-            execution["plan"]["plugin_scope"]["baseline"]
-            == payload["handoff"]["cloud_plan"]["plugin_scope"]["baseline"]
+        assert _profile_baseline(execution["plan"]) == _profile_baseline(
+            _fixture_mapping(payload["handoff"])["cloud_plan"]
         )
         assert execution["lane"] == "cloud" and execution["provider_invocation_count"] == 40
+
+
+def _profile_baseline(plan: object) -> object:
+    scope = _fixture_mapping(_fixture_mapping(plan)["plugin_scope"])
+    return scope["baseline"]

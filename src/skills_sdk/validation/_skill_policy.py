@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 import yaml
 
@@ -78,7 +79,7 @@ def _reject_json_constant(value: str) -> None:
 def _yaml_within_work_budget(text: str) -> bool:
     """Stop incremental syntax parsing before excessive depth or event work."""
     depth = 0
-    events = yaml.parse(text, Loader=yaml.SafeLoader)
+    events = cast(Generator[yaml.events.Event, None, None], yaml.parse(text, Loader=yaml.SafeLoader))
     try:
         for count, event in enumerate(events, start=1):
             depth += _yaml_depth_change(event)

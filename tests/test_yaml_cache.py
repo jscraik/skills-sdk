@@ -15,7 +15,7 @@ def _observe(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     original = yaml.load
 
-    def counted(text: str, Loader: object) -> object:
+    def counted(text: str, Loader: type[yaml.SafeLoader]) -> object:
         calls.append(text)
         return original(text, Loader=Loader)
 
@@ -27,6 +27,7 @@ def test_exact_text_reuse_returns_independent_values(monkeypatch: pytest.MonkeyP
     calls = _observe(monkeypatch)
     with yaml_parse_scope():
         first = load_closed_yaml("a: [one]")
+        assert isinstance(first, dict) and isinstance(first["a"], list)
         first["a"].append("changed")
         assert load_closed_yaml("a: [one]") == {"a": ["one"]}
         assert load_closed_yaml("a: [two]") == {"a": ["two"]}
@@ -64,7 +65,7 @@ def test_entry_and_byte_limits_evict_and_oversized_input_bypasses(monkeypatch: p
     monkeypatch.setattr(cache_module, "_MAX_ENTRIES", 2)
     monkeypatch.setattr(cache_module, "_MAX_RETAINED_BYTES", 4096)
     with yaml_parse_scope():
-        cache = cache_module._CURRENT.get()
+        cache = _require_retained_cache()
         for text in ("a: 1", "a: 2", "a: 3", "a: 1"):
             load_closed_yaml(text)
         assert len(calls) == 4
@@ -72,6 +73,12 @@ def test_entry_and_byte_limits_evict_and_oversized_input_bypasses(monkeypatch: p
         _assert_excluded_from_cache(cache)
         assert len(calls) == 8
     _assert_released(cache)
+
+
+def _require_retained_cache() -> cache_module._YamlCache:
+    cache = cache_module._CURRENT.get()
+    assert cache is not None
+    return cache
 
 
 def _assert_excluded_from_cache(cache: cache_module._YamlCache) -> None:
@@ -90,10 +97,10 @@ def _assert_released(cache: cache_module._YamlCache) -> None:
 def test_nested_scope_and_exception_restore_and_clear(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _observe(monkeypatch)
     with yaml_parse_scope():
-        outer = cache_module._CURRENT.get()
+        outer = _require_retained_cache()
         load_closed_yaml("a: 1")
         with pytest.raises(RuntimeError), yaml_parse_scope():
-            inner = cache_module._CURRENT.get()
+            inner = _require_retained_cache()
             load_closed_yaml("a: 1")
             raise RuntimeError("stop")
         assert not inner.active and not inner.entries
@@ -107,7 +114,7 @@ def test_nested_scope_and_exception_restore_and_clear(monkeypatch: pytest.Monkey
 def test_optional_reuse_keeps_owner_cache_until_outer_exit(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _observe(monkeypatch)
     with yaml_parse_scope():
-        outer = cache_module._CURRENT.get()
+        outer = _require_retained_cache()
         load_closed_yaml("a: 1")
         with pytest.raises(RuntimeError), yaml_parse_scope(reuse_current=True):
             assert cache_module._CURRENT.get() is outer
@@ -144,7 +151,7 @@ def test_byte_budget_evicts_before_entry_limit(monkeypatch: pytest.MonkeyPatch) 
     with yaml_parse_scope():
         for text in ("a: 1", "a: 2", "a: 1"):
             load_closed_yaml(text)
-        cache = cache_module._CURRENT.get()
+        cache = _require_retained_cache()
         assert len(cache.entries) == 1 and cache.retained_bytes <= 2048
     assert len(calls) == 3
 
@@ -160,7 +167,7 @@ async def _load_after_scope_exits() -> None:
 
     async def child() -> None:
         await released.wait()
-        inherited = cache_module._CURRENT.get()
+        inherited = _require_retained_cache()
         assert not inherited.active and inherited.owner is None and not inherited.entries
         load_closed_yaml("a: 1")
         load_closed_yaml("a: 1")
@@ -177,7 +184,7 @@ def test_timestamps_bypass_retention_of_unaccounted_timezone_objects(monkeypatch
     text = "a: [" + ",".join("2026-01-01T00:00:00+01:00" for _ in range(1000)) + "]"
     with yaml_parse_scope():
         assert load_closed_yaml(text) == load_closed_yaml(text)
-        cache = cache_module._CURRENT.get()
+        cache = _require_retained_cache()
         assert not cache.entries and cache.retained_bytes == 0
     assert len(calls) == 2
 
@@ -224,7 +231,7 @@ async def _cancelled_task_scope() -> cache_module._YamlCache:
 
 async def _seed_retained_scope(retained: list[cache_module._YamlCache], started: asyncio.Event) -> None:
     with yaml_parse_scope():
-        cache = cache_module._CURRENT.get()
+        cache = _require_retained_cache()
         assert cache is not None
         retained.append(cache)
         load_closed_yaml("a: 1")

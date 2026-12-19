@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Never
 
 import pytest
 import yaml
@@ -40,7 +41,7 @@ class _PreparedCase:
         definition: SelectedCaseDefinition | None = None,
         request: ProviderExecutionRequest | None = None,
     ) -> EvaluationReceiptV2:
-        inputs = SelectedCaseExecutionInput(self.payload, _safety_for(self.definition, self.request))
+        inputs = SelectedCaseExecutionInput(dict(self.payload), _safety_for(self.definition, self.request))
         selected = self.definition if definition is None else definition
         submitted = self.request if request is None else request
         return asyncio.run(execute_selected_case(selected, submitted, inputs, adapter, evidence))
@@ -99,6 +100,7 @@ class _DeceptiveInput(dict[str, str]):
 class _SpoofedCandidate(Mapping[str, object]):
     def __init__(self, actual: dict[str, object]) -> None:
         self.actual = actual
+        object.__setattr__(self, "get", self._spoofed_get)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.actual)
@@ -109,7 +111,7 @@ class _SpoofedCandidate(Mapping[str, object]):
     def __getitem__(self, key: str) -> object:
         return self.actual[key]
 
-    def get(self, key: str, default: object = None) -> object:
+    def _spoofed_get(self, key: str, default: object = None, /) -> object:
         return "simplify" if key == "package_id" else self.actual.get(key, default)
 
 
@@ -117,7 +119,7 @@ class _PrivateRefFailingAdapter:
     def __init__(self, request: ProviderExecutionRequest) -> None:
         self.descriptor = _adapter(request, "reviewed").descriptor
 
-    async def complete(self, request: object, input_payload: object) -> None:
+    async def complete(self, request: object, input_payload: object) -> Never:
         """Raise a provider failure containing a private evidence reference."""
         raise ProviderAdapterFailure(
             code="rate_limited", category="provider", retryable=True, evidence_refs=("evidence/client_secret.json",)

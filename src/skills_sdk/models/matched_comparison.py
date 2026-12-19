@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import ClassVar, Literal, TypedDict
+from typing import Annotated, ClassVar, Literal, TypedDict
 
 from pydantic import Field, field_validator, model_validator
 
@@ -12,15 +12,20 @@ from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.evaluation import ScorerProfile
 from skills_sdk.models.evaluation_v2 import ScenarioSetV2
-from skills_sdk.models.inventory import NonEmptyText, PortablePath, Sha256
+from skills_sdk.models.inventory import NonEmptyText, PortablePath, Sha256, _literal_field, _model_field
 from skills_sdk.models.matched_ingress import _MatchedContractModel
 from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope, MatchedPluginScope
 from skills_sdk.models.matched_policy import MatchedRunBudget, MatchedSelectionPolicy
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.provider import ProviderIdentityV2
 from skills_sdk.models.safety import PackageSafetyBlocker, _public_text_is_redaction_safe
-from skills_sdk.models.scorer_quality import ScorerJudgeParameters
+from skills_sdk.models.scorer_quality import ScorerJudgeParameters, _JudgeParameters
 from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
+
+_ComparisonVersions = Literal["matched-comparison-plan/v1", "native-matched-comparison-plan/v1"]
+_ComparisonV1 = Annotated[_ComparisonVersions, _literal_field("matched-comparison-plan/v1")]
+_PairVersions = Literal["matched-pair-assessment/v1", "native-matched-pair-assessment/v1"]
+_PairV1 = Annotated[_PairVersions, _literal_field("matched-pair-assessment/v1")]
 
 
 class _MatchedPublicModel(_MatchedContractModel):
@@ -87,7 +92,7 @@ class MatchedLaneSpec(_MatchedContractModel):
     generator_mode: Literal["complete", "stream"]
     generator_parameters: ScorerJudgeParameters
     judge: ProviderIdentityV2
-    judge_parameters: ScorerJudgeParameters
+    judge_parameters: Annotated[_JudgeParameters, _model_field(ScorerJudgeParameters)]
     baseline_calibration_sha256: Sha256
     candidate_calibration_sha256: Sha256
     budget: MatchedRunBudget
@@ -107,7 +112,7 @@ class MatchedLaneSpec(_MatchedContractModel):
 class MatchedComparisonPlan(_MatchedContractModel):
     """Freeze two variants, ten cases, calibrated lanes and one hidden rubric."""
 
-    schema_version: Literal["matched-comparison-plan/v1"] = "matched-comparison-plan/v1"
+    schema_version: _ComparisonV1 = "matched-comparison-plan/v1"
     plugin_scope: MatchedPluginScope
     baseline_scenarios: tuple[ScenarioSetV2, ...] = Field(min_length=10, max_length=10)
     candidate_scenarios: tuple[ScenarioSetV2, ...] = Field(min_length=10, max_length=10)
@@ -236,7 +241,7 @@ class MatchedVariantJudgment(_MatchedContractModel):
 class MatchedPairAssessment(_MatchedContractModel):
     """Recomputed comparison of supplied judgments; no executed-lane claim."""
 
-    schema_version: Literal["matched-pair-assessment/v1"] = "matched-pair-assessment/v1"
+    schema_version: _PairV1 = "matched-pair-assessment/v1"
     plan: MatchedComparisonPlan | None = None
     lane: Literal["local", "cloud"] | None
     status: Literal["assessed", "blocked"]

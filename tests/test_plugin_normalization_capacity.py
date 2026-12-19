@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_mapping
 from test_plugin_normalization import FIXTURE_ROOT, _context, _normalize
 
 from skills_sdk.cli.main import main
@@ -145,7 +146,8 @@ def _check_loop_rejection(
     _assert_prewrite_rejection(rejected)
     _write_context(source.parent)
     payload = _assert_blocked_cli(source, parent / "cli-plugin", capsys, clean_output=True)
-    assert payload["blocker"]["code"] == rejected.blocker.code
+    assert rejected.blocker is not None
+    assert _fixture_mapping(payload["blocker"])["code"] == rejected.blocker.code
     SchemaRegistry().validate("plugin-normalization.v1", payload)
     assert parent.is_symlink() and (source / "SKILL.md").read_bytes() == original
     return rejected
@@ -209,7 +211,8 @@ def _check_capacity_rejection(
     assert rejected.plugin_validation is None and not (root / "blocked-plugin").exists()
     _write_context(root)
     payload = _assert_blocked_cli(source, root / "blocked-cli", capsys)
-    assert payload["blocker"]["code"] == rejected.blocker.code
+    assert rejected.blocker is not None
+    assert _fixture_mapping(payload["blocker"])["code"] == rejected.blocker.code
     assert not (root / "blocked-cli").exists() and overflow.read_bytes() == b"x"
     SchemaRegistry().validate("plugin-normalization.v1", payload)
     return rejected
@@ -265,7 +268,9 @@ def _check_source_ancestry(
     _write_context(source.parent)
     payload = _assert_blocked_cli(source, parent / "cli-plugin", capsys)
     assert payload["source_mutated"] is False
-    assert payload["blocker"]["code"] == rejected.blocker.code and not (parent / "cli-plugin").exists()
+    assert rejected.blocker is not None
+    assert _fixture_mapping(payload["blocker"])["code"] == rejected.blocker.code
+    assert not (parent / "cli-plugin").exists()
     SchemaRegistry().validate("plugin-normalization.v1", payload)
     return rejected
 
@@ -292,7 +297,7 @@ def _patch_parent_setgid(monkeypatch: pytest.MonkeyPatch, original: os.stat_resu
         info = fstat(descriptor)
         if (info.st_dev, info.st_ino) == (original.st_dev, original.st_ino):
             fields = list(info)
-            fields[0] |= stat.S_ISGID
+            fields[0] = info.st_mode | stat.S_ISGID
             return os.stat_result(fields)
         return info
 

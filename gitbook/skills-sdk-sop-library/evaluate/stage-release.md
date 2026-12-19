@@ -1,8 +1,28 @@
 # SOP-07: Stage and publish an authorised release
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 12 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
 
 **Form:** How-to
+
+## At a glance <a href="#at-a-glance" id="at-a-glance"></a>
+
+Each step and the result it should produce. The [procedure](#procedure) below has the full detail.
+
+1. **Reconcile prerequisites.** A list of every gate with its status, where skill-level evidence is not counted as plugin clearance.
+2. **Prepare the archive through a supported route.** An artefact with a recorded digest, or a named preparation blocker.
+3. **Review final distribution contents.** Every file in the archive listed and compared with the expected contents.
+4. **Separate the publication decision.** A recorded publication grant, or the outcome recorded as staged only.
+5. **Publish only through a verified supported operation when authorised.** Destination evidence for the publish, or the outcome recorded as uncertain and needing reconciliation.
+6. **Read back the destination and export.** A readback of the destination, with access and privacy recorded separately from staging and runtime.
+7. **Close or hand off.** A closing record that names what was published and what was not verified.
+
+## It's working if <a href="#its-working-if" id="its-working-if"></a>
+
+Signs you can check without reading the procedure:
+
+* The archive digest in the record matches the artefact that was published.
+* A readback of the destination exists for every publish.
+* Nothing in the closing record claims installation or runtime success.
 
 ## Purpose and scope
 
@@ -14,13 +34,13 @@ Have the selected candidate, applicable evidence, rights/artwork approval, desti
 
 ## Procedure
 
-1. **Reconcile prerequisites.** Identify required and inapplicable gates from the current governing contract. **Result:** gaps remain visible; bare-skill evidence does not establish complete-plugin clearance.
-2. **Prepare the archive through a supported route.** Complete [SOP-03’s source-to-archive closure checks](../author/check-package.md#candidate-and-archive-closure-checks) for the advertised skills and targets, including contents, paths, modes, dependencies and source binding. Do not execute contents merely to inspect them. **Result:** a prepared artefact with a digest, or a specific preparation blocker.
-3. **Review final distribution contents.** Apply SOP-04 to all files, metadata, licences and personal-data exposure. Confirm required final security evidence binds to this exact artefact. Require a passing [plugin icon acceptance check](../author/check-package.md#plugin-icon-acceptance) for the final plugin package before release. Where the host controls branding, retain evidence of that boundary. Hold the affected release if required checks fail or remain unverified. **Result:** readiness is limited to the checks performed.
-4. **Separate the publication decision.** Verify that the publication grant covers the exact artefact, version, destination and intended visibility; reuse an existing valid grant within its scope. **Result:** a valid publication grant or a staged-only outcome. The supplied source review does not establish an operational publication adapter.
-5. **Publish only through a verified supported operation when authorised.** [Consume the current release decision before the write](../reference/release-runtime-details.md#consume-the-release-decision-before-the-write), through the maintained route for this destination. Record the returned state without assuming success. **Result:** actual destination evidence or an uncertain outcome requiring reconciliation.
-6. **Read back the destination and export.** Verify exact version, effective access, artefact identity, applicable author/developer fields and service-added metadata; record comparison coverage and omissions. Compare stored icon references and asset identity with the accepted package. Record any transformation or limits on binary readback. **Result:** publication/readback and privacy results remain separate from staging and runtime.
-7. **Close or hand off.** Supply the checked artefact reference and unresolved gates. Installation belongs to SOP-08 and needs its own authority. **Result:** no implied deployment or runtime success.
+1. **Reconcile prerequisites.** Identify required and inapplicable gates from the current governing contract. **Result:** a list of every gate with its status, where skill-level evidence is not counted as plugin clearance.
+2. **Prepare the archive through a supported route.** Complete [SOP-03’s source-to-archive closure checks](../author/check-package.md#candidate-and-archive-closure-checks) for the advertised skills and targets, including contents, paths, modes, dependencies and source binding. Do not execute contents merely to inspect them. **Result:** an artefact with a recorded digest, or a named preparation blocker.
+3. **Review final distribution contents.** Apply SOP-04 to all files, metadata, licences and personal-data exposure. Confirm required final security evidence binds to this exact artefact. Require a passing [plugin icon acceptance check](../author/check-package.md#plugin-icon-acceptance) for the final plugin package before release. Where the host controls branding, retain evidence of that boundary. Hold the affected release if required checks fail or remain unverified. **Result:** every file in the archive listed and compared with the expected contents.
+4. **Separate the publication decision.** Verify that the publication grant covers the exact artefact, version, destination and intended visibility; reuse an existing valid grant within its scope. **Result:** a recorded publication grant, or the outcome recorded as staged only.
+5. **Publish only through a verified supported operation when authorised.** [Consume the current release decision before the write](../reference/release-runtime-details.md#consume-the-release-decision-before-the-write), through the maintained route for this destination. Record the returned state without assuming success. **Result:** destination evidence for the publish, or the outcome recorded as uncertain and needing reconciliation.
+6. **Read back the destination and export.** Verify exact version, effective access, artefact identity, applicable author/developer fields and service-added metadata; record comparison coverage and omissions. Compare stored icon references and asset identity with the accepted package. Record any transformation or limits on binary readback. **Result:** a readback of the destination, with access and privacy recorded separately from staging and runtime.
+7. **Close or hand off.** Supply the checked artefact reference and unresolved gates. Installation belongs to SOP-08 and needs its own authority. **Result:** a closing record that names what was published and what was not verified.
 
 Carry unresolved findings into the existing release decision with their affected claims. A missing mandatory result blocks the dependent action. A suggested optimisation alone does not create a release gate.
 

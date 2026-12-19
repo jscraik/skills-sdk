@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -187,6 +186,8 @@ async def _invalid(command: str) -> _OfflineReceipt:
 
 def run(arguments: argparse.Namespace, read_input: Callable[[Path], bytes], pairs: Callable[..., object]) -> int:
     """Observe supplied-offline callbacks and emit the service's portable receipt."""
+    import asyncio
+
     from skills_sdk.core.errors import ContractError
 
     try:

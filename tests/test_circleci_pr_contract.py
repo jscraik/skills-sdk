@@ -109,11 +109,11 @@ class _CircleCIFixture:
         return Path(self.environment["CI_MAIN_METADATA"])
 
 
-def _circleci_fixture(tmp_path: Path, docs_only: bool = False) -> _CircleCIFixture:
+def _circleci_fixture(tmp_path: Path, docs_only: bool = False, entry: str | None = None) -> _CircleCIFixture:
     """Create real Git merge refs, trusted controls and a bounded metadata fixture."""
     root = tmp_path / "checkout"
     root.mkdir()
-    checkout = _create_checkout(root, docs_only)
+    checkout = _create_checkout(root, docs_only, entry)
     _write_mock_commands(tmp_path / "bin")
     fixture = _CircleCIFixture(checkout, _circleci_environment(tmp_path, checkout.head))
     _write_pr_metadata(fixture)
@@ -121,10 +121,10 @@ def _circleci_fixture(tmp_path: Path, docs_only: bool = False) -> _CircleCIFixtu
     return fixture
 
 
-def _create_checkout(root: Path, docs_only: bool) -> _Checkout:
+def _create_checkout(root: Path, docs_only: bool, entry: str | None) -> _Checkout:
     _repository(root)
     base = _trusted_base(root)
-    head = _candidate_head(root, docs_only)
+    head = _candidate_head(root, docs_only, entry)
     _git(root, "checkout", "-b", "fixture-base", base)
     _git(root, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "fixture-head")
     merge = _git(root, "rev-parse", "HEAD")
@@ -135,6 +135,7 @@ def _create_checkout(root: Path, docs_only: bool) -> _Checkout:
 
 
 def _trusted_base(root: Path) -> str:
+    (root / "CHANGELOG.md").write_text("# Changes\n\n## Unreleased\n\n- Existing package change.\n\n## 0.1.0\n")
     for relative in _TRUSTED_CONTROLS:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -147,15 +148,25 @@ def _trusted_base(root: Path) -> str:
     return base
 
 
-def _candidate_head(root: Path, docs_only: bool) -> str:
+def _candidate_head(root: Path, docs_only: bool, entry: str | None) -> str:
     _git(root, "checkout", "-b", "fixture-head")
     if docs_only:
         (root / "README.md").write_text("# Revised documentation\n")
     else:
         (root / ".github/scripts/validate_pr_template_body.py").write_text("raise SystemExit(99)\n")
+    if entry is not None:
+        _change_package(root, entry)
     _git(root, "add", ".")
     _git(root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture untrusted candidate validator")
     return _git(root, "rev-parse", "HEAD")
+
+
+def _change_package(root: Path, entry: str) -> None:
+    source = root / "src/skills_sdk/provider.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("value = 2\n")
+    log = root / "CHANGELOG.md"
+    log.write_text(log.read_text().replace("## Unreleased\n", "## Unreleased\n" + entry))
 
 
 def _write_mock_commands(binaries: Path) -> None:
@@ -411,3 +422,22 @@ def test_circleci_operator_path_uses_trusted_base_and_verified_merge(tmp_path: P
         _assert_accepted_checkout(fixture, case)
     else:
         _assert_rejected_checkout(fixture)
+
+
+@pytest.mark.parametrize(
+    "entry", ["", "- TODO describe changes\n", "- Existing package change.\n", "<!-- - Hidden -->\n"]
+)
+def test_trusted_contract_rejects_missing_release_note(tmp_path: Path, entry: str) -> None:
+    fixture = _circleci_fixture(tmp_path, entry=entry)
+    result = _run_circleci_contract(fixture)
+    assert result.returncode == 1
+    assert "Unreleased" in result.stdout + result.stderr
+    _assert_rejected_checkout(fixture)
+
+
+def test_trusted_contract_accepts_new_release_note(tmp_path: Path) -> None:
+    fixture = _circleci_fixture(tmp_path, entry="- Report provider failures to callers.\n")
+    result = _run_circleci_contract(fixture)
+    assert result.returncode == 0, result.stderr
+    assert "Changelog: new entry" in result.stdout
+    _assert_accepted_checkout(fixture, "valid")

@@ -14,11 +14,14 @@ from skills_sdk.core.paths import (
     require_portable_relative_path,
     require_portable_restore_path,
 )
-from skills_sdk.models.inventory import NonEmptyText, PortablePath, Sha256, _ContractModel
+from skills_sdk.models.inventory import NonEmptyText, PortablePath, Sha256, _ContractModel, _literal_field
 from skills_sdk.models.package import PackageCandidateIdentity
 
 ReceiptId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
 BlockerCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+$")]
+_PackageReceiptVersion = Literal["package-receipt/v1", "package-receipt/v2"]
+_PackageReceiptVersionV1 = Annotated[_PackageReceiptVersion, _literal_field("package-receipt/v1")]
+_PackageReceiptVersionV2 = Annotated[_PackageReceiptVersion, _literal_field("package-receipt/v2")]
 
 
 class PackageFileRole(StrEnum):
@@ -119,7 +122,7 @@ class PackageReceiptBlocker(_ContractModel):
 class PackageReceipt(_ContractModel):
     """Candidate-bound package result with stable proof-receipt fields."""
 
-    schema_version: Literal["package-receipt/v1"]
+    schema_version: _PackageReceiptVersionV1
     receipt_id: ReceiptId
     candidate: PackageCandidateIdentity | None = None
     lane: Literal["validation"]
@@ -205,7 +208,7 @@ def _missing_built_metadata(
 class PackageReceiptV2(PackageReceipt):
     """Digest-bound package result that preserves the v1 receipt shape."""
 
-    schema_version: Literal["package-receipt/v2"]
+    schema_version: _PackageReceiptVersionV2
 
     @model_validator(mode="after")
     def package_digest_matches_manifest(self) -> PackageReceiptV2:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from collections.abc import Callable
@@ -252,15 +251,19 @@ def _add_plugin_quality_parser(commands: Any) -> None:
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--assessments", type=Path)
     parser.add_argument("--presentation-request", type=Path)
+    parser.add_argument("--baseline-root", type=Path)
     parser.add_argument("--json", action="store_true", dest="json_output")
     parser.add_argument("--robot", action="store_true")
 
 
 def _run_plugin_quality(arguments: argparse.Namespace, read_input: Callable[..., bytes], pairs: _PairHook) -> int:
+    import asyncio
+
     from skills_sdk.evaluation.plugin_quality import check_plugin_quality
 
     try:
         inputs = _plugin_quality_inputs(arguments, read_input, pairs)
+        inputs["baseline_root"] = getattr(arguments, "baseline_root", None)
     except (OSError, ValueError, RecursionError):
         result = _invalid_plugin_quality()
     else:
@@ -274,7 +277,7 @@ def _plugin_quality_inputs(
 ) -> dict[str, Any]:
     from skills_sdk.models.plugin_quality import PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES
 
-    paths = (
+    paths: tuple[tuple[str, Path, dict[str, int]], ...] = (
         ("request", arguments.request, {}),
         ("assessments", arguments.assessments, {"max_bytes": PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES}),
         ("presentation_request", arguments.presentation_request, {}),

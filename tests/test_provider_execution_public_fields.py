@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
+from test_provider_execution_contracts import _assert_model_draft_and_registry_reject, _request, _result
 
 from skills_sdk import (
     ProviderExecutionBlocker,
@@ -22,7 +23,6 @@ from skills_sdk.core.errors import ContractError
 from skills_sdk.core.receipts import parse_receipt
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.package import PackageCandidateIdentity
-from tests.test_provider_execution_contracts import _assert_model_draft_and_registry_reject, _request, _result
 
 FIXTURES = Path(__file__).parent / "fixtures" / "provider-execution"
 

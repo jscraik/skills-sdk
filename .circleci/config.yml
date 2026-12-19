@@ -1,6 +1,9 @@
 version: 2.1
 
 parameters:
+  publisher_cleanup_target:
+    type: string
+    default: ""
   publisher_preflight:
     type: boolean
     default: false
@@ -9,6 +12,31 @@ parameters:
     default: ""
 
 jobs:
+  publisher-cleanup:
+    parameters:
+      apply:
+        type: boolean
+        default: false
+    docker:
+      - image: cimg/python:3.12.12
+    environment:
+      SDK_CLEANUP_TARGET: << pipeline.parameters.publisher_cleanup_target >>
+    steps:
+      - checkout:
+          method: full
+      - unless:
+          condition: << parameters.apply >>
+          steps:
+            - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py
+      - when:
+          condition: << parameters.apply >>
+          steps:
+            - run: chmod go-w -- . && bash .tessl/install-pr-create-profile.sh
+            - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved
+      - store_artifacts:
+          path: .tmp/publisher-cleanup.json
+          destination: publisher-cleanup.json
+
   publisher-preflight:
     docker:
       - image: cimg/python:3.12.12
@@ -74,7 +102,8 @@ jobs:
       - image: cimg/python:3.12.12
     resource_class: large
     steps:
-      - checkout
+      - checkout:
+          method: full
       - run:
           name: Validate trusted PR contract and prepare merge result
           command: bash scripts/circleci_pr_contract.sh
@@ -93,7 +122,7 @@ jobs:
             export MISE_CEILING_PATHS="$PWD/.."
             export MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml"
             env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise install python uv ruff vale
-            env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --frozen
+            env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --locked --extra images
             printf 'export MISE_CEILING_PATHS=%q\nexport MISE_TRUSTED_CONFIG_PATHS=%q\n' "$MISE_CEILING_PATHS" "$MISE_TRUSTED_CONFIG_PATHS" >> "$BASH_ENV"
       - when:
           condition:
@@ -103,8 +132,20 @@ jobs:
                 key: *mise-cache-key
                 paths: [/tmp/mise.tar.gz]
       - run:
+          name: Install pinned hooks and secret scanner
+          command: mise install pipx:prek gitleaks
+      - run:
           name: Quality and schema checks
           command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh quality
+      - run:
+          name: Shared Python baseline
+          environment:
+            SDK_CI_COLLECTION_DIR: /tmp/sdk-ci/test-results
+            SDK_CI_OSV_EVIDENCE: /tmp/sdk-ci/osv-audit
+          command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh baseline
+      - store_artifacts:
+          path: /tmp/sdk-ci/osv-audit
+          destination: osv-audit
       - run:
           name: Documentation-dependent contract tests
           command: |
@@ -133,13 +174,29 @@ jobs:
             git rev-parse HEAD > /tmp/sdk-ci/revision
             printf '%s\n' "$SDK_CI_SCOPE" > /tmp/sdk-ci/scope
             if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv run --frozen --extra images python scripts/ci_test_shards.py collect --output /tmp/sdk-ci/test-results
+              test -s /tmp/sdk-ci/test-results/collection.json
               cp dist/* /tmp/sdk-ci/dist/
               (cd /tmp/sdk-ci && sha256sum dist/* > wheel.sha256)
             fi
       - persist_to_workspace:
           root: /tmp/sdk-ci
-          paths: [source.bundle, revision, scope, dist, wheel.sha256, test-results]
+          paths: [source.bundle, revision, scope, dist, wheel.sha256, test-results, osv-audit]
+
+  osv-audit:
+    docker:
+      - image: cimg/python:3.12.12
+    resource_class: small
+    steps:
+      - attach_workspace: &attach-source
+          at: /tmp/sdk-ci
+      - run:
+          name: Verify current dependency audit evidence
+          command: |
+            git init .
+            git fetch /tmp/sdk-ci/source.bundle HEAD
+            git checkout --detach FETCH_HEAD
+            test "$(git rev-parse HEAD)" = "$(cat /tmp/sdk-ci/revision)"
+            PYENV_VERSION=3.12.12 pyenv exec python -I -B scripts/osv_audit.py verify /tmp/sdk-ci/osv-audit
 
   tests:
     docker:
@@ -147,8 +204,7 @@ jobs:
     resource_class: large
     parallelism: 2
     steps:
-      - attach_workspace: &attach-source
-          at: /tmp/sdk-ci
+      - attach_workspace: *attach-source
       - run: &restore-source
           name: Restore the exact prepared revision
           command: |
@@ -236,6 +292,7 @@ workflows:
   cloud-publisher:
     when:
       and:
+        - equal: ["", << pipeline.parameters.publisher_cleanup_target >>]
         - equal: [api, << pipeline.trigger.type >>]
         - not:
             equal: ["", << pipeline.parameters.publisher_request_ref >>]
@@ -253,6 +310,30 @@ workflows:
       - cloud-publisher:
           context: skills-sdk-cloud-publisher
           request_ref: << pipeline.parameters.publisher_request_ref >>
+
+  publisher-cleanup:
+    when: &cleanup-request
+      and:
+        - equal: [api, << pipeline.trigger.type >>]
+        - equal: ["", << pipeline.parameters.publisher_request_ref >>]
+        - not:
+            equal: ["", << pipeline.parameters.publisher_cleanup_target >>]
+        - *publisher-repository
+        - *publisher-config-ref
+        - *publisher-config-path
+        - *publisher-checkout-ref
+        - *publisher-revision
+    jobs:
+      - publisher-cleanup:
+          name: preview-cleanup
+      - approve-cleanup:
+          type: approval
+          requires: [preview-cleanup]
+      - publisher-cleanup:
+          name: retire-branch
+          requires: [approve-cleanup]
+          context: skills-sdk-cloud-publisher
+          apply: true
 
   cloud-publisher-webhook:
     when: &publisher-webhook-event
@@ -273,12 +354,19 @@ workflows:
 
   validation:
     when:
-      not: *publisher-webhook-event
+      not:
+        or:
+          - *publisher-webhook-event
+          - and:
+              - *cleanup-request
+              - equal: [false, << pipeline.parameters.publisher_preflight >>]
     jobs:
       - prepare
       - tests:
           requires: [prepare]
       - installed:
           requires: [prepare]
+      - osv-audit:
+          requires: [prepare]
       - validate:
-          requires: [tests, installed]
+          requires: [tests, installed, osv-audit]

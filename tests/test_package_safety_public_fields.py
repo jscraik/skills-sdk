@@ -3,11 +3,11 @@ from __future__ import annotations
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
+from test_package_safety_evidence import _payload
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.models.safety import PackageSafetyEvidenceReceipt
-from tests.test_package_safety_evidence import _payload
 
 
 @pytest.mark.parametrize("delimiter", ["=", "@", "%", "#", "$", ":", "/"])

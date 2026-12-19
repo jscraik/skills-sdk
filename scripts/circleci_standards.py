@@ -10,12 +10,16 @@ from typing import Any
 _CONTROLS = {"if", "then", "elif", "else", "fi", "for", "while", "until", "case", "esac", "select", "function"}
 _CONTROL_TOKENS = {";", "&&", "||", "&", "(", ")", "()", "{", "}", "<", "<<", "<<<"}
 _GUARDED_PHASES = {"docs-tests", "tests", "build", "installed"}
-_PHASES = ("quality", "docs-tests", "tests", "build", "installed", "diff")
+_PHASES = ("quality", "baseline", "docs-tests", "tests", "build", "installed", "diff")
 _COMMAND_PREFIX = "bash scripts/validate-repository.sh "
 _TOOLING_INSTALL = "mise install python uv ruff vale"
 _MISE_ARCHIVE = "/".join(("", "tmp", "mise.tar.gz"))
 _MISE_CHECKSUM = "64d5f34aeb7a4e0e327dc1c9be66cd8162e14899a47b11901154a100285a3d61"
-_TOOLING = (_TOOLING_INSTALL, f'echo "{_MISE_CHECKSUM}  {_MISE_ARCHIVE}" | sha256sum -c -', "uv sync --frozen")
+_TOOLING = (
+    _TOOLING_INSTALL,
+    f'echo "{_MISE_CHECKSUM}  {_MISE_ARCHIVE}" | sha256sum -c -',
+    "uv sync --locked --extra images",
+)
 _ENVIRONMENT = ("env", "-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GITHUB_PERSONAL_ACCESS_TOKEN")
 _MISE = ("mise", "exec", "--")
 _PREFIXES = ((), _MISE, _ENVIRONMENT, (*_ENVIRONMENT, *_MISE))
@@ -151,6 +155,8 @@ def command_contract_findings(config: Any) -> list[tuple[str, str]]:
     findings.extend(_phase_findings(commands))
     if "prepare" in _jobs(config):
         findings.extend(_shard_findings(_jobs(config)))
+        findings.extend(_osv_findings(_jobs(config)))
+        findings.extend(_prepare_security_findings(_jobs(config)["prepare"], commands))
     return findings
 
 
@@ -167,6 +173,15 @@ def _tooling_findings(config: Any) -> Iterable[tuple[str, str]]:
                 yield "ci-tooling", f"missing executable pinned tooling in {name}"
 
 
+def _prepare_security_findings(job: dict[str, Any], commands: list[str]) -> Iterable[tuple[str, str]]:
+    tools = _first_invocation(commands, "mise install pipx:prek gitleaks")
+    quality = _first_invocation(commands, _COMMAND_PREFIX + "quality")
+    if not tools < quality:
+        yield "ci-tooling", "prepare must install hooks and the scanner before quality validation"
+    if {"checkout": {"method": "full"}} not in job.get("steps", []):
+        yield "ci-tooling", "prepare requires a full checkout for secret history scanning"
+
+
 def _phase_findings(commands: list[str]) -> Iterable[tuple[str, str]]:
     for phase in _PHASES:
         if not _invoked(commands, _COMMAND_PREFIX + phase):
@@ -181,6 +196,23 @@ def _shard_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
         yield "ci-validation", "missing complete shard evidence verification"
 
 
+def _osv_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
+    job = jobs.get("osv-audit", {})
+    workspace = "/".join(("", "tmp", "sdk-ci"))
+    expected = (
+        "git init .\n"
+        f"git fetch {workspace}/source.bundle HEAD\n"
+        "git checkout --detach FETCH_HEAD\n"
+        f'test "$(git rev-parse HEAD)" = "$(cat {workspace}/revision)"\n'
+        f"PYENV_VERSION=3.12.12 pyenv exec python -I -B scripts/osv_audit.py verify {workspace}/osv-audit"
+    )
+    for step in job.get("steps", []):
+        run = _active_run(step)
+        if run is not None and run.get("background", False) is False and run.get("command", "").strip() == expected:
+            return
+    yield "ci-validation", "missing revision-bound OSV evidence verification"
+
+
 def _verification_scheduled(job: dict[str, Any]) -> bool:
     results = "/".join(("", "tmp", "sdk-ci", "test-results"))
     expected = (
@@ -192,14 +224,29 @@ def _verification_scheduled(job: dict[str, Any]) -> bool:
 
 
 def validation_scheduled(config: Any) -> bool:
-    """Require the complete validation graph on every non-publisher event."""
+    """Require the complete validation graph outside dedicated publisher operations."""
     workflows = config.get("workflows", {}) if isinstance(config, dict) else {}
     if not isinstance(workflows, dict):
         return False
     if "prepare" in _jobs(config):
-        publisher = _publisher_webhook_condition(workflows)
+        publisher = _publisher_exceptions(workflows)
         return any(_native_graph_scheduled(definition, publisher) for definition in workflows.values())
     return any(map(_legacy_validation_scheduled, workflows.values()))
+
+
+def _publisher_exceptions(workflows: dict[str, Any]) -> dict[str, Any] | None:
+    webhook = _publisher_webhook_condition(workflows)
+    cleanup = workflows.get("publisher-cleanup")
+    rules = [
+        {"equal": ["api", "<< pipeline.trigger.type >>"]},
+        {"equal": ["", "<< pipeline.parameters.publisher_request_ref >>"]},
+        {"not": {"equal": ["", "<< pipeline.parameters.publisher_cleanup_target >>"]}},
+        *_PUBLISHER_MAIN,
+    ]
+    if webhook is None or not isinstance(cleanup, dict) or cleanup.get("when") != {"and": rules}:
+        return None
+    ordinary = {"equal": [False, "<< pipeline.parameters.publisher_preflight >>"]}
+    return {"or": [webhook, {"and": [cleanup["when"], ordinary]}]}
 
 
 def _publisher_webhook_condition(workflows: dict[str, Any]) -> dict[str, Any] | None:
@@ -236,7 +283,8 @@ def _native_graph_scheduled(definition: object, publisher: dict[str, Any] | None
         "prepare",
         {"tests": {"requires": ["prepare"]}},
         {"installed": {"requires": ["prepare"]}},
-        {"validate": {"requires": ["tests", "installed"]}},
+        {"osv-audit": {"requires": ["prepare"]}},
+        {"validate": {"requires": ["tests", "installed", "osv-audit"]}},
     ]
     return (
         isinstance(definition, dict)

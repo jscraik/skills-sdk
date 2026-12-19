@@ -266,7 +266,9 @@ def test_adapter_retains_failed_invocation_diagnostic_and_cleans_scratch(tmp_pat
     adapter = CodexJudgeAdapter(executable, tmp_path, CodexJudgeSettings("gpt-6.1-sol", "0.153.4", ()), "Rubric")
     with pytest.raises(ContractError):
         asyncio.run(adapter.assess("Task", "Response", (("scope", "Scope"),)))
+    assert adapter.last_failure is not None
     assert adapter.last_failure.exit_code == 9
+    assert adapter.last_failure is not None
     assert adapter.last_failure.category == "unknown_process_failure"
     assert adapter.last_observation is None
     assert not list(tmp_path.glob("sdk-judge-*"))
@@ -279,6 +281,7 @@ def test_backend_schema_rejection_remains_a_typed_unaccepted_result(tmp_path: Pa
     with pytest.raises(ContractError) as raised:
         asyncio.run(adapter.assess("Task", "Response", (("scope", "Scope"),)))
     assert raised.value.code == "codex_judge_process_failed"
+    assert adapter.last_failure is not None
     assert adapter.last_failure.category == "output_schema_rejected"
     assert adapter.last_observation is None
 

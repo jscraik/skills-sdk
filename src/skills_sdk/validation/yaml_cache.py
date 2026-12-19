@@ -6,7 +6,7 @@ import asyncio
 import sys
 import threading
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -176,7 +176,7 @@ _CURRENT: ContextVar[_YamlCache | None] = ContextVar("sdk_yaml_operation", defau
 
 
 @contextmanager
-def yaml_parse_scope(*, reuse_current: bool = False) -> Iterator[None]:
+def yaml_parse_scope(*, reuse_current: bool = False) -> Generator[None]:
     """Own a parse cache, or explicitly borrow the current owner's live scope."""
     current = _CURRENT.get()
     if reuse_current and current is not None and current._is_owned():

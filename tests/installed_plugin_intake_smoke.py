@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
 from installed_plugin_normalization_smoke import verify_standalone_normalization
 
 from skills_sdk.core.errors import ContractError
@@ -156,7 +157,10 @@ def _reject_envelope(root: Path, payload: dict[str, object]) -> None:
     assert rejected.status == "blocked" and rejected.findings[0].code == "plugin_evidence_invalid"
     evidence = root.parent / "invalid-envelope.json"
     evidence.write_text(json.dumps(payload), encoding="utf-8")
-    assert _cli(root, "blocked", evidence)["findings"][0]["code"] == "plugin_evidence_invalid"
+    assert (
+        _fixture_mapping(_fixture_list(_fixture_mapping(_cli(root, "blocked", evidence))["findings"])[0])["code"]
+        == "plugin_evidence_invalid"
+    )
 
 
 def _verify_canonical_sizes(root: Path) -> None:
@@ -220,6 +224,7 @@ def _verify_retained_settings_and_mcp(root: Path) -> None:
     overlay.write_text("invalid but superseded by inline settings", encoding="utf-8")
     (root / "mcp.json").write_bytes(b"unparsed synthetic MCP data")
     good = validate_plugin_package(root, source_revision=REVISION)
+    assert good.manifest is not None
     assert good.status == "pass" and good.manifest.openai_settings_source == "inline"
     _reject_forged_settings_and_findings(root, good)
     assert verify_plugin_package_validation(root, good, source_revision=REVISION) == good

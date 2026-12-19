@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -13,6 +13,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 from referencing import Registry, Resource
+from referencing.exceptions import NoSuchResource
 
 from skills_sdk.core.contract_values import (
     MAX_JSON_NESTING_DEPTH as MAX_JSON_NESTING_DEPTH,
@@ -27,7 +28,7 @@ from skills_sdk.core.schema_models import schema_model
 
 
 @contextmanager
-def _binding_error(message: str) -> Iterator[None]:
+def _binding_error(message: str) -> Generator[None]:
     try:
         yield
     except (ValidationError, ValueError) as error:
@@ -58,10 +59,13 @@ class SchemaRegistry:
         if name not in SCHEMA_NAMES:
             raise ContractError("unknown_schema", f"unsupported schema: {name}")
         if type(self) is SchemaRegistry:
-            schemas, registry = _packaged_validation_resources()
+            schema = _packaged_schema(name)
+
+            registry = _packaged_registry()
         else:
             schemas, registry = _build_validation_resources(self)
-        validator = Draft202012Validator(schemas[name], format_checker=FormatChecker(), registry=registry)
+            schema = schemas[name]
+        validator = Draft202012Validator(schema, format_checker=FormatChecker(), registry=registry)
         normalized_payload = _require_json_value(payload)
         _validate_structure(name, validator, normalized_payload)
         self._validate_registered_model(name, normalized_payload)
@@ -157,6 +161,12 @@ def _validate_structure(name: str, validator: Draft202012Validator, payload: Jso
         raise ContractError("contract_validation_failed", f"{name} rejected the payload", details)
 
 
+def _packaged_registry() -> Registry:
+    # referencing wraps attrs.frozen, hiding its generated constructor from mypy.
+    registry_factory: Callable[..., Registry] = Registry
+    return registry_factory(retrieve=_retrieve_packaged_schema)
+
+
 def _build_validation_resources(loader: SchemaRegistry) -> tuple[dict[str, dict[str, Any]], Registry]:
     """Build private, prechecked schemas and their reference resolver."""
     schemas = {name: loader.load(name) for name in SCHEMA_NAMES}
@@ -165,6 +175,16 @@ def _build_validation_resources(loader: SchemaRegistry) -> tuple[dict[str, dict[
 
 
 @cache
-def _packaged_validation_resources() -> tuple[dict[str, dict[str, Any]], Registry]:
-    """Reuse checked package-owned schemas, never public load results or payloads."""
-    return _build_validation_resources(SchemaRegistry())
+def _packaged_schema(name: str) -> dict[str, Any]:
+    """Share only private, checked schemas across validation calls."""
+    return SchemaRegistry().load(name)
+
+
+def _retrieve_packaged_schema(uri: str) -> Resource:
+    """Resolve external references only to known package resources."""
+    for name in SCHEMA_NAMES:
+        if uri == f"https://schemas.skills-sdk.dev/{name}.schema.json":
+            schema = _packaged_schema(name)
+            if schema["$id"] == uri:
+                return Resource.from_contents(schema)
+    raise NoSuchResource(uri)

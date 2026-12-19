@@ -7,11 +7,12 @@ import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Never
 
 import pytest
 from test_codex_judge import _events, _executable
-from test_process_observation import ProcessObservation, assert_process_terminated, read_process
+from test_process_observation import ProcessObservation, assert_process_terminated, pid_marker_script, read_process
 
 from skills_sdk.core.errors import ContractError
 from skills_sdk.providers import _codex_judge_process, codex_judge
@@ -40,6 +41,7 @@ def _stall_process_creation(monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Ev
         try:
             entered.set()
             await asyncio.Event().wait()
+            raise AssertionError("unexpected wakeup")
         finally:
             exited.append(True)
 
@@ -54,13 +56,15 @@ def _unexpected_signal(*args: object) -> None:
 
 def _patch_delayed_pipe(monkeypatch: pytest.MonkeyPatch, startup_delay: float) -> None:
     loop = asyncio.get_running_loop()
-    original_connect = loop.connect_read_pipe
+    monkeypatch.setattr(loop, "connect_read_pipe", _delay_call(loop.connect_read_pipe, startup_delay))
 
-    async def delayed_connect(*args: object, **kwargs: object) -> object:
-        await asyncio.sleep(startup_delay)
-        return await original_connect(*args, **kwargs)
 
-    monkeypatch.setattr(loop, "connect_read_pipe", delayed_connect)
+def _delay_call[**P, T](callback: Callable[P, Awaitable[T]], seconds: float) -> Callable[P, Awaitable[T]]:
+    async def delayed(*args: P.args, **kwargs: P.kwargs) -> T:
+        await asyncio.sleep(seconds)
+        return await callback(*args, **kwargs)
+
+    return delayed
 
 
 async def _exercise_stalled_creation(
@@ -113,7 +117,7 @@ def _invalid_usage(invalid: str) -> dict[str, object]:
 def _patch_scratch_teardown_failure(monkeypatch: pytest.MonkeyPatch, root: Path, primary: str) -> None:
     original = codex_judge.tempfile.TemporaryDirectory.cleanup
 
-    def failed_cleanup(workspace: object) -> None:
+    def failed_cleanup(workspace: TemporaryDirectory[str]) -> None:
         original(workspace)
         raise PermissionError(str(root))
 
@@ -210,15 +214,13 @@ def _assert_scratch_setup_error(error: ContractError, parent: Path, adapter: Cod
 
 
 def _observable_adapter(root: Path) -> tuple[CodexJudgeAdapter, Path]:
+    marker = root / "judge.pid"
     executable = _executable(
         root,
-        "from pathlib import Path; import os; "
-        "marker = Path(sys.argv[0]).with_suffix('.pid'); "
-        "pending = marker.with_suffix('.pid.tmp'); "
-        "pending.write_text(str(os.getpid())); pending.replace(marker); time.sleep(30)",
+        f"import os; {pid_marker_script(marker, 'os.getpid()')}; time.sleep(30)",
     )
     adapter = CodexJudgeAdapter(executable, root, CodexJudgeSettings("model", "0.153.4", ()), "Rubric")
-    return adapter, executable.with_suffix(".pid")
+    return adapter, marker
 
 
 @dataclass(frozen=True)
@@ -357,7 +359,7 @@ def _patch_pending_assessment(
     async def pending(*args: object) -> object:
         started.set()
         try:
-            await asyncio.Event().wait()
+            return await asyncio.Event().wait()
         finally:
             await asyncio.sleep(0.01)
             stopped.set()

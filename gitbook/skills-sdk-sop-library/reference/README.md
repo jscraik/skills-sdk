@@ -1,6 +1,6 @@
 # Reference
 
-**Status:** Editorial/source-reviewed reference material; operational checks not performed. **Revised:** 7 December 2026.
+**Status:** Editorial/source-reviewed reference material; operational checks not performed. **Revised:** 18 December 2026.
 
 Use this directory to answer a specific question while following a procedure. These references are not a reading checklist for every task.
 
@@ -13,7 +13,10 @@ Use this directory to answer a specific question while following a procedure. Th
 | Who can make the decision?                               | [Owners and decision authority](decision-authority.md)                 | Confirmed assignments when recorded, unresolved appointments and the required decision evidence   |
 | Which release requirements govern this action?           | [Contracts and release-gate register](contracts-gates.md)              | Contract/version sources, applicability and unresolved dependent gates                            |
 | Does a package convention establish host behaviour?      | [Portable contracts and host-specific behaviour](portability-hosts.md) | Format/host distinctions and their verification limits                                            |
-| Where does guidance come from, and how is it maintained? | [Source, change and private-distribution governance](governance.md)    | Source ownership, maintenance, privacy and dated evidence records                                 |
+| Where does guidance come from, and how is it maintained? | [Source, change and private-distribution governance](governance.md)    | Source ownership, maintenance and privacy                                                         |
+| What changed, and what evidence supported it?            | [SOP library changelog and evidence record](changelog.md)              | Dated amendments, evidence registers and review records                                           |
+| Has this idea already been rejected?                      | [Out-of-scope decisions](out-of-scope.md)                              | Rejected proposals and the evidence needed to reopen them                                         |
+| Which models will run this skill, and how do they read it? | [Write for the target models](target-models.md) | Default target profile, shared prompting rules and how to prove a skill on each model |
 | How do I ground a skill in a supplied transcript?        | [Optional: Create transcript-grounded skills](transcript-skills.md)    | A source-grounding procedure used only for that kind of task                                      |
 
 ## Open specialist detail when it applies

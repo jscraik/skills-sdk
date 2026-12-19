@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping, _fixture_present
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from test_plugin_presentation import _request as presentation_request
@@ -96,6 +97,7 @@ def test_raw_requests_with_unbound_children_are_rejected_at_the_boundary(tmp_pat
     selected = _unbound_child_request(fixture.request, defect)
     _assert_invalid_request(selected)
     result = asyncio.run(check_plugin_quality(fixture.root, selected, assessments=fixture.assessments))
+    assert result.blocker is not None
     assert result.blocker.code == "plugin_quality_request_invalid"
     assert result.children == () and result.initial_capture is None
 
@@ -160,6 +162,7 @@ def test_blocker_codes_must_match_retained_stage_evidence(tmp_path: Path) -> Non
     raw = fixture.check().model_dump(mode="json")
     _assert_forged_blockers_rejected(raw)
     live = fixture.check(presentation=False)
+    assert live.blocker is not None
     assert live.blocker.code == "plugin_quality_presentation_missing"
     assert PluginQualityResult.model_validate(live.model_dump(mode="json")) == live
 
@@ -208,7 +211,9 @@ def test_padded_request_identity_is_rejected_by_every_boundary(
     forged = _padded(fixture.request, defect)
     _assert_invalid_request(forged)
     blocked = fixture.check(request=forged)
+    assert blocked.blocker is not None
     assert blocked.blocker.code == "plugin_quality_request_invalid" and blocked.children == ()
+    assert blocked.blocker is not None
     assert str(fixture.root) not in blocked.blocker.message
     _assert_padded_typed_requests(fixture.request, forged, defect)
     _assert_padded_cli_request(fixture.root, forged, capsys)
@@ -277,6 +282,7 @@ def test_source_changed_requires_the_selected_package_and_revision(tmp_path: Pat
     (root / "assets" / "late.txt").write_text("late")
     valid = _source_changed_receipt(passed, _capture(root), "changed")
     typed = PluginQualityResult.model_validate(valid)
+    assert typed.blocker is not None
     assert typed.blocker.code == "plugin_quality_source_changed"
     SchemaRegistry().validate("plugin-quality.v1", valid)
     _reject_foreign_capture(valid, typed, _foreign(root, defect))
@@ -307,7 +313,7 @@ def _assert_unresolved_capture(root: Path, valid: dict[str, Any]) -> None:
     capture = _capture(root)
     assert capture.status == "blocked" and capture.candidate is None
     unresolved = {**valid, "final_capture": capture.model_dump(mode="json")}
-    assert PluginQualityResult.model_validate(unresolved).final_capture.candidate is None
+    assert _fixture_present(PluginQualityResult.model_validate(unresolved).final_capture).candidate is None
 
 
 @pytest.mark.parametrize("field", ["settings", "image"])
@@ -335,15 +341,15 @@ def _child_errors(name: str, child: object) -> list[object]:
 def test_child_selector_rejects_invalid_and_accepts_direct_paths(tmp_path: Path, path: str) -> None:
     """Model, packaged schemas, registry and public service require a direct skills/<name>."""
     root, payload, found, shown = _plugin(tmp_path)
-    children: Any = payload["children"]
-    forged = {**payload, "children": [{**children[0], "path": path}]}
+    child = {**_fixture_mapping(_fixture_list(payload["children"])[0]), "path": path}
+    forged = {**payload, "children": [child]}
     with pytest.raises(ValidationError):
         PluginQualityRequest.model_validate(forged)
-    assert all(_child_errors(n, forged["children"][0]) for n in ("plugin-quality-request.v1", "plugin-quality.v1"))
+    assert all(_child_errors(n, child) for n in ("plugin-quality-request.v1", "plugin-quality.v1"))
     with pytest.raises(ContractError):
         SchemaRegistry().validate("plugin-quality-request.v1", forged)
     blocked = asyncio.run(check_plugin_quality(root, forged, assessments=found, presentation_request=shown))
     assert blocked.blocker is not None and blocked.blocker.code == "plugin_quality_request_invalid"
     for direct in ("skills/ordinary", "skills/café-技能"):
         for n in ("plugin-quality-request.v1", "plugin-quality.v1"):
-            assert not _child_errors(n, {**children[0], "path": direct})
+            assert not _child_errors(n, {**child, "path": direct})

@@ -376,7 +376,12 @@ def _provider_bearing_model(model_name: str) -> ScenarioObservationV2 | Scenario
     scenario_set = _scenario_v2()
     observations = _observations_v2(scenario_set)
     receipt = evaluate_scenario_set_v2(scenario_set, observations, scorer=_scorer())
-    return {"observation": observations[0], "case_result": receipt.case_results[0], "receipt": receipt}[model_name]
+    models: dict[str, ScenarioObservationV2 | ScenarioCaseResultV2 | EvaluationReceiptV2] = {
+        "observation": observations[0],
+        "case_result": receipt.case_results[0],
+        "receipt": receipt,
+    }
+    return models[model_name]
 
 
 def test_generic_receipt_parser_rejects_provider_v1_inside_evaluation_v2() -> None:

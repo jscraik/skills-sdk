@@ -129,7 +129,7 @@ class _JudgeInputBudget:
         if self.remaining < 0:
             raise ContractError("codex_judge_input_limit", "Judge input exceeds 64 KiB")
         if type(node) is tuple:
-            self.visit_children(cast(tuple[object, ...], node), depth)
+            self.visit_children(node, depth)
 
     def visit_children(self, members: tuple[object, ...], depth: int) -> None:
         for member in members:
@@ -140,7 +140,7 @@ def _judge_input_size(node: object, depth: int) -> int:
     if type(node) is str:
         return len(node) + 2
     if type(node) is tuple and depth < _INPUT_DEPTH_LIMIT:
-        return len(cast(tuple[object, ...], node)) + 1
+        return len(node) + 1
     raise ValueError("judge inputs require bounded strings and canonical tuples")
 
 
@@ -249,7 +249,7 @@ class _JudgeEvents:
         if item.get("type") not in {"reasoning", "agent_message"}:
             raise ContractError("codex_judge_tool_use", "Judge attempted a non-judgment action")
         if kind == "item.completed" and item.get("type") == "agent_message":
-            self.messages.append(_message_text(item))
+            self.messages.append(_message_text(cast(dict[str, object], item)))
 
     def verdict(self, assertion_ids: tuple[str, ...]) -> _Verdict:
         if not self.completed or len(self.messages) != 1:
@@ -271,9 +271,13 @@ def _validated_events(payload: bytes, assertion_ids: tuple[str, ...]) -> _Verdic
 def _decode_event(line: bytes) -> tuple[dict[str, object], str]:
     event = _decode_json(line)
     json.dumps(event, ensure_ascii=False).encode("utf-8")
-    if type(event) is not dict or not isinstance(event.get("type"), str):
+    if type(event) is not dict:
         raise ValueError("event must be a typed object")
-    return event, event["type"]
+    fields = cast(dict[str, object], event)
+    kind = fields.get("type")
+    if not isinstance(kind, str):
+        raise ValueError("event must be a typed object")
+    return fields, kind
 
 
 def _decode_json(data: bytes | str) -> object:

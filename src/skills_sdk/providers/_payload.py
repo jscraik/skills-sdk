@@ -86,7 +86,7 @@ def _validate_usage_counts(value: ProviderUsageMetadata) -> None:
     )
     if any(type(count) is not int for count in counts):
         raise ContractError("invalid_provider_event", "provider usage evidence failed validation")
-    if any(int.bit_length(count) > _MAX_PROVIDER_METADATA_BYTES * 4 for count in counts):
+    if any(cast(int, count).bit_length() > _MAX_PROVIDER_METADATA_BYTES * 4 for count in counts):
         raise ContractError("provider_metadata_too_large", "provider metadata exceeds the byte limit")
 
 

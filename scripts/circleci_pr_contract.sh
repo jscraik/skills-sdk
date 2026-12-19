@@ -103,7 +103,9 @@ else
   jq -e --arg merge "$merge_sha" \
     '.mergeable == true and .merge_commit_sha == $merge' "$metadata/final.json"
   jq -r '.body // ""' "$metadata/final.json" > "$body_file"
-  python3 "$validator" --template "$template" --body-file "$body_file"
+  # Only the final trusted validator sees the verified merge delta and fresh body.
+  SDK_CHANGELOG_BASE="$BASE_SHA" SDK_CHANGELOG_HEAD="$merge_sha" \
+    python3 "$validator" --template "$template" --body-file "$body_file"
   main_metadata > "$metadata/final-main.json"
   final_main="$(main_sha "$metadata/final-main.json")"
   if [[ "$final_main" != "$BASE_SHA" ]]; then

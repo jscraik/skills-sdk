@@ -9,7 +9,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-MIN_MODULE_LINES = 150
 MAX_MODULE_LINES = 500
 MAX_FUNCTION_LINES = 15
 MAX_CONTROL_DEPTH = 3
@@ -265,20 +264,32 @@ def _control_depth(node: ast.AST, parent: ast.AST, depth: int) -> int:
 
 
 def _function_style_findings(relative: str, node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterable[Finding]:
-    size = (node.end_lineno or node.lineno) - node.lineno + 1
     depth = max(_control_depth(statement, node, 0) for statement in node.body)
-    complexity = _cyclomatic_complexity(node)
+    if depth > MAX_CONTROL_DEPTH:
+        yield Finding(
+            relative,
+            node.lineno,
+            "function-depth",
+            f"{node.name}: control-flow depth {depth} exceeds {MAX_CONTROL_DEPTH}",
+        )
+    yield from _callable_findings(relative, node, node.name, node.body)
+
+
+def _callable_findings(
+    relative: str, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, name: str, body: Sequence[ast.AST]
+) -> Iterable[Finding]:
+    size = (node.end_lineno or node.lineno) - node.lineno + 1
+    complexity = _callable_complexity(body)
     for code, label, actual, maximum in (
         ("function-size", "lines", size, MAX_FUNCTION_LINES),
-        ("function-depth", "control-flow depth", depth, MAX_CONTROL_DEPTH),
         ("function-complexity", "cyclomatic complexity", complexity, MAX_FUNCTION_COMPLEXITY),
     ):
         if actual > maximum:
-            yield Finding(relative, node.lineno, code, f"{node.name}: {label} {actual} exceeds {maximum}")
+            yield Finding(relative, node.lineno, code, f"{name}: {label} {actual} exceeds {maximum}")
 
 
-def _cyclomatic_complexity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
-    return 1 + sum(_decision_count(child) for statement in node.body for child in _function_body_nodes(statement))
+def _callable_complexity(body: Sequence[ast.AST]) -> int:
+    return 1 + sum(_decision_count(node) for statement in body for node in _function_body_nodes(statement))
 
 
 def _import_targets(node: ast.Import | ast.ImportFrom, relative: str) -> tuple[str, ...]:
@@ -328,67 +339,20 @@ def _python_findings(root: Path, path: Path) -> list[Finding]:
     relative = _relative(root, path)
     content = path.read_text(encoding="utf-8")
     findings = _suppression_findings(relative, content)
-    line_count = len(content.splitlines())
+    findings.extend(_module_size_findings(relative, content))
     try:
         tree = ast.parse(content, filename=relative)
     except SyntaxError as error:
-        findings.extend(_module_size_findings(relative, line_count))
         return [*findings, Finding(relative, error.lineno or 1, "syntax", error.msg)]
-    findings.extend(_module_size_findings(relative, line_count, _allows_short_module(path, tree)))
     findings.extend(_syntax_tree_findings(relative, tree))
     findings.extend(_dependency_findings(relative, tree))
     return findings
 
 
-def _module_size_findings(relative: str, line_count: int, allows_short_module: bool = False) -> Iterable[Finding]:
-    minimum = 0 if allows_short_module else MIN_MODULE_LINES
-    if not minimum <= line_count <= MAX_MODULE_LINES:
-        yield Finding(relative, 1, "module-size", f"{line_count} lines outside {minimum}-{MAX_MODULE_LINES}")
-
-
-def _allows_short_module(path: Path, tree: ast.Module) -> bool:
-    statements = tree.body[1:] if ast.get_docstring(tree) is not None else tree.body
-    if not statements:
-        return path.name == "__init__.py"
-    return _only_reexports(statements)
-
-
-def _only_reexports(statements: list[ast.stmt]) -> bool:
-    imports = _import_statements(statements)
-    if not imports or len(statements) != len(imports) + 1:
-        return False
-    exports = _literal_exports(statements[-1])
-    return bool(exports) and exports <= _bound_import_names(imports)
-
-
-def _import_statements(statements: list[ast.stmt]) -> list[ast.Import | ast.ImportFrom]:
-    return [statement for statement in statements if isinstance(statement, (ast.Import, ast.ImportFrom))]
-
-
-def _bound_import_names(imports: list[ast.Import | ast.ImportFrom]) -> set[str]:
-    return {alias.asname or alias.name.partition(".")[0] for statement in imports for alias in statement.names}
-
-
-def _literal_exports(statement: ast.stmt) -> set[str]:
-    if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
-        return set()
-    target = statement.targets[0]
-    if not isinstance(target, ast.Name) or target.id != "__all__":
-        return set()
-    return _literal_export_names(statement.value)
-
-
-def _literal_export_names(value: ast.expr) -> set[str]:
-    if not isinstance(value, (ast.List, ast.Tuple)):
-        return set()
-    names = {name for element in value.elts if (name := _export_name(element)) is not None}
-    return names if len(names) == len(value.elts) else set()
-
-
-def _export_name(value: ast.expr) -> str | None:
-    if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.isidentifier():
-        return value.value
-    return None
+def _module_size_findings(relative: str, content: str) -> Iterable[Finding]:
+    line_count = content.count("\n") + int(bool(content) and not content.endswith("\n"))
+    if line_count > MAX_MODULE_LINES:
+        yield Finding(relative, 1, "module-size", f"{line_count} lines exceeds {MAX_MODULE_LINES}")
 
 
 def _syntax_tree_findings(relative: str, tree: ast.AST) -> Iterable[Finding]:
@@ -399,6 +363,8 @@ def _syntax_tree_findings(relative: str, tree: ast.AST) -> Iterable[Finding]:
         if isinstance(node, FUNCTION_NODES):
             yield from _public_function_findings(relative, node)
             yield from _function_style_findings(relative, node)
+        elif isinstance(node, ast.Lambda):
+            yield from _callable_findings(relative, node, "lambda", (node.body,))
         if isinstance(node, (*FUNCTION_NODES, ast.ClassDef)):
             yield from _decorator_findings(relative, node, suppression_decorators, xfail_decorators)
         else:
@@ -408,8 +374,15 @@ def _syntax_tree_findings(relative: str, tree: ast.AST) -> Iterable[Finding]:
 def _statement_findings(relative: str, node: ast.AST, broad_exceptions: set[str]) -> Iterable[Finding]:
     if isinstance(node, ast.Global):
         yield Finding(relative, node.lineno, "global-state", "global declarations are forbidden")
-    elif isinstance(node, ast.ExceptHandler) and _catches_broad_exception(node.type, broad_exceptions):
+    elif isinstance(node, ast.ExceptHandler):
+        yield from _exception_findings(relative, node, broad_exceptions)
+
+
+def _exception_findings(relative: str, node: ast.ExceptHandler, broad_exceptions: set[str]) -> Iterable[Finding]:
+    if _catches_broad_exception(node.type, broad_exceptions):
         yield Finding(relative, node.lineno, "broad-except", "catch a specific exception")
+    if all(isinstance(statement, ast.Pass) for statement in node.body):
+        yield Finding(relative, node.lineno, "empty-except", "handle or propagate the exception")
 
 
 def _decorator_findings(
@@ -438,6 +411,18 @@ def _dependency_findings(relative: str, tree: ast.AST) -> Iterable[Finding]:
 def _import_findings(
     relative: str, node: ast.Import | ast.ImportFrom, forbidden: tuple[str, ...], child_prefixes: tuple[str, ...]
 ) -> Iterable[Finding]:
+    root_facade = _forbidden_sdk_facade(node, relative, forbidden)
     for target in _import_targets(node, relative):
-        if target in forbidden or target.startswith(child_prefixes):
-            yield Finding(relative, node.lineno, "dependency-direction", f"forbidden import {target!r}")
+        if root_facade or target in forbidden or target.startswith(child_prefixes):
+            yield Finding(
+                relative,
+                node.lineno,
+                "dependency-direction",
+                f"forbidden import {target!r}. Use an allowed owning module.",
+            )
+
+
+def _forbidden_sdk_facade(node: ast.Import | ast.ImportFrom, relative: str, forbidden: tuple[str, ...]) -> bool:
+    return (
+        "skills_sdk" in forbidden and isinstance(node, ast.ImportFrom) and _import_base(node, relative) == "skills_sdk"
+    )

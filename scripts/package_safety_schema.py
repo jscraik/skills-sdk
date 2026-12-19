@@ -312,9 +312,11 @@ def _append_registry_public_text_constraint(property_schema: dict[str, Any], fil
 
 def append_registry_identity_constraints(schema: Any, filename: str, root_schema: dict[str, Any] | None = None) -> None:
     """Apply registry public-text constraints at their generated schema boundaries."""
+    root: dict[str, Any] | None
     if isinstance(schema, dict):
-        root = schema if root_schema is None else root_schema
-        _append_registry_fields(schema, filename, root)
+        resolved = schema if root_schema is None else root_schema
+        _append_registry_fields(schema, filename, resolved)
+        root = resolved
     else:
         root = root_schema
     for child in _schema_children(schema):

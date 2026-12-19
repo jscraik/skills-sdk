@@ -1,6 +1,6 @@
 # Contracts and release-gate register
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 11 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft; operational checks not performed · **Prepared:** 23 October 2026 · **Revised:** 18 December 2026
 
 **Form:** Reference
 
@@ -40,7 +40,7 @@ These are responsibility types, not appointments or newly implemented gates. For
 | Gate registration, invocation and result consumption                 | Selected host/workflow adapter                          | Configuration/event, entrypoint, inputs/decision, propagated result and consuming gate; evidence for the actual invoked path and supported contexts                                                                                                        |
 | Shared-state identity, lifetime and cleanup                          | Runtime, cache, session manager or other resource owner | Served identity/configuration, validity and permitted sharing, created versus pre-existing resources, cleanup/handoff ownership and applicable overlap/reuse evidence                                                                                      |
 
-An unavailable mandatory check blocks its dependent action with a useful diagnostic. An advisory heuristic remains a review signal unless an applicable governing requirement authorises enforcement; retain its tested coverage, limitations and permitted exceptions. Prose describes these responsibilities; the owning implementation must enforce them. The [HumanLayer fixture backlog](governance.md#humanlayer-fixture-backlog) gives selectable examples for these existing responsibilities; it neither implements gates nor changes the managed active-scenario set. The [pstack review examples](governance.md), under “Pstack worked cases”, provide further selectable cases for these responsibilities. They do not describe implemented Skills SDK controls or change the inspected SDK coverage below.
+An unavailable mandatory check blocks its dependent action with a useful diagnostic. An advisory heuristic remains a review signal unless an applicable governing requirement authorises enforcement; retain its tested coverage, limitations and permitted exceptions. Prose describes these responsibilities; the owning implementation must enforce them. The [HumanLayer fixture backlog](changelog.md#humanlayer-fixture-backlog) gives selectable examples for these existing responsibilities; it neither implements gates nor changes the managed active-scenario set. The [pstack review examples](changelog.md), under “Pstack worked cases”, provide further selectable cases for these responsibilities. They do not describe implemented Skills SDK controls or change the inspected SDK coverage below.
 
 ## Inspected SDK coverage at the pinned revision
 

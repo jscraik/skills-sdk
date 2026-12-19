@@ -269,10 +269,12 @@ def test_quality_applied_policy_boundaries_and_recovery(tmp_path: Path) -> None:
     payload = _request(tmp_path)
     package = _package_path(tmp_path)
     result = asyncio.run(check_local_quality(package, payload, assessment=_assessment(package)))
+    assert result.request is not None
     assert result.applied_policy == result.request.policy
     _assert_applied_policy_boundary(result)
     required = {**payload, "policy": {"required_files": ["missing.md"]}}
     rejected = asyncio.run(check_local_quality(package, required))
+    assert rejected.request is not None
     assert rejected.blocked_stage == "intake" and rejected.applied_policy == rejected.request.policy
     _verify_registry_receipt(rejected)
     _verify_registry_receipt(result)

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present, _invoke_untyped_fixture
 from test_codex_judge import _events, _executable, _retain_noop
 from test_live_selected_case import _Provider, _safety_for, _setup
 
@@ -119,13 +120,17 @@ def _invalid_assertion_input(inputs: SelectedCaseJudgeInput, root: Path, malform
     if malformed == "weaker":
         return replace(inputs, assertions=inputs.assertions[:1])
     if malformed == "extra_field":
-        return replace(inputs, assertions=tuple((*item, "unbound instruction") for item in inputs.assertions))
+        return _invoke_untyped_fixture(
+            replace, inputs, assertions=tuple((*item, "unbound instruction") for item in inputs.assertions)
+        )
     field, value = _assertion_mutation(inputs, root, malformed)
     first = list(inputs.assertions[0])
     first[field] = value
     changed = (tuple(first), *inputs.assertions[1:])
     contract = [{"id": item[0], "type": item[1], "all_of": item[2], "any_of": item[3]} for item in changed]
-    return replace(inputs, assertions=changed, assertion_contract_sha256=codex_judge.canonical_json_sha256(contract))
+    return _invoke_untyped_fixture(
+        replace, inputs, assertions=changed, assertion_contract_sha256=codex_judge.canonical_json_sha256(contract)
+    )
 
 
 async def _failed_retention(ref: str, data: bytes) -> None:
@@ -170,7 +175,7 @@ async def _run_selected_case(
     events: list[str],
     adapter: CodexJudgeAdapter,
 ) -> EvaluationReceiptV2:
-    inputs = SelectedCaseExecutionInput(payload, _safety_for(definition, request))
+    inputs = SelectedCaseExecutionInput(dict(payload), _safety_for(definition, request))
     return await live_selected_case.execute_selected_case_with_judge(
         definition, request, inputs, _Provider(request, events), adapter
     )
@@ -262,7 +267,7 @@ def test_retention_is_async_and_obeys_enclosing_deadline(tmp_path: Path) -> None
     definition, inputs = _selected_case_input(tmp_path, "Actual response")
     executable = _selected_case_executable(tmp_path, definition)
     with pytest.raises(ValueError, match="async host callback"):
-        _selected_adapter(executable, tmp_path, lambda ref, data: None)
+        _invoke_untyped_fixture(_selected_adapter, executable, tmp_path, lambda ref, data: None)
 
     asyncio.run(_assert_retention_deadline(executable, tmp_path, inputs))
 
@@ -276,7 +281,7 @@ def test_selected_case_outer_deadline_remains_authoritative(tmp_path: Path, monk
 
     receipt = asyncio.run(_run_selected_case(definition, payload, request, events, adapter))
     assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker.code == "judge_timeout"
+    assert _fixture_present(receipt.case_results[0].blocker).code == "judge_timeout"
     assert not list(tmp_path.glob("sdk-judge-*"))
 
 

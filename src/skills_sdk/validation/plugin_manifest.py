@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 from itertools import chain
-from typing import Literal
+from typing import Literal, cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.models.plugin import PLUGIN_MANIFEST_MAX_BYTES, PLUGIN_SCHEMA_URI, PortablePluginManifest
@@ -166,7 +166,7 @@ def _selected_settings(
 def inline_openai_settings(extensions: object) -> dict[str, object] | None:
     """Select the OpenAI extension when it is an object."""
     inline = extensions.get("com.openai") if type(extensions) is dict else None
-    return inline if type(inline) is dict else None
+    return cast(dict[str, object], inline) if type(inline) is dict else None
 
 
 def _project_manifest(

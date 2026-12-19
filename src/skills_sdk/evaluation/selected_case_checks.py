@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, TypeGuard, cast
 
 from pydantic import JsonValue
 
@@ -148,12 +148,16 @@ def _required_terms(raw: dict[object, object], field: str) -> tuple[str, ...]:
     return tuple(terms)
 
 
+def _is_direct_category(value: str) -> TypeGuard[Literal["happy", "pressure", "regression"]]:
+    return value in {"happy", "pressure", "regression"}
+
+
 def _category(value: object) -> Literal["happy", "pressure", "boundary", "regression"]:
     """Map supported package categories onto the evaluation-v2 contract."""
     if not isinstance(value, str):
         raise ContractError(code="invalid_selected_case", message="selected case category must be text")
-    if value in {"happy", "pressure", "regression"}:
-        return cast(Literal["happy", "pressure", "regression"], value)
+    if _is_direct_category(value):
+        return value
     if value in {"boundary", "edge", "negative"}:
         return "boundary"
     raise ContractError(code="invalid_selected_case", message="selected case category is unsupported")

@@ -127,7 +127,7 @@ def _retain_judge_invocation_count(
 def assess_native_matched_pair(
     plan: object,
     lane: Literal["local", "cloud"],
-    calibrations: tuple[object, object],
+    calibrations: tuple[object, ...],
     baseline: object,
     candidate: object,
 ) -> NativeMatchedPairAssessment:
@@ -156,7 +156,7 @@ def _blocked_native_matched_pair(
 def _assessed_native_pair(
     plan: NativeMatchedComparisonPlan,
     lane: Literal["local", "cloud"],
-    calibrations: tuple[object, object],
+    calibrations: tuple[object, ...],
     judgments: tuple[object, object],
 ) -> NativeMatchedPairAssessment:
     bundles = cast(tuple[NativeMatchedVariantCalibrationBundle, ...], calibrations)

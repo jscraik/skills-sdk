@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
@@ -55,7 +55,7 @@ def _model_members(value: BaseModel) -> dict[str, object]:
 
 
 @contextmanager
-def _visit_container(value: object, active: set[int]) -> Iterator[None]:
+def _visit_container(value: object, active: set[int]) -> Generator[None]:
     identity = id(value)
     if identity in active:
         raise ValueError("presentation evidence cannot contain cycles")
@@ -128,9 +128,9 @@ def _normalise(value: object, budget: list[int], active: set[int], depth: int = 
 
 def _normalise_value(value: object, budget: list[int], active: set[int], depth: int) -> object:
     if type(value) is dict:
-        return _normalise_mapping(value, budget, active, depth)
-    if type(value) in (list, tuple):
-        return _normalise_sequence(value, budget, active, depth)
+        return _normalise_mapping(cast(dict[str, object], value), budget, active, depth)
+    if type(value) is list or type(value) is tuple:
+        return _normalise_sequence(cast(list[object] | tuple[object, ...], value), budget, active, depth)
     return _normalise_scalar(value)
 
 

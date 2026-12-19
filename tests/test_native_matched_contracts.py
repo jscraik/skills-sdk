@@ -27,6 +27,10 @@ from skills_sdk.models.matched_comparison import MatchedComparisonPlan
 from skills_sdk.models.matched_ingress import _canonical_matched_input
 from skills_sdk.models.provider import ProviderIdentityV2
 
+type _NativePairFixture = tuple[
+    NativeMatchedComparisonPlan, tuple[NativeMatchedVariantCalibrationBundle, NativeMatchedVariantCalibrationBundle]
+]
+
 
 def test_native_supplied_consumer_requires_both_exact_bundles(tmp_path: Path) -> None:
     plan, bundles = _native_pair(tmp_path)
@@ -43,12 +47,14 @@ def test_native_supplied_consumer_requires_both_exact_bundles(tmp_path: Path) ->
 
 
 @pytest.fixture(scope="module")
-def native_pair_fixture(tmp_path_factory: pytest.TempPathFactory) -> tuple[object, object]:
+def native_pair_fixture(tmp_path_factory: pytest.TempPathFactory) -> _NativePairFixture:
     return _native_pair(tmp_path_factory.mktemp("native-pair"))
 
 
 @pytest.mark.parametrize("change", ["candidate", "modes", "targets", "settings", "child", "extra"])
-def test_reconstructed_bundle_binding_rejects_and_recovers(native_pair_fixture: object, change: str) -> None:
+def test_reconstructed_bundle_binding_rejects_and_recovers(
+    native_pair_fixture: _NativePairFixture, change: str
+) -> None:
     """Reconstruct missing bundle-neighbour coverage; original bytes unavailable."""
     plan, bundles = native_pair_fixture
     raw = bundles[1].model_dump(mode="json")
@@ -58,7 +64,9 @@ def test_reconstructed_bundle_binding_rejects_and_recovers(native_pair_fixture: 
 
 
 @pytest.mark.parametrize("change", ["modes", "candidate"])
-def test_reconstructed_rebound_bundle_still_requires_exact_capture(native_pair_fixture: object, change: str) -> None:
+def test_reconstructed_rebound_bundle_still_requires_exact_capture(
+    native_pair_fixture: _NativePairFixture, change: str
+) -> None:
     """Reach the capture join after rebinding the superficial bundle digest."""
     plan, bundles = native_pair_fixture
     raw = bundles[1].model_dump(mode="json")
@@ -73,7 +81,7 @@ def test_reconstructed_rebound_bundle_still_requires_exact_capture(native_pair_f
 
 
 @pytest.mark.parametrize("change", ["trials", "case_count", "rubric", "settings", "digest", "dimensions"])
-def test_native_plan_and_supplied_evidence_boundaries(native_pair_fixture: object, change: str) -> None:
+def test_native_plan_and_supplied_evidence_boundaries(native_pair_fixture: _NativePairFixture, change: str) -> None:
     plan, bundles = native_pair_fixture
     raw = plan.model_dump(mode="json")
     left, right = _pair_judgment(plan, "baseline", 2.5), _pair_judgment(plan, "candidate", 4.0)
@@ -85,7 +93,7 @@ def test_native_plan_and_supplied_evidence_boundaries(native_pair_fixture: objec
     assert assess_native_matched_pair(raw, "local", bundles, left, right).status == "blocked"
 
 
-def test_native_ingress_rejects_forgery_cycles_and_coercion(native_pair_fixture: object) -> None:
+def test_native_ingress_rejects_forgery_cycles_and_coercion(native_pair_fixture: _NativePairFixture) -> None:
     plan, bundles = native_pair_fixture
     source = bundles[0].targets[0].receipt
     _reject_altered_judgments(source)
@@ -97,7 +105,7 @@ def test_native_ingress_rejects_forgery_cycles_and_coercion(native_pair_fixture:
     assert NativeMatchedComparisonPlan.model_validate(plan) == plan
 
 
-def test_native_public_packaged_schemas_and_semantics(native_pair_fixture: object) -> None:
+def test_native_public_packaged_schemas_and_semantics(native_pair_fixture: _NativePairFixture) -> None:
     plan, bundles = native_pair_fixture
     left, right = _pair_judgment(plan, "baseline", 2.5), _pair_judgment(plan, "candidate", 4.0)
     result = assess_native_matched_pair(plan, "local", bundles, left, right)
@@ -118,9 +126,17 @@ def test_native_ingress_graph_does_not_expand_numeric_ingress() -> None:
         _canonical_matched_input(raw, native=True)
 
 
-def _with_native_mcp_names(plan: object, names: tuple[str, ...], form: str, index: int) -> tuple[object, object]:
+def _native_parameters(lane: NativeMatchedLaneSpec) -> CodexNativeJudgeParameters:
+    parameters = lane.judge_parameters
+    assert isinstance(parameters, CodexNativeJudgeParameters)
+    return parameters
+
+
+def _with_native_mcp_names(
+    plan: NativeMatchedComparisonPlan, names: tuple[str, ...], form: str, index: int
+) -> tuple[object, object]:
     original = plan.lanes[index]
-    parameters = original.judge_parameters.model_copy(update={"disabled_mcp_servers": names})
+    parameters = _native_parameters(original).model_copy(update={"disabled_mcp_servers": names})
     identity = original.judge.model_copy(
         update={"adapter_version_or_digest": _judge_identity_digest(parameters, plan.rubric)}
     )
@@ -136,7 +152,7 @@ def _with_native_mcp_names(plan: object, names: tuple[str, ...], form: str, inde
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize("name", ["sk-fixture-not-a-secret", "ghp_fixture_not_a_secret", "AKIA_fixture_not_a_secret"])
 def test_private_mcp_names_cannot_reach_native_plan_or_blocked_receipt(
-    native_pair_fixture: object, form: str, index: int, name: str
+    native_pair_fixture: _NativePairFixture, form: str, index: int, name: str
 ) -> None:
     plan, bundles = native_pair_fixture
     malformed, lane = _with_native_mcp_names(plan, (name,), form, index)
@@ -152,7 +168,7 @@ def test_private_mcp_names_cannot_reach_native_plan_or_blocked_receipt(
 
 @pytest.mark.parametrize("form", ["raw", "typed", "copied"])
 def test_public_mcp_names_remain_valid_in_native_plan_and_blocked_receipt(
-    native_pair_fixture: object, form: str
+    native_pair_fixture: _NativePairFixture, form: str
 ) -> None:
     plan, bundles = native_pair_fixture
     supplied, lane = _with_native_mcp_names(plan, ("filesystem", "github", "project_tools"), form, 1)

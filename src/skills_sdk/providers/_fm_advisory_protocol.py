@@ -7,7 +7,7 @@ import json
 import math
 from collections.abc import Set
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.models.advisory import AdvisoryEvidence, FMAdvisoryRequest, FMAdvisoryResult
@@ -171,7 +171,7 @@ def _checked_ids(ids: object) -> list[str]:
         raise ValueError("invalid evidence IDs")
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate evidence IDs")
-    return ids
+    return cast(list[str], ids)
 
 
 def _bound_evidence(atoms: dict[str, SourceAtom], item: str, role: str) -> AdvisoryEvidence:

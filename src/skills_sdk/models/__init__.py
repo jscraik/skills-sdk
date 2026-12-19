@@ -1,247 +1,270 @@
 """Typed package and plugin inventory contracts."""
 
-from skills_sdk.models.advisory import AdvisoryDocument, AdvisoryEvidence, FMAdvisoryRequest, FMAdvisoryResult
-from skills_sdk.models.content_review import (
-    ContentReviewAssessment,
-    ContentReviewExecutionResult,
-    ContentReviewItem,
-    ContentReviewResult,
-)
-from skills_sdk.models.coverage import (
-    ClaimCoverage,
-    CoverageClaim,
-    CoverageGap,
-    ScenarioCoveragePlan,
-    ScenarioCoverageResult,
-)
-from skills_sdk.models.evaluation import (
-    EvaluationReceipt,
-    ScenarioCase,
-    ScenarioCaseResult,
-    ScenarioObservation,
-    ScenarioSet,
-    ScorerProfile,
-)
-from skills_sdk.models.evaluation_v2 import (
-    EvaluationReceiptV2,
-    ScenarioCaseResultV2,
-    ScenarioCaseV2,
-    ScenarioObservationV2,
-    ScenarioSetV2,
-)
-from skills_sdk.models.intake import (
-    SkillPackageIntakeContext,
-    SkillPackageIntakeContextV2,
-    SkillPackageIntakeContextV3,
-    SkillPackageIntakeReceipt,
-    SkillPackageIntakeReceiptV2,
-    SkillPackageIntakeReceiptV3,
-    build_intake_decision,
-)
-from skills_sdk.models.inventory import (
-    FormatChecks,
-    MantraAssessment,
-    MantraPrinciple,
-    MantraStatus,
-    PackageDisposition,
-    PackageInventory,
-    PackageInventoryRecord,
-    PackageInventoryRecordV2,
-    PackageInventoryV2,
-    PackageType,
-    RecommendedMechanism,
-    RightsStatus,
-    RiskClass,
-    RuntimeVisibility,
-    SourceProvenance,
-    ValueDecision,
-    ValueDecisionV2,
-)
-from skills_sdk.models.lifecycle import InstallPlan, RuntimeFile, RuntimeLock, RuntimeLockEntry, RuntimeTarget
-from skills_sdk.models.maintenance import (
-    EntrypointMaintenanceBlocker,
-    EntrypointMaintenanceResult,
-    RuntimeCopyComparison,
-)
-from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
-from skills_sdk.models.matched_comparison import (
-    MatchedCaseBinding,
-    MatchedComparisonPlan,
-    MatchedComparisonRubric,
-    MatchedDimensionJudgment,
-    MatchedLaneSpec,
-    MatchedPairAssessment,
-    MatchedRubricDimension,
-    MatchedVariantJudgment,
-)
-from skills_sdk.models.matched_execution import MatchedExecutedPair, MatchedExecutionReceipt
-from skills_sdk.models.matched_feedback import (
-    MatchedCloudRegressionReceipt,
-    MatchedRegressionAssignment,
-    MatchedRegressionReceipt,
-)
-from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt, MatchedCloudHandoff
-from skills_sdk.models.matched_plugin_calibration import MatchedCalibrationTarget, MatchedVariantCalibrationBundle
-from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope, MatchedPluginScope
-from skills_sdk.models.matched_policy import (
-    MatchedCaseSummary,
-    MatchedLaneSummary,
-    MatchedRunBudget,
-    MatchedSelectionPolicy,
-)
-from skills_sdk.models.native_judge import CodexNativeJudgeParameters
-from skills_sdk.models.native_matched import (
-    NativeMatchedCalibrationReceipt,
-    NativeMatchedCalibrationTarget,
-    NativeMatchedComparisonPlan,
-    NativeMatchedLaneSpec,
-    NativeMatchedPairAssessment,
-    NativeMatchedVariantCalibrationBundle,
-)
-from skills_sdk.models.native_quality import (
-    NativeLocalCheckRequest,
-    NativeLocalCheckResult,
-    NativeScorerCalibrationReceipt,
-    NativeScorerQualityReceipt,
-)
-from skills_sdk.models.observed_calibration import (
-    CalibrationJudgeVerdict,
-    HeldOutCalibrationProbe,
-    NativeCalibrationPlan,
-    NativeCalibrationReceipt,
-    ObservedCalibrationPlan,
-    ObservedCalibrationProbeResult,
-    ObservedCalibrationReceipt,
-)
-from skills_sdk.models.package import (
-    ArchivePackageSource,
-    ArchiveSourceProvenance,
-    ArchiveSourceSnapshot,
-    IntakeChecks,
-    IntakeDecision,
-    IntakeDecisionStatus,
-    NormalizedPackage,
-    NormalizedPackageV2,
-    NormalizedPackageV3,
-    OwnershipState,
-    PackageCandidateIdentity,
-    PackageLifecycleState,
-    PackageOwner,
-    PackageSource,
-    PackageSourceKind,
-    PluginIdentity,
-    SavedReleasePackageSource,
-    SavedReleaseProvenance,
-    SavedReleaseSnapshot,
-    SkillIdentity,
-)
-from skills_sdk.models.packaging import (
-    PackageArchiveVerificationPolicy,
-    PackageArchiveVerificationReceipt,
-    PackageFileRole,
-    PackageHardeningCheck,
-    PackageHardeningPolicy,
-    PackageHardeningReceipt,
-    PackageManifest,
-    PackageManifestFile,
-    PackageManifestProvenance,
-    PackageReceipt,
-    PackageReceiptBlocker,
-    PackageReceiptV2,
-)
-from skills_sdk.models.plugin import (
-    PluginCapturedFile,
-    PluginPackageValidation,
-    PluginSkillBinding,
-    PluginValidationPolicy,
-    PortablePluginManifest,
-)
-from skills_sdk.models.plugin_normalization import PluginNormalizationMetadata, PluginNormalizationReceipt
-from skills_sdk.models.plugin_presentation import (
-    PluginImageApproval,
-    PluginPresentationCheck,
-    PluginPresentationCopyApproval,
-    PluginPresentationImage,
-    PluginPresentationRequest,
-)
-from skills_sdk.models.plugin_quality import (
-    PluginQualityRequest,
-    PluginQualityRequestV2,
-    PluginQualityRequestV3,
-    PluginQualityResult,
-    PluginQualityResultV2,
-    PluginQualityResultV3,
-)
-from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
-from skills_sdk.models.pr_sweep import PrSweepDirtyState, PrSweepFinding, PrSweepValidationResult
-from skills_sdk.models.pre_execution_safety import CapabilitySafetyReview, PreExecutionSafetyEvidence
-from skills_sdk.models.provider import ProviderIdentity, ProviderIdentityV2
-from skills_sdk.models.provider_call import (
-    ProviderCallPublicResult,
-    ProviderCostObservation,
-    TextProviderAdapterDescriptor,
-)
-from skills_sdk.models.provider_execution import (
-    ProviderExecutionBlocker,
-    ProviderExecutionError,
-    ProviderExecutionRequest,
-    ProviderExecutionResult,
-    ProviderUsageMetadata,
-)
-from skills_sdk.models.quality_workflow import (
-    LocalCheckRequestV2,
-    LocalCheckRequestV3,
-    LocalCheckRequestV4,
-    LocalCheckResultV2,
-    LocalCheckResultV3,
-    LocalCheckResultV4,
-    LocalQualityPolicy,
-    LocalQualityStage,
-)
-from skills_sdk.models.registry import (
-    RegistryIdentity,
-    RegistryPreparationBlocker,
-    RegistryPreparationReceipt,
-    RegistryPreparationRequest,
-    RegistryPreparationWarning,
-)
-from skills_sdk.models.risk import RiskClassification, RiskSensor, SecurityFinding, SecurityScreeningResult
-from skills_sdk.models.runtime_evidence import (
-    ActivationObservation,
-    DiscoveryObservation,
-    InstallationResult,
-    MutationRaceEvidence,
-    RollbackJournal,
-    RollbackJournalEntry,
-    RollbackOutcome,
-    RuntimeAdapterIdentity,
-    RuntimeEvidenceBlocker,
-    RuntimeOutcomeReceipt,
-)
-from skills_sdk.models.safety import (
-    PackageSafetyBlocker,
-    PackageSafetyEvidenceReceipt,
-    PackageSafetyEvidenceReference,
-    PackageSafetyFinding,
-    PackageSafetyReviewer,
-)
-from skills_sdk.models.scenario_quality import (
-    ScenarioQualityAppliedPolicy,
-    ScenarioQualityAppliedPolicyV2,
-    ScenarioQualityFinding,
-    ScenarioQualityReceipt,
-    ScenarioQualityReceiptV2,
-)
-from skills_sdk.models.scorer_quality import (
-    ScorerCalibrationAppliedPolicy,
-    ScorerCalibrationMetrics,
-    ScorerCalibrationRates,
-    ScorerCalibrationReceipt,
-    ScorerJudgeParameters,
-    ScorerQualityReceipt,
-)
-from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
-from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
+from importlib import import_module as _import_module
+from typing import TYPE_CHECKING
+
+from skills_sdk.models._exports import MODEL_MODULES as _MODULES
+
+if TYPE_CHECKING:
+    from skills_sdk.models.advisory import AdvisoryDocument, AdvisoryEvidence, FMAdvisoryRequest, FMAdvisoryResult
+    from skills_sdk.models.content_review import (
+        ContentReviewAssessment,
+        ContentReviewExecutionResult,
+        ContentReviewItem,
+        ContentReviewResult,
+    )
+    from skills_sdk.models.coverage import (
+        ClaimCoverage,
+        CoverageClaim,
+        CoverageGap,
+        ScenarioCoveragePlan,
+        ScenarioCoverageResult,
+    )
+    from skills_sdk.models.evaluation import (
+        EvaluationReceipt,
+        ScenarioCase,
+        ScenarioCaseResult,
+        ScenarioObservation,
+        ScenarioSet,
+        ScorerProfile,
+    )
+    from skills_sdk.models.evaluation_v2 import (
+        EvaluationReceiptV2,
+        ScenarioCaseResultV2,
+        ScenarioCaseV2,
+        ScenarioObservationV2,
+        ScenarioSetV2,
+    )
+    from skills_sdk.models.intake import (
+        SkillPackageIntakeContext,
+        SkillPackageIntakeContextV2,
+        SkillPackageIntakeContextV3,
+        SkillPackageIntakeReceipt,
+        SkillPackageIntakeReceiptV2,
+        SkillPackageIntakeReceiptV3,
+        build_intake_decision,
+    )
+    from skills_sdk.models.inventory import (
+        FormatChecks,
+        MantraAssessment,
+        MantraPrinciple,
+        MantraStatus,
+        PackageDisposition,
+        PackageInventory,
+        PackageInventoryRecord,
+        PackageInventoryRecordV2,
+        PackageInventoryV2,
+        PackageType,
+        RecommendedMechanism,
+        RightsStatus,
+        RiskClass,
+        RuntimeVisibility,
+        SourceProvenance,
+        ValueDecision,
+        ValueDecisionV2,
+    )
+    from skills_sdk.models.lifecycle import InstallPlan, RuntimeFile, RuntimeLock, RuntimeLockEntry, RuntimeTarget
+    from skills_sdk.models.maintenance import (
+        EntrypointMaintenanceBlocker,
+        EntrypointMaintenanceResult,
+        RuntimeCopyComparison,
+    )
+    from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
+    from skills_sdk.models.matched_comparison import (
+        MatchedCaseBinding,
+        MatchedComparisonPlan,
+        MatchedComparisonRubric,
+        MatchedDimensionJudgment,
+        MatchedLaneSpec,
+        MatchedPairAssessment,
+        MatchedRubricDimension,
+        MatchedVariantJudgment,
+    )
+    from skills_sdk.models.matched_execution import MatchedExecutedPair, MatchedExecutionReceipt
+    from skills_sdk.models.matched_feedback import (
+        MatchedCloudRegressionReceipt,
+        MatchedRegressionAssignment,
+        MatchedRegressionReceipt,
+    )
+    from skills_sdk.models.matched_handoff import MatchedCloudExecutionReceipt, MatchedCloudHandoff
+    from skills_sdk.models.matched_plugin_calibration import MatchedCalibrationTarget, MatchedVariantCalibrationBundle
+    from skills_sdk.models.matched_plugin_scope import MatchedPluginCaseScope, MatchedPluginScope
+    from skills_sdk.models.matched_policy import (
+        MatchedCaseSummary,
+        MatchedLaneSummary,
+        MatchedRunBudget,
+        MatchedSelectionPolicy,
+    )
+    from skills_sdk.models.native_judge import CodexNativeJudgeParameters
+    from skills_sdk.models.native_matched import (
+        NativeMatchedCalibrationReceipt,
+        NativeMatchedCalibrationTarget,
+        NativeMatchedComparisonPlan,
+        NativeMatchedLaneSpec,
+        NativeMatchedPairAssessment,
+        NativeMatchedVariantCalibrationBundle,
+    )
+    from skills_sdk.models.native_quality import (
+        NativeLocalCheckRequest,
+        NativeLocalCheckResult,
+        NativeScorerCalibrationReceipt,
+        NativeScorerQualityReceipt,
+    )
+    from skills_sdk.models.observed_calibration import (
+        CalibrationJudgeVerdict,
+        HeldOutCalibrationProbe,
+        NativeCalibrationPlan,
+        NativeCalibrationReceipt,
+        ObservedCalibrationPlan,
+        ObservedCalibrationProbeResult,
+        ObservedCalibrationReceipt,
+    )
+    from skills_sdk.models.package import (
+        ArchivePackageSource,
+        ArchiveSourceProvenance,
+        ArchiveSourceSnapshot,
+        IntakeChecks,
+        IntakeDecision,
+        IntakeDecisionStatus,
+        NormalizedPackage,
+        NormalizedPackageV2,
+        NormalizedPackageV3,
+        OwnershipState,
+        PackageCandidateIdentity,
+        PackageLifecycleState,
+        PackageOwner,
+        PackageSource,
+        PackageSourceKind,
+        PluginIdentity,
+        SavedReleasePackageSource,
+        SavedReleaseProvenance,
+        SavedReleaseSnapshot,
+        SkillIdentity,
+    )
+    from skills_sdk.models.packaging import (
+        PackageArchiveVerificationPolicy,
+        PackageArchiveVerificationReceipt,
+        PackageFileRole,
+        PackageHardeningCheck,
+        PackageHardeningPolicy,
+        PackageHardeningReceipt,
+        PackageManifest,
+        PackageManifestFile,
+        PackageManifestProvenance,
+        PackageReceipt,
+        PackageReceiptBlocker,
+        PackageReceiptV2,
+    )
+    from skills_sdk.models.plugin import (
+        PluginCapturedFile,
+        PluginPackageValidation,
+        PluginSkillBinding,
+        PluginValidationPolicy,
+        PortablePluginManifest,
+    )
+    from skills_sdk.models.plugin_normalization import PluginNormalizationMetadata, PluginNormalizationReceipt
+    from skills_sdk.models.plugin_presentation import (
+        PluginImageApproval,
+        PluginPresentationCheck,
+        PluginPresentationCopyApproval,
+        PluginPresentationImage,
+        PluginPresentationRequest,
+    )
+    from skills_sdk.models.plugin_quality import (
+        PluginQualityRequest,
+        PluginQualityRequestV2,
+        PluginQualityRequestV3,
+        PluginQualityRequestV4,
+        PluginQualityResult,
+        PluginQualityResultV2,
+        PluginQualityResultV3,
+        PluginQualityResultV4,
+    )
+    from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
+    from skills_sdk.models.pr_sweep import PrSweepDirtyState, PrSweepFinding, PrSweepValidationResult
+    from skills_sdk.models.pre_execution_safety import CapabilitySafetyReview, PreExecutionSafetyEvidence
+    from skills_sdk.models.provider import ProviderIdentity, ProviderIdentityV2
+    from skills_sdk.models.provider_call import (
+        ProviderCallPublicResult,
+        ProviderCostObservation,
+        TextProviderAdapterDescriptor,
+    )
+    from skills_sdk.models.provider_execution import (
+        ProviderExecutionBlocker,
+        ProviderExecutionError,
+        ProviderExecutionRequest,
+        ProviderExecutionResult,
+        ProviderUsageMetadata,
+    )
+    from skills_sdk.models.quality_workflow import (
+        LocalCheckRequestV2,
+        LocalCheckRequestV3,
+        LocalCheckRequestV4,
+        LocalCheckResultV2,
+        LocalCheckResultV3,
+        LocalCheckResultV4,
+        LocalQualityPolicy,
+        LocalQualityStage,
+    )
+    from skills_sdk.models.registry import (
+        RegistryIdentity,
+        RegistryPreparationBlocker,
+        RegistryPreparationReceipt,
+        RegistryPreparationRequest,
+        RegistryPreparationWarning,
+    )
+    from skills_sdk.models.risk import RiskClassification, RiskSensor, SecurityFinding, SecurityScreeningResult
+    from skills_sdk.models.runtime_evidence import (
+        ActivationObservation,
+        DiscoveryObservation,
+        InstallationResult,
+        MutationRaceEvidence,
+        RollbackJournal,
+        RollbackJournalEntry,
+        RollbackOutcome,
+        RuntimeAdapterIdentity,
+        RuntimeEvidenceBlocker,
+        RuntimeOutcomeReceipt,
+    )
+    from skills_sdk.models.safety import (
+        PackageSafetyBlocker,
+        PackageSafetyEvidenceReceipt,
+        PackageSafetyEvidenceReference,
+        PackageSafetyFinding,
+        PackageSafetyReviewer,
+    )
+    from skills_sdk.models.scenario_quality import (
+        ScenarioQualityAppliedPolicy,
+        ScenarioQualityAppliedPolicyV2,
+        ScenarioQualityFinding,
+        ScenarioQualityReceipt,
+        ScenarioQualityReceiptV2,
+    )
+    from skills_sdk.models.scorer_quality import (
+        ScorerCalibrationAppliedPolicy,
+        ScorerCalibrationMetrics,
+        ScorerCalibrationRates,
+        ScorerCalibrationReceipt,
+        ScorerJudgeParameters,
+        ScorerQualityReceipt,
+    )
+    from skills_sdk.models.selected_case import SelectedCaseJudgeEvidence
+    from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
+
+
+def __getattr__(name: str) -> object:
+    """Resolve public exports without importing unrelated services at startup."""
+    if name not in __all__:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = _MODULES[name]
+    value = getattr(_import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()).union(__all__))
+
 
 __all__ = [
     "ActivationObservation",
@@ -371,9 +394,11 @@ __all__ = [
     "PluginQualityRequest",
     "PluginQualityRequestV2",
     "PluginQualityRequestV3",
+    "PluginQualityRequestV4",
     "PluginQualityResult",
     "PluginQualityResultV2",
     "PluginQualityResultV3",
+    "PluginQualityResultV4",
     "PluginSkillBinding",
     "PluginValidationPolicy",
     "PortablePluginManifest",

@@ -155,6 +155,19 @@ def test_portable_text_rejects_unfrozen_documented_uv_command(tmp_path: Path) ->
     assert [(finding.code, finding.line) for finding in findings] == [("unfrozen-command", 1)]
 
 
+def test_shared_sync_requires_managed_tools_and_images(tmp_path: Path) -> None:
+    source = tmp_path / "CODESTYLE.md"
+    sync = "uv sync --locked --extra images"
+    source.write_text(
+        f"mise exec -- {sync}\n{sync}\nmise exec -- uv sync --locked\nmise exec -- {sync}x\n", encoding="utf-8"
+    )
+    assert [(finding.code, finding.line) for finding in _portable_text_findings(tmp_path)] == [
+        ("unmanaged-command", 2),
+        ("unfrozen-command", 3),
+        ("unfrozen-command", 4),
+    ]
+
+
 def test_portable_text_rejects_uv_command_outside_managed_mise(tmp_path: Path) -> None:
     source = tmp_path / "docs" / "fixture.md"
     source.parent.mkdir()

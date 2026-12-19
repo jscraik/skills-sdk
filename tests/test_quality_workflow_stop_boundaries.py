@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_mapping
 from pydantic import ValidationError
 from test_quality_workflow import _assessment, _package_path, _request
 
@@ -54,7 +55,7 @@ def _update_fixture(root: Path) -> tuple[Path, Path, dict[str, object]]:
     package = _package_path(root)
     baseline = root / "baseline" / package.name
     shutil.copytree(package, baseline)
-    request["update_baseline"] = dict(request["candidate"])
+    request["update_baseline"] = dict(_fixture_mapping(request["candidate"]))
     return package, baseline, request
 
 
@@ -99,7 +100,7 @@ def _passing_candidate_receipt(root: Path, intent: str) -> LocalCheckResultV2:
     request = _request(root, intent)
     package = _package_path(root)
     if intent == "update":
-        request["update_baseline"] = dict(request["candidate"])
+        request["update_baseline"] = dict(_fixture_mapping(request["candidate"]))
     return asyncio.run(
         check_local_quality(
             package, request, baseline_root=package if intent == "update" else None, assessment=_assessment(package)
@@ -192,6 +193,7 @@ def test_candidate_change_forbids_downstream_captures(tmp_path: Path, intent: st
     valid = _candidate_change_stop(passed)
     SchemaRegistry().validate("local-check.v2", valid)
     forged = json.loads(json.dumps(valid))
+    assert passed.final_capture is not None
     forged[capture] = passed.final_capture.model_dump(mode="json")
 
     _assert_receipt_rejected(forged, "final captures")

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from installed_observed_calibration_smoke import _fixture_present
 from test_live_selected_case import _Judge, _Provider, _setup
 from test_selected_case_evaluation import _evidence, _safety_for
 
@@ -200,5 +201,5 @@ def test_id_only_old_request_cannot_dispatch(tmp_path: Path, lane: str) -> None:
     adapters = _ObservedProvider(request, events), _ObservedJudge(request.provider, events)
     receipt = fixture.observed(lane, request, fixture.payload, adapters)
     assert receipt.status == "blocked"
-    assert receipt.case_results[0].blocker.code == "package_safety_evidence_required"
+    assert _fixture_present(receipt.case_results[0].blocker).code == "package_safety_evidence_required"
     assert events == []
