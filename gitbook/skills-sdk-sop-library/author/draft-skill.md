@@ -10,7 +10,7 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 
 1. **Define the job.** A brief that names the outcome, inputs, exclusions, selection boundary and target models, with each open question marked as blocking or not.
 2. **Choose the body shape.** An outline whose sections each map to a decision or step the job needs.
-3. **Write selection metadata.** A `name` matching the folder and a `description` that names the job, its triggers and at least one near miss it excludes.
+3. **Write selection metadata.** A `name` matching the folder and a `description` that names the job and its triggers, and names a near miss it excludes where one could be confused with it.
 4. **Write decisions and exceptions together.** Every instruction traces to a supplied source or an agreed decision, and every exception sits beside the rule it modifies.
 5. **Add useful resources.** Every resource the body loads exists or is listed as an unresolved pointer, with a role and a loading condition.
 6. **Review the actual draft.** Every finding names a location, and every check is recorded as pass, fail, blocked or not run.
@@ -20,7 +20,7 @@ Each step and the result it should produce. The [procedure](#procedure) below ha
 
 Signs you can check without reading the procedure:
 
-* The draft's description names a near miss, and the skill stays quiet when that near miss is asked.
+* Where the description names a near miss, the skill stays quiet when that near miss is asked.
 * Someone else can read the brief and say which requests the skill should take.
 * The returned draft comes with a list of checks still to run, not a claim that it is finished.
 
