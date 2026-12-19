@@ -494,6 +494,18 @@ parent observation does not restart it. Child invocation and failed-metadata
 completion timestamps preserve timeout classification even when packets are
 already queued. Timely startup and short callbacks remain valid.
 
+## Skill invocation field
+
+Additive. `metadata.invocation` is read only by `prepare-invocation` and
+managed checklist row 10; `validate` and `build` do not interpret it, so every
+string metadata value accepted before stays valid. Validation now allows the
+frontmatter key `disable-model-invocation` and requires a boolean; a skill that
+carried it was previously blocked as `unknown_frontmatter`. No schema, receipt
+or JSON result changed. Row 10 finding codes `invocation_claude_disagrees`,
+`invocation_codex_disagrees`, `invocation_field_invalid` and
+`invocation_claude_invalid` are new; `invocation_settings_disagree` is retired.
+This is local file agreement, not proof of host behaviour.
+
 ## Local quality composition v2
 
 `local-check-request/v2` and `local-check/v2` are additive closed contracts;

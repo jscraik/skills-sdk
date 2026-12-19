@@ -18,7 +18,17 @@ from skills_sdk.validation.diagnostics import render_untrusted_identifiers
 from skills_sdk.validation.skill_ir import SkillIR, UnclosedFrontmatterError, build_skill_ir
 
 _ALLOWED_FRONTMATTER: Final[frozenset[str]] = frozenset(
-    {"name", "description", "version", "license", "compatibility", "allowed-tools", "metadata", "triggers"}
+    {
+        "name",
+        "description",
+        "version",
+        "license",
+        "compatibility",
+        "allowed-tools",
+        "metadata",
+        "triggers",
+        "disable-model-invocation",
+    }
 )
 _MAX_REFERENCE_TEXT_BYTES: Final[int] = 8_388_608
 _MAX_YAML_COLLECTION_DEPTH: Final[int] = 128
@@ -160,6 +170,10 @@ def _frontmatter_type_findings(frontmatter: dict[str, object]) -> list[SkillPack
             _finding(
                 "invalid_frontmatter_value", "frontmatter metadata must map string keys to string values", "SKILL.md"
             )
+        )
+    if "disable-model-invocation" in frontmatter and not isinstance(frontmatter["disable-model-invocation"], bool):
+        findings.append(
+            _finding("invalid_frontmatter_value", "frontmatter disable-model-invocation must be a boolean", "SKILL.md")
         )
     return findings
 

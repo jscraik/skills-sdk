@@ -15,6 +15,7 @@ import pytest
 
 from scripts import check_managed_plugin
 from skills_sdk.cli.main import main
+from skills_sdk.host.invocation import prepare_invocation
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "examples" / "managed-plugin-template"
@@ -159,22 +160,41 @@ def test_licence_file_clears_row_9(tmp_path: Path) -> None:
     assert _hygiene(root) == []
 
 
+def _declare(skill: Path, mode: str | None, claude: bool, implicit: bool | None) -> None:
+    """Write the single field and each host setting independently, so a test can make them disagree."""
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    field = f'  invocation: "{mode}"\n' if mode is not None else ""
+    text = text.replace('  invocation: "implicit"\n', field, 1)
+    if claude:
+        text = text.replace("metadata:", "disable-model-invocation: true\nmetadata:", 1)
+    (skill / "SKILL.md").write_text(text, encoding="utf-8")
+    if implicit is not None:
+        (skill / "agents").mkdir()
+        (skill / "agents" / "openai.yaml").write_text(
+            f"policy:\n  allow_implicit_invocation: {str(implicit).lower()}\n"
+        )
+
+
 @pytest.mark.parametrize(
-    ("user_invoked", "implicit", "expected"), [(False, False, 1), (True, True, 1), (True, False, 0)]
+    ("mode", "claude", "implicit", "expected"),
+    [
+        (None, False, None, []),
+        ("implicit", False, True, []),
+        ("explicit", True, False, []),
+        ("explicit", False, False, ["invocation_claude_disagrees"]),
+        ("explicit", True, True, ["invocation_codex_disagrees"]),
+        ("explicit", False, None, ["invocation_claude_disagrees", "invocation_codex_disagrees"]),
+        ("implicit", True, True, ["invocation_claude_disagrees"]),
+        (None, False, False, ["invocation_codex_disagrees"]),
+        (None, True, None, ["invocation_claude_disagrees"]),
+    ],
 )
-def test_row_10_requires_matching_invocation_settings(
-    tmp_path: Path, user_invoked: bool, implicit: bool, expected: int
+def test_row_10_compares_each_host_setting_with_the_field(
+    tmp_path: Path, mode: str | None, claude: bool, implicit: bool | None, expected: list[str]
 ) -> None:
-    root = tmp_path / "invocation"
-    shutil.copytree(TEMPLATE, root)
-    (root / "LICENSE").write_text("MIT License\n", encoding="utf-8")
-    skill = root / "skills" / "example-skill"
-    if user_invoked:
-        text = (skill / "SKILL.md").read_text(encoding="utf-8")
-        (skill / "SKILL.md").write_text(text.replace("metadata:", "disable-model-invocation: true\nmetadata:", 1))
-    (skill / "agents").mkdir()
-    (skill / "agents" / "openai.yaml").write_text(f"policy:\n  allow_implicit_invocation: {str(implicit).lower()}\n")
-    assert [code for _, code, _ in _hygiene(root)] == ["invocation_settings_disagree"] * expected
+    root = _licensed_copy(tmp_path)
+    _declare(root / "skills" / "example-skill", mode, claude, implicit)
+    assert [code for _, code, _ in _hygiene(root)] == expected
 
 
 def test_hygiene_check_reports_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -189,26 +209,13 @@ def _licensed_copy(tmp_path: Path) -> Path:
     return root
 
 
-def _make_explicit_only(skill: Path) -> None:
-    text = (skill / "SKILL.md").read_text(encoding="utf-8")
-    explicit = text.replace("metadata:", "disable-model-invocation: true\nmetadata:", 1)
-    (skill / "SKILL.md").write_text(explicit, encoding="utf-8")
-
-
-def test_row_10_applies_the_codex_default_when_settings_are_absent(tmp_path: Path) -> None:
-    root = _licensed_copy(tmp_path)
-    _make_explicit_only(root / "skills" / "example-skill")
-    assert _hygiene(root) == [(10, "invocation_settings_disagree", "skills/example-skill")]
-
-
 @pytest.fixture
 def explicit_only(tmp_path: Path) -> Path:
-    """A skill that is explicit-only in both hosts, so row 10 agrees and only row 1 can block it."""
+    """A skill declared explicit-only and prepared for both hosts through the SDK."""
     root = _licensed_copy(tmp_path)
     skill = root / "skills" / "example-skill"
-    _make_explicit_only(skill)
-    (skill / "agents").mkdir()
-    (skill / "agents" / "openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n", encoding="utf-8")
+    _declare(skill, "explicit", False, None)
+    prepare_invocation(skill, apply=True)
     return root
 
 
@@ -216,20 +223,17 @@ def test_explicit_only_skill_passes_row_10(explicit_only: Path) -> None:
     assert _hygiene(explicit_only) == []
 
 
-def test_explicit_only_skill_is_blocked_by_row_1(explicit_only: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, result = _validate_plugin(explicit_only, capsys)
-    findings = result["findings"]
-    assert isinstance(findings, list)
-    assert (code, [finding["code"] for finding in findings]) == (2, ["plugin_child_blocked"])
-
-
-def test_explicit_only_skill_fails_on_unknown_frontmatter(
+def test_explicit_only_skill_is_no_longer_blocked_by_row_1(
     explicit_only: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    code, result = _validate_plugin(explicit_only, capsys)
+    assert (code, result["findings"]) == (0, [])
+
+
+def test_explicit_only_skill_validates_standalone(explicit_only: Path, capsys: pytest.CaptureFixture[str]) -> None:
     skill = explicit_only / "skills" / "example-skill"
     code = main(["validate", str(skill), "--source-revision", REVISION, "--json"])
-    codes = [finding["code"] for finding in json.loads(capsys.readouterr().out)["findings"]]
-    assert (code, codes) == (2, ["unknown_frontmatter"])
+    assert (code, json.loads(capsys.readouterr().out)["findings"]) == (0, [])
 
 
 def test_malformed_host_settings_keep_other_findings(tmp_path: Path) -> None:

@@ -3,8 +3,9 @@
 Rows 2, 8 and 9 of the SOP-03 managed plugin checklist were manual. This read-only
 check finds the mechanical part of each: a duplicate OpenAI listing manifest,
 maintenance files in the delivered payload, a missing licence, and skills whose
-Claude and OpenAI invocation settings disagree. Unreadable inputs become located
-findings rather than tracebacks. Exit 0 means no finding; exit 2 lists findings.
+Claude or Codex invocation setting disagrees with the skill's
+`metadata.invocation` field. Unreadable inputs become located findings rather than
+tracebacks. Exit 0 means no finding; exit 2 lists findings.
 The licence decision itself stays a human review.
 """
 
@@ -19,8 +20,8 @@ from pathlib import Path
 
 import yaml
 
+from skills_sdk.host.invocation import invocation_findings
 from skills_sdk.validation.plugin_manifest import inline_openai_settings
-from skills_sdk.validation.skill_ir import read_frontmatter
 
 MAINTENANCE_NAMES = frozenset(
     {
@@ -115,60 +116,16 @@ def missing_licence(root: Path, manifest: dict[str, object]) -> list[Finding]:
     return [Finding(9, "licence_missing", "plugin.json")]
 
 
-class SkillFrontmatterError(ValueError):
-    """SKILL.md has no closed, parseable frontmatter block."""
-
-
-def _user_invoked(skill: Path) -> bool:
-    try:
-        frontmatter, _, closed = read_frontmatter((skill / "SKILL.md").read_text(encoding="utf-8"))
-    except READ_ERRORS as error:
-        raise SkillFrontmatterError("SKILL.md frontmatter cannot be read") from error
-    if not closed:
-        raise SkillFrontmatterError("SKILL.md frontmatter is not closed")
-    return frontmatter.get("disable-model-invocation") is True
-
-
-def _policy(settings: Path) -> object:
-    """Return the policy mapping, or None when the document or its policy is not a mapping.
-
-    Only a document with no content (empty or comment-only) or a mapping with no policy key means
-    the default. A root such as `false`, `[]`, `0`, `""`, `null` or `~` is malformed, not empty.
-    """
-    text = settings.read_text(encoding="utf-8")
-    if yaml.compose(text, Loader=yaml.SafeLoader) is None:
-        return {}
-    loaded = yaml.safe_load(text)
-    return loaded.get("policy", {}) if isinstance(loaded, dict) else None
-
-
-def _implicit_allowed(skill: Path) -> bool:
-    """Codex allows implicit invocation unless agents/openai.yaml turns it off; malformed settings raise."""
-    settings = skill / "agents" / "openai.yaml"
-    if not settings.is_file():
-        return True
-    policy = _policy(settings)
-    allowed = policy.get("allow_implicit_invocation", True) if isinstance(policy, dict) else None
-    if not isinstance(allowed, bool):
-        raise ValueError("agents/openai.yaml policy.allow_implicit_invocation must be a boolean")
-    return allowed
-
-
-def _invocation_finding(root: Path, skill: Path) -> Finding | None:
-    location = skill.relative_to(root).as_posix()
-    try:
-        disagree = _implicit_allowed(skill) == _user_invoked(skill)
-    except SkillFrontmatterError:
-        return Finding(10, "skill_frontmatter_invalid", f"{location}/SKILL.md")
-    except READ_ERRORS:
-        return Finding(10, "invocation_settings_invalid", f"{location}/agents/openai.yaml")
-    return Finding(10, "invocation_settings_disagree", location) if disagree else None
-
-
 def invocation_mismatch(root: Path) -> list[Finding]:
-    """A skill is user-invoked in both hosts or in neither; a mismatch changes who can reach it."""
-    findings = (_invocation_finding(root, skill) for skill in _skill_dirs(root))
-    return [finding for finding in findings if finding is not None]
+    """Row 10: each host setting must match the skill's single `metadata.invocation` field.
+
+    A mismatch changes who can reach the skill in that host. Malformed input is a located finding.
+    """
+    found: list[Finding] = []
+    for skill in _skill_dirs(root):
+        location = skill.relative_to(root).as_posix()
+        found.extend(Finding(10, item.code, f"{location}/{item.path}") for item in invocation_findings(skill))
+    return found
 
 
 def check(root: Path) -> list[Finding]:

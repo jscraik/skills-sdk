@@ -11,6 +11,17 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Declare a skill's invocation route once with `metadata.invocation`
+  (`implicit` by default, or `explicit`). The new `prepare-invocation` route
+  writes the matching Claude `disable-model-invocation` frontmatter key and
+  Codex `policy.allow_implicit_invocation` setting only with `--apply`;
+  `validate` and `build` stay read-only. Validation now accepts
+  `disable-model-invocation` as a boolean frontmatter key. Managed checklist
+  row 10 compares each host setting with the field and reports
+  `invocation_claude_disagrees` or `invocation_codex_disagrees` in place of
+  `invocation_settings_disagree`. SOP-01 documented explicit-only skills as
+  Blocked at row 10; that wording is gone. No Claude or Codex host was run.
+
 - Matched evaluations reuse model metadata and parsed YAML within callbacks.
   They check current plugin source and safety before reading provider settings
   and again before calling the provider.

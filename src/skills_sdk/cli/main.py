@@ -172,6 +172,21 @@ def _request_maintenance(arguments: argparse.Namespace) -> EntrypointMaintenance
     return repair_entrypoint(request) if arguments.apply else check_entrypoint(request)
 
 
+def _prepare_invocation(arguments: argparse.Namespace) -> int:
+    """Preview or write the host settings a skill's invocation field implies; exit 2 when blocked."""
+    from skills_sdk.host.invocation import InvocationError, prepare_invocation
+
+    try:
+        result = prepare_invocation(arguments.skill_root, apply=arguments.apply)
+    except InvocationError as error:
+        print_human(f"prepare-invocation: blocked\n  {error.code}: {error.path}")
+        return 2
+    verb = "wrote" if result.applied else "would write"
+    print_human(f"prepare-invocation: {result.mode}")
+    print_human("\n".join(f"  {verb} {name}" for name in result.changed) or "  host settings already agree")
+    return 0
+
+
 def _verify(arguments: argparse.Namespace) -> int:
     """Run a selected verification and render its result."""
     verification = _run_verification(arguments)
@@ -259,6 +274,7 @@ _SERVICE_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "review-content": _content_review,
     "verify": _verify,
     "maintain-entrypoint": _maintain_entrypoint,
+    "prepare-invocation": _prepare_invocation,
     "compare-copy": _compare_copy,
     "check-developer-metadata": _check_developer_metadata,
     "eval": _evaluation_command,

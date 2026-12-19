@@ -6,6 +6,7 @@ metadata:
   email: "jscraik@brainwav.io"
   url: "https://jscraik.com"
   category: "Developer Tools"
+  invocation: "implicit"
 ---
 
 # Example skill
