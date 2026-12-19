@@ -1,9 +1,11 @@
 """Check the managed plugin checklist rows that have no SDK command.
 
-Rows 2, 8 and 9 of the SOP-03 managed plugin checklist were manual. This read-only
-check finds the mechanical part of each: a duplicate OpenAI listing manifest,
-maintenance files in the delivered payload, a missing licence, and skills whose
-Claude and OpenAI invocation settings disagree. Unreadable inputs become located
+Rows 2, 8, 9, 10 and 11 of the SOP-03 managed plugin checklist have no SDK command.
+This read-only check finds the mechanical part of each: a duplicate OpenAI listing
+manifest (row 2), maintenance files in the delivered payload (row 8), a missing
+licence (row 9), skills whose Claude and OpenAI invocation settings disagree
+(row 10), and reference files that SKILL.md does not introduce with a condition,
+an approximate size and a reading mode (row 11). Unreadable inputs become located
 findings rather than tracebacks. Exit 0 means no finding; exit 2 lists findings.
 The licence decision itself stays a human review.
 """
@@ -13,7 +15,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -39,6 +43,22 @@ MAINTENANCE_NAMES = frozenset(
 )
 LICENCE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md", "LICENCE.txt")
 READ_ERRORS = (OSError, ValueError, yaml.YAMLError)
+# Row 11: one line of SKILL.md names a reference and says when to read it, how big it is and how to read it.
+# The patterns are a presence heuristic: they accept common phrasings, not every possible one.
+CONDITION = re.compile(
+    r"\b(?:when|whenever|if|unless|before|after|until|while|during|on request|as needed)\b",
+    re.IGNORECASE,
+)
+SIZE = re.compile(
+    r"(?:\b(?:about|around|roughly|approx\.?|approximately)\s*|~\s*)\d[\d,.]*\s*k?\s*"
+    r"(?:words?|tokens?|lines?|pages?|kb)\b",
+    re.IGNORECASE,
+)
+READ_MODE = re.compile(
+    r"\b(?:read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete)"
+    r"|search (?:it |the file )?by|skim|scan|grep|do not read)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +191,85 @@ def invocation_mismatch(root: Path) -> list[Finding]:
     return [finding for finding in findings if finding is not None]
 
 
+def _regular_files(paths: list[Path]) -> list[Path]:
+    return [path for path in paths if not path.is_symlink()]
+
+
+def _walk_references(references: Path, on_error: Callable[[OSError], None]) -> list[Path]:
+    """Regular files under references/, reporting each directory it cannot list through on_error."""
+    if not references.is_dir():
+        return []
+    paths = [Path(folder) / name for folder, _, names in os.walk(references, onerror=on_error) for name in names]
+    return sorted(_regular_files(paths))
+
+
+def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]]:
+    """Every reference file, and a finding for each directory that cannot be listed."""
+    references = skill / "references"
+    errors: list[Finding] = []
+
+    def unreadable(error: OSError) -> None:
+        location = Path(error.filename) if error.filename else references
+        errors.append(Finding(11, "reference_dir_unreadable", location.relative_to(root).as_posix()))
+
+    return _walk_references(references, unreadable), errors
+
+
+def _missing_notes(line: str) -> list[str]:
+    checks = (
+        ("reference_condition_missing", CONDITION),
+        ("reference_size_missing", SIZE),
+        ("reference_read_mode_missing", READ_MODE),
+    )
+    return [code for code, pattern in checks if not pattern.search(line)]
+
+
+def _path_pattern(relative: str) -> re.Pattern[str]:
+    """Match this exact path, not a longer path that contains it."""
+    return re.compile(rf"(?<![\w-]){re.escape(relative)}(?![\w/-]|\.\w)")
+
+
+def _mentions(relative: str, line: str) -> bool:
+    return _path_pattern(relative).search(line) is not None
+
+
+def _note_text(relative: str, line: str) -> str:
+    """The line with the reference path replaced by FILE, so a word in the file name cannot pass for a note."""
+    return _path_pattern(relative).sub("FILE", line)
+
+
+def _fewest_missing(lines: list[str]) -> list[str]:
+    """The missing parts of the most complete line, since one line must carry the whole note."""
+    return min(map(_missing_notes, lines), key=len)
+
+
+def _reference_findings(root: Path, skill: Path, lines: list[str], reference: Path) -> list[Finding]:
+    """Findings for one reference. One mentioning line must carry the condition, size and reading mode."""
+    relative = reference.relative_to(skill).as_posix()
+    mentions = [_note_text(relative, line) for line in lines if _mentions(relative, line)]
+    location = reference.relative_to(root).as_posix()
+    codes = _fewest_missing(mentions) if mentions else ["reference_unlinked"]
+    return [Finding(11, code, location) for code in codes]
+
+
+def _skill_reference_findings(root: Path, skill: Path) -> list[Finding]:
+    references, findings = _reference_files(root, skill)
+    if not references:
+        return findings
+    try:
+        lines = (skill / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    except READ_ERRORS:
+        return [*findings, Finding(11, "skill_unreadable", (skill / "SKILL.md").relative_to(root).as_posix())]
+    for reference in references:
+        findings.extend(_reference_findings(root, skill, lines, reference))
+    return findings
+
+
+def reference_notes(root: Path) -> list[Finding]:
+    """Every reference file is linked from SKILL.md with a condition, an approximate size and a reading mode."""
+    return [finding for skill in _skill_dirs(root) for finding in _skill_reference_findings(root, skill)]
+
+
 def check(root: Path) -> list[Finding]:
     """Return every finding for the plugin root, in checklist row order."""
     manifest = _manifest(root)
@@ -179,6 +278,7 @@ def check(root: Path) -> list[Finding]:
         *invocation_mismatch(root),
         *maintenance_files(root),
         *missing_licence(root, manifest or {}),
+        *reference_notes(root),
     ]
     if manifest is None:
         findings.append(Finding(1, "manifest_unreadable", "plugin.json"))
@@ -194,7 +294,7 @@ def _report(findings: list[Finding], as_json: bool) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check managed plugin checklist rows 2, 8, 9 and 10.")
+    parser = argparse.ArgumentParser(description="Check managed plugin checklist rows 2, 8, 9, 10 and 11.")
     parser.add_argument("plugin_root", type=Path)
     parser.add_argument("--json", action="store_true", help="print findings as JSON")
     arguments = parser.parse_args(argv)
