@@ -5,6 +5,8 @@ The second half proves the check is not vacuous: change a row in one file only a
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from scripts import check_checklist_parity as parity
@@ -36,6 +38,18 @@ def test_the_checklist_and_its_restatements_agree() -> None:
 def test_the_command_line_passes(capsys: pytest.CaptureFixture[str]) -> None:
     assert parity.main([]) == 0
     assert "check-checklist-parity: pass" in capsys.readouterr().err
+
+
+def test_the_command_line_fails_with_exit_2_and_prints_each_disagreement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed = tmp_path / "SKILL.md"
+    changed.write_text(_without_line(SKILL_TEXT, "| 7 |"), encoding="utf-8")
+    monkeypatch.setattr(parity, "SKILL", changed)
+    assert parity.main([]) == 2
+    captured = capsys.readouterr()
+    assert "skill_missing_row" in captured.out
+    assert "check-checklist-parity: blocked" in captured.err
 
 
 def test_reads_every_sop_row_and_expands_the_skill_row_group() -> None:
