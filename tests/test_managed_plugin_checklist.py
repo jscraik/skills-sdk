@@ -453,3 +453,31 @@ def test_row_11_reports_a_skill_file_it_cannot_read(tmp_path: Path) -> None:
 )
 def test_row_11_does_not_take_read_once_for_a_reading_condition(tmp_path: Path, note: str, expected: list[str]) -> None:
     assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]
+
+
+@pytest.mark.parametrize(
+    ("note", "expected"),
+    [
+        ("Read `references/guide.md`; about 1,500 words; read once carefully.\n", ["reference_condition_missing"]),
+        ("Read `references/guide.md`; about 1,500 words; read once completely.\n", ["reference_condition_missing"]),
+        (
+            "Read `references/guide.md`; about 1,500 words; search by heading; formatting notes.\n",
+            ["reference_condition_missing"],
+        ),
+        (
+            "Read `references/guide.md` when migrating; about 1,500 words; scanner settings.\n",
+            ["reference_read_mode_missing"],
+        ),
+        ("Read `references/guide.md` once fully automated checks pass; about 1,500 words; read in full.\n", []),
+        ("Read `references/guide.md` once migration begins; about 1,500 words; read once in full.\n", []),
+    ],
+)
+def test_row_11_matches_whole_words_and_real_once_clauses(tmp_path: Path, note: str, expected: list[str]) -> None:
+    assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]
+
+
+def test_row_11_ignores_a_condition_word_in_the_file_name(tmp_path: Path) -> None:
+    root = _with_reference(tmp_path, "Read `references/when.md`; about 1,500 words; read in full.\n")
+    skill = root / "skills" / "example-skill"
+    (skill / "references" / "guide.md").rename(skill / "references" / "when.md")
+    assert _row_11(root) == [("reference_condition_missing", "skills/example-skill/references/when.md")]

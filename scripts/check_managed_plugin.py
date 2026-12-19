@@ -45,8 +45,8 @@ READ_ERRORS = (OSError, ValueError, yaml.YAMLError)
 # Row 11: one line of SKILL.md names a reference and says when to read it, how big it is and how to read it.
 # The patterns are a presence heuristic: they accept common phrasings, not every possible one.
 CONDITION = re.compile(
-    r"\b(when|if|before|after|until|whenever|for|during|while|on request|as needed|only for"
-    r"|once\s+(?!in\b|and\b|through\b|only\b|fully\b)\w)",
+    r"\b(?:when|if|before|after|until|whenever|for|during|while|on request|as needed|only for)\b"
+    r"|\bonce\s+(?!in\s+full\b|and\b|through\b|only\b|\w+ly\s*(?:[.;,)]|$))\w",
     re.IGNORECASE,
 )
 SIZE = re.compile(
@@ -56,7 +56,7 @@ SIZE = re.compile(
 )
 READ_MODE = re.compile(
     r"\b(read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete|only|first|top|section|relevant)"
-    r"|search (?:it |the file )?(?:by|for)|skim|scan|grep|do not read)",
+    r"|search (?:it |the file )?(?:by|for)|skim|scan|grep|do not read)\b",
     re.IGNORECASE,
 )
 
@@ -224,9 +224,18 @@ def _missing_notes(line: str) -> list[str]:
     return [code for code, pattern in checks if not pattern.search(line)]
 
 
+def _path_pattern(relative: str) -> re.Pattern[str]:
+    """Match this exact path, not a longer path that contains it."""
+    return re.compile(rf"(?<![\w-]){re.escape(relative)}(?![\w/-]|\.\w)")
+
+
 def _mentions(relative: str, line: str) -> bool:
-    """True when the line names this exact path, not a longer path that contains it."""
-    return re.search(rf"(?<![\w-]){re.escape(relative)}(?![\w/-]|\.\w)", line) is not None
+    return _path_pattern(relative).search(line) is not None
+
+
+def _note_text(relative: str, line: str) -> str:
+    """The line without the reference path, so a word in the file name cannot pass for a note."""
+    return _path_pattern(relative).sub(" ", line)
 
 
 def _fewest_missing(lines: list[str]) -> list[str]:
@@ -237,7 +246,7 @@ def _fewest_missing(lines: list[str]) -> list[str]:
 def _reference_findings(root: Path, skill: Path, lines: list[str], reference: Path) -> list[Finding]:
     """Findings for one reference. One mentioning line must carry the condition, size and reading mode."""
     relative = reference.relative_to(skill).as_posix()
-    mentions = [line for line in lines if _mentions(relative, line)]
+    mentions = [_note_text(relative, line) for line in lines if _mentions(relative, line)]
     location = reference.relative_to(root).as_posix()
     codes = _fewest_missing(mentions) if mentions else ["reference_unlinked"]
     return [Finding(11, code, location) for code in codes]
