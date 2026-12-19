@@ -18,8 +18,10 @@ from test_validation_performance import ROOT, _fixture_environment, _git, _repos
 _MOCK_CURL = (
     "#!/usr/bin/env python3\nimport json, os, subprocess, sys\nfrom pathlib import Path\n"
     "if os.environ.get('CI_METADATA_FAILURE'): sys.exit(22)\n"
-    "if sys.argv[-1].endswith('/git/ref/heads/main'):\n"
-    " print(Path(os.environ['CI_MAIN_METADATA']).read_text()); sys.exit(0)\n"
+    "if '/git/ref/heads/' in sys.argv[-1]:\n"
+    " use_sync=sys.argv[-1].endswith('/main') and 'CI_SYNC_MAIN_METADATA' in os.environ\n"
+    " name='CI_SYNC_MAIN_METADATA' if use_sync else 'CI_MAIN_METADATA'\n"
+    " print(Path(os.environ[name]).read_text()); sys.exit(0)\n"
     "p=json.load(open(os.environ['CI_METADATA']))\n"
     "if os.environ.get('CI_READY_SHA'):\n"
     " counter=Path(os.environ['CI_METADATA']+'.ready-calls')\n"
