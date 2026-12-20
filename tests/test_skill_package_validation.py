@@ -158,12 +158,24 @@ def test_description_over_the_portable_limit_is_blocked_and_repair_passes(tmp_pa
     assert passed.status == "pass"
 
 
-def test_limits_count_characters_not_bytes_and_ignore_surrounding_whitespace(tmp_path: Path) -> None:
+def test_limits_count_characters_not_bytes(tmp_path: Path) -> None:
     multibyte = _write_limit_skill(tmp_path, name="fixture-skill", description="é" * 1024)
-    padded = _write_limit_skill(tmp_path, name="padded-skill", description="x" * 1024 + "   ")
 
     assert validate_skill_package(multibyte, source_revision=REVISION).status == "pass"
-    assert validate_skill_package(padded, source_revision=REVISION).status == "pass"
+
+
+def test_description_limit_counts_the_parsed_value_including_trailing_whitespace(tmp_path: Path) -> None:
+    root = tmp_path / "fixture-skill"
+    root.mkdir()
+    block = "x" * 1024
+    (root / "SKILL.md").write_text(
+        f"---\nname: fixture-skill\ndescription: |\n  {block}\nlicense: MIT\n---\n\n# Fixture\n", encoding="utf-8"
+    )
+
+    result = validate_skill_package(root, source_revision=REVISION)
+
+    assert result.status == "blocked"
+    assert "description_too_long" in {item.code for item in result.findings}
 
 
 def test_limit_findings_do_not_mask_other_findings(tmp_path: Path) -> None:

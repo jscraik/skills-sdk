@@ -220,12 +220,18 @@ def _identity_field_findings(package_root: Path, ir: SkillIR) -> list[SkillPacka
     return findings
 
 
+def _declared_description(ir: SkillIR) -> str:
+    """Return the parsed description unstripped, as the reference validator counts it."""
+    value = ir.frontmatter.get("description")
+    return value if isinstance(value, str) and ir.description else ""
+
+
 def _length_findings(ir: SkillIR) -> list[SkillPackageFinding]:
     findings = [
         _finding(code, f"skill {field} has {len(value)} characters; the portable limit is {limit}", "SKILL.md")
         for code, field, value, limit in (
             ("name_too_long", "name", ir.name if ir.name_declared else "", _MAX_SKILL_NAME_CHARS),
-            ("description_too_long", "description", ir.description, _MAX_SKILL_DESCRIPTION_CHARS),
+            ("description_too_long", "description", _declared_description(ir), _MAX_SKILL_DESCRIPTION_CHARS),
         )
         if len(value) > limit
     ]

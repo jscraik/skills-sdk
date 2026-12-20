@@ -1184,10 +1184,10 @@ continue through the existing guarded protocol.
 Behaviour tightening, not an additive field. `validate_skill_package` (and the
 paths that call it, including `build`) now returns the blocker findings
 `name_too_long` when a skill `name` exceeds 64 characters and
-`description_too_long` when a stripped `description` exceeds 1,024 characters,
+`description_too_long` when the parsed `description` exceeds 1,024 characters,
 the limits stated by the portable Agent Skills specification. A package that
 previously passed with a longer value is now blocked and must be shortened.
-Lengths count Python code points. Packages within both limits are unaffected.
+Lengths count Python code points, and the description is counted as parsed, so a YAML block scalar's trailing newline counts, as in the reference `skills-ref` validator. Packages within both limits are unaffected.
 No schema, receipt field or status value changed, and the existing finding
 codes keep their meaning. Reserved words and XML-tag rules from Anthropic's
 skill-authoring guide are not part of the portable specification and are not
