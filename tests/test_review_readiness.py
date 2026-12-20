@@ -1,0 +1,214 @@
+"""Independent cases for the Skills SDK hosted review policy, without network access."""
+
+import json
+import subprocess
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import yaml
+
+from scripts import review_readiness as gate
+
+HEAD = "a" * 40
+BASE = "b" * 40
+PR = gate.Candidate(234, HEAD, BASE, False, "writer")
+
+
+def _comment(login: str, identity: int, app: int, body: str) -> gate.Row:
+    return {
+        "body": body,
+        "user": {"id": identity, "type": "Bot", "login": login},
+        "performed_via_github_app": {"id": app},
+    }
+
+
+def _codex(head: str = HEAD, findings: bool = False) -> gate.Row:
+    state = {
+        "commit_sha": head,
+        "status": "completed",
+        "has_any_findings": findings,
+        "has_unresolved_findings": findings,
+    }
+    data = json.dumps({"code_review": state})
+    body = f"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {data} -->"
+    return _comment(gate.CODEX, 199175422, 1144995, body)
+
+
+def _rabbit(head: str = HEAD) -> gate.Row:
+    data = json.dumps({"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head})
+    body = f"<!-- coderabbit-ai-generated:v1 -->\n<!-- final_review_risk_coverage:{data} -->"
+    return _comment(gate.RABBIT, 136622811, 347564, body)
+
+
+def _check() -> gate.Row:
+    summary = f"Result: Success - Review completed\nhttps://app.coderabbit.ai/change-stack/{gate.REPO}/pull/234?"
+    return {
+        "head_sha": HEAD,
+        "app": {"id": 347564},
+        "status": "completed",
+        "conclusion": "success",
+        "name": "CodeRabbit",
+        "pull_requests": [{"number": 234}],
+        "output": {"summary": summary},
+    }
+
+
+def _threads() -> gate.Row:
+    return {
+        "state": "OPEN",
+        "baseRefOid": BASE,
+        "headRefOid": HEAD,
+        "isDraft": False,
+        "reviewDecision": None,
+        "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+    }
+
+
+@pytest.fixture
+def evidence(monkeypatch: pytest.MonkeyPatch) -> gate.Row:
+    data = {"issues": [_codex(), _rabbit()], "commits": [_check()], "pulls": []}
+    monkeypatch.setattr(gate, "_pages", lambda path, field="": iter(data[path.split("/")[0]]))
+    monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: _threads())
+    monkeypatch.setattr(gate, "_current", lambda pr: True)
+    return data
+
+
+@pytest.mark.parametrize(
+    "comments", [[], [_codex()], [_rabbit()], [_codex(BASE), _rabbit()], [_codex(), _rabbit(BASE)]]
+)
+def test_wait_for_both_current_reviewers(evidence: gate.Row, comments: list[gate.Row]) -> None:
+    evidence["issues"] = comments
+    assert gate.reason(PR)
+
+
+@pytest.mark.parametrize("conclusion", ["neutral", "skipped", "cancelled", "failure", "timed_out", None])
+def test_incomplete_check_never_passes(evidence: gate.Row, conclusion: str | None) -> None:
+    evidence["commits"][0]["conclusion"] = conclusion
+    assert gate.reason(PR)
+
+
+def test_check_success_without_review_is_insufficient(evidence: gate.Row) -> None:
+    evidence["commits"][0]["output"]["summary"] = "Review skipped"
+    assert gate.reason(PR)
+
+
+@pytest.mark.parametrize("field", ["id", "login", "type"])
+def test_untrusted_source(evidence: gate.Row, field: str) -> None:
+    evidence["issues"][0]["user"][field] = "other"
+    assert gate.reason(PR)
+
+
+def test_clean_reviews_pass(evidence: gate.Row) -> None:
+    assert gate._decision(PR)[0] == "success"
+
+
+def test_findings_block_even_after_resolution(evidence: gate.Row) -> None:
+    evidence["issues"][0] = _codex(findings=True)
+    assert gate.reason(PR)
+
+
+def test_unresolved_later_page(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = _threads(), _threads()
+    first["reviewThreads"]["pageInfo"] = {"hasNextPage": True, "endCursor": "next"}
+    second["reviewThreads"]["nodes"] = [{"isResolved": False}]
+    monkeypatch.setattr(gate, "_discussion", Mock(side_effect=[first, second]))
+    assert gate.reason(PR)
+
+
+def test_push_during_evaluation(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "_current", lambda pr: False)
+    assert gate._decision(PR)[0] != "success"
+
+
+def test_outage(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "_discussion", Mock(side_effect=subprocess.TimeoutExpired("gh", 1)))
+    publish = Mock()
+    monkeypatch.setattr(gate, "_publish", publish)
+    assert not gate._evaluate(PR, True)
+    assert publish.call_args.args[1] == "error"
+
+
+def test_new_review_blocks(evidence: gate.Row) -> None:
+    evidence["pulls"] = [{"state": "CHANGES_REQUESTED"}]
+    assert gate.reason(PR)
+
+
+def test_draft_never_publishes_success(evidence: gate.Row) -> None:
+    assert gate.reason(gate.Candidate(234, HEAD, BASE, True, "writer"))
+
+
+def test_workflow_checks_out_only_main() -> None:
+    path = Path(__file__).parents[1] / ".github/workflows/review-readiness.yml"
+    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["evaluate"]
+    checkout, run = job["steps"]
+    assert checkout["with"]["ref"] == "refs/heads/main"
+    assert checkout["with"]["persist-credentials"] is False
+    assert run["run"] == 'python3 -I -B scripts/review_readiness.py --pr "$NUMBER" --publish'
+    assert [key for key, value in job["permissions"].items() if value == "write"] == ["statuses"]
+
+
+@pytest.mark.parametrize("field", ["headRefOid", "baseRefOid"])
+def test_revision_drift(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    row = _threads()
+    row[field] = "c" * 40
+    monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
+    assert gate.reason(PR)
+
+
+def test_duplicate_summary_is_ambiguous(evidence: gate.Row) -> None:
+    evidence["issues"].append(_codex())
+    assert gate.reason(PR)
+
+
+def test_ambiguous_json_blocks(evidence: gate.Row) -> None:
+    comment = evidence["issues"][0]
+    comment["body"] = comment["body"].replace('"status":', '"status":"running","status":')
+    assert not gate._evaluate(PR, False)
+
+
+def test_publisher_identity(evidence: gate.Row) -> None:
+    evidence["issues"][1]["performed_via_github_app"]["id"] = 1
+    assert gate.reason(PR)
+
+
+def test_repeated_status_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = {"context": gate.CONTEXT, "state": "pending", "creator": {"login": "github-actions[bot]"}}
+    row["description"] = f"PR #234 on {BASE[:12]}: Waiting"
+    api = Mock(return_value=[row])
+    monkeypatch.setattr(gate, "_api", api)
+    gate._publish(PR, "pending", "Waiting")
+    api.assert_called_once()
+
+
+def test_status_targets_pr_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = Mock(return_value=[])
+    monkeypatch.setattr(gate, "_api", api)
+    gate._publish(PR, "pending", "Waiting")
+    args = api.call_args.args
+    assert args[0] == f"repos/jscraik/skills-sdk/statuses/{HEAD}"
+    assert "context=review-readiness" in args
+    assert "state=pending" in args
+
+
+def test_untrusted_workflow_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", gate.REPO)
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", f"{gate.REPO}/.github/workflows/review-readiness.yml@refs/heads/test")
+    assert not gate._publisher()
+
+
+def test_shared_commit_is_ambiguous(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{"number": number, "head": {"sha": HEAD}} for number in (234, 235)]
+    monkeypatch.setattr(gate, "_pages", lambda path: iter(rows))
+    assert not gate._current(PR)
+
+
+def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EXPECTED_HEAD", HEAD)
+    monkeypatch.setattr(gate, "_api", Mock(side_effect=subprocess.TimeoutExpired("gh", 1)))
+    publish = Mock()
+    monkeypatch.setattr(gate, "_publish", publish)
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate._load(234, True)
+    assert publish.call_args.args[0].head == HEAD
+    assert publish.call_args.args[1] == "error"

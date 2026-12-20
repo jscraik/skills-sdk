@@ -1,0 +1,310 @@
+"""Check both hosted reviewers for one Skills SDK candidate. Local runs only inspect."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+Row = dict[str, Any]
+REPO = "jscraik/skills-sdk"
+CONTEXT = "review-readiness"
+CODEX = "chatgpt-codex-connector[bot]"
+RABBIT = "coderabbitai[bot]"
+COVERAGE = re.compile(r"^<!-- final_review_risk_coverage:([^\n]+) -->$", re.M)
+THREADS = """query($number:Int!, $cursor:String) {
+  repository(owner:"jscraik", name:"skills-sdk") {
+    pullRequest(number:$number) {
+      headRefOid baseRefOid isDraft state reviewDecision
+      reviewThreads(first:100, after:$cursor) {
+        nodes { isResolved }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}"""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    number: int
+    head: str
+    base: str
+    draft: bool
+    author: str
+
+
+def candidate(row: Row) -> Candidate:
+    if row["base"]["repo"]["full_name"] != REPO or row["base"]["ref"] != "main":
+        raise ValueError("unexpected target")
+    if row["state"] != "open" or type(row["draft"]) is not bool:
+        raise ValueError("expected open PR")
+    return Candidate(row["number"], _sha(row["head"]), _sha(row["base"]), row["draft"], row["user"]["login"])
+
+
+def _sha(ref: Row) -> str:
+    if not re.fullmatch("[a-f0-9]{40}", ref["sha"]):
+        raise ValueError("invalid revision")
+    return str(ref["sha"])
+
+
+def _api(*arguments: str) -> Any:
+    result = subprocess.run(
+        ["gh", "api", "--hostname", "github.com", *arguments], check=True, capture_output=True, timeout=50
+    )
+    return json.loads(result.stdout)
+
+
+def _pages(path: str, field: str = "") -> Iterator[Row]:
+    pages = _api("--paginate", "--slurp", f"repos/{REPO}/{path}")
+    if not pages:
+        raise ValueError("missing inventory")
+    for page in pages:
+        records = page[field] if field else page
+        if not isinstance(records, list):
+            raise ValueError("incomplete inventory")
+        yield from records
+
+
+def _current(pr: Candidate) -> bool:
+    # GitHub commit statuses are shared by all PRs using a SHA.
+    rows = _pages("pulls?base=main&state=open&per_page=100")
+    numbers = [row["number"] for row in rows if row["head"]["sha"] == pr.head]
+    return numbers == [pr.number] and candidate(_api(f"repos/{REPO}/pulls/{pr.number}")) == pr
+
+
+def _discussion(pr: Candidate, cursor: str) -> Row:
+    args = ["graphql", "-f", f"query={THREADS}", "-F", f"number={pr.number}"]
+    if cursor:
+        args.extend(["-f", f"cursor={cursor}"])
+    result = _api(*args)
+    if result.get("errors"):
+        raise ValueError("incomplete thread query")
+    return result["data"]["repository"]["pullRequest"]
+
+
+def _matches(pr: Candidate, row: Row) -> bool:
+    return (
+        row["state"] == "OPEN"
+        and row["isDraft"] is False
+        and row["headRefOid"] == pr.head
+        and row["baseRefOid"] == pr.base
+        and row["reviewDecision"] in (None, "APPROVED")
+    )
+
+
+def _clear(pr: Candidate, row: Row) -> bool:
+    return _matches(pr, row) and all(t["isResolved"] is True for t in row["reviewThreads"]["nodes"])
+
+
+def _threads_clear(pr: Candidate) -> bool:
+    cursor = ""
+    while True:
+        row = _discussion(pr, cursor)
+        threads = row["reviewThreads"]
+        if not _clear(pr, row):
+            return False
+        page = threads["pageInfo"]
+        if page["hasNextPage"] is False:
+            return True
+        if page["endCursor"] in (None, "", cursor):
+            raise ValueError("missing thread cursor")
+        cursor = page["endCursor"]
+
+
+def _trusted(comment: Row, name: str, identity: int, app: int) -> bool:
+    user = comment["user"]
+    return (
+        user["login"] == name
+        and user["type"] == "Bot"
+        and user["id"] == identity
+        and (comment.get("performed_via_github_app") or {}).get("id") == app
+    )
+
+
+def _codex(body: str, head: str) -> bool:
+    prefix = "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "
+    if not body.startswith(prefix) or body.count("codex-review-state:") != 1:
+        return False
+    line = body.removeprefix(prefix).splitlines()[0]
+    if not line.endswith(" -->"):
+        return False
+    return _clean(json.loads(line[:-4], object_pairs_hook=_unique)["code_review"], head)
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> Row:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous review state")
+    return result
+
+
+def _clean(state: Row, head: str) -> bool:
+    return (
+        state["commit_sha"] == head
+        and state["status"] == "completed"
+        and state["has_any_findings"] is False
+        and state["has_unresolved_findings"] is False
+    )
+
+
+def _rabbit(body: str, head: str) -> bool:
+    records = COVERAGE.findall(body)
+    if len(records) != 1 or not body.startswith("<!-- coderabbit-ai-generated:v1 -->"):
+        return False
+    coverage = json.loads(records[0], object_pairs_hook=_unique)
+    return coverage == {"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head}
+
+
+def _reports(comments: list[Row], source: tuple[str, int, int], marker: str) -> list[str]:
+    return [c["body"].replace("\r\n", "\n") for c in comments if _trusted(c, *source) and marker in c["body"]]
+
+
+def _summaries(pr: Candidate, comments: list[Row]) -> str:
+    codex = _reports(comments, (CODEX, 199175422, 1144995), "codex-review-state:")
+    rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
+    if len(codex) != 1 or not _codex(codex[0], pr.head):
+        return "Waiting for clean Codex code review"
+    if len(rabbit) != 1 or not _rabbit(rabbit[0], pr.head):
+        return "Waiting for CodeRabbit coverage"
+    return ""
+
+
+def _bound(run: Row, pr: Candidate) -> bool:
+    link = f"https://app.coderabbit.ai/change-stack/{REPO}/pull/{pr.number}?"
+    return link in run["output"]["summary"] and [item["number"] for item in run["pull_requests"]] == [pr.number]
+
+
+def _finished(run: Row, pr: Candidate) -> bool:
+    return (
+        run["head_sha"] == pr.head
+        and run["status"] == "completed"
+        and run["conclusion"] == "success"
+        and run["output"]["summary"].startswith("Result: Success - Review completed\n")
+        and _bound(run, pr)
+    )
+
+
+def _check_run(pr: Candidate) -> bool:
+    path = f"commits/{pr.head}/check-runs?check_name=CodeRabbit&app_id=347564&filter=latest&per_page=100"
+    runs = list(_pages(path, "check_runs"))
+    if len(runs) != 1:
+        return False
+    run = runs[0]
+    return run["app"]["id"] == 347564 and run["name"] == "CodeRabbit" and _finished(run, pr)
+
+
+def _blocking_review(review: Row, pr: Candidate) -> bool:
+    if review["state"] == "CHANGES_REQUESTED":
+        return True
+    if review["commit_id"] != pr.head or review["user"]["login"] not in (CODEX, RABBIT):
+        return False
+    return review["state"] != "APPROVED"
+
+
+def reason(pr: Candidate) -> str:
+    if pr.draft or pr.author in (CODEX, RABBIT):
+        return "Draft or reviewer is the author"
+    if not _threads_clear(pr):
+        return "Open discussion, review decision or changed revision"
+    return _evidence(pr)
+
+
+def _evidence(pr: Candidate) -> str:
+    if any(_blocking_review(r, pr) for r in _pages(f"pulls/{pr.number}/reviews?per_page=100")):
+        return "Review needs reconciliation"
+    if not _check_run(pr):
+        return "CodeRabbit check missing or incomplete"
+    return _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")))
+
+
+def _same_status(pr: Candidate, state: str, description: str) -> bool:
+    try:
+        rows = _api(f"repos/{REPO}/commits/{pr.head}/statuses?per_page=100")
+        last = next(row for row in rows if row["context"] == CONTEXT)
+        return (last["state"], last["description"], last["creator"]["login"]) == (
+            state,
+            description,
+            "github-actions[bot]",
+        )
+    except (StopIteration, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def _publish(pr: Candidate, state: str, description: str) -> None:
+    description = f"PR #{pr.number} on {pr.base[:12]}: {description}"
+    if _same_status(pr, state, description):
+        return
+    _api(
+        f"repos/{REPO}/statuses/{pr.head}",
+        "-f",
+        f"state={state}",
+        "-f",
+        f"context={CONTEXT}",
+        "-f",
+        f"description={description}",
+    )
+
+
+def _blocked_state(message: str) -> str:
+    if message.startswith(("Waiting", "Draft", "CodeRabbit check")):
+        return "pending"
+    return "failure"
+
+
+def _decision(pr: Candidate) -> tuple[str, str]:
+    message = reason(pr)
+    if message:
+        return _blocked_state(message), message
+    if not _current(pr) or not _threads_clear(pr):
+        return "failure", "Candidate changed during evaluation"
+    return "success", "Both reviews passed"
+
+
+def _evaluate(pr: Candidate, publish: bool) -> bool:
+    try:
+        state, message = _decision(pr)
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        state, message = "error", "Review evidence unavailable or malformed"
+    print(f"{pr.number} {pr.head} {message}")
+    if publish:
+        _publish(pr, state, message)
+    return state == "success"
+
+
+def _publisher() -> bool:
+    expected = f"{REPO}/.github/workflows/review-readiness.yml@refs/heads/main"
+    return os.getenv("GITHUB_WORKFLOW_REF") == expected and os.getenv("GITHUB_REPOSITORY") == REPO
+
+
+def _load(number: int, publish: bool) -> Candidate:
+    if not publish:
+        return candidate(_api(f"repos/{REPO}/pulls/{number}"))
+    head = _sha({"sha": os.environ["EXPECTED_HEAD"]})
+    try:
+        pr = candidate(_api(f"repos/{REPO}/pulls/{number}"))
+        if pr.head != head:
+            raise ValueError("head moved since inventory")
+        return pr
+    except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        _publish(Candidate(number, head, "unknown", True, ""), "error", "Refresh PR inventory")
+        raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--publish", action="store_true")
+    args = parser.parse_args()
+    if args.publish and not _publisher():
+        parser.error("publication requires the trusted main workflow")
+    pr = _load(args.pr, args.publish)
+    passed = _evaluate(pr, args.publish)
+    return 0 if passed or args.publish else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

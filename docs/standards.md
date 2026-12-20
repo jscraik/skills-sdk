@@ -9,7 +9,7 @@ for the contributor steps.
 | When | Required evidence |
 | --- | --- |
 | Before committing or opening a PR | Focused proof for the change, applicable schema and compatibility checks, codestyle, and diff hygiene. Record the command outcomes. |
-| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, qualifying independent review, zero unresolved findings, and an update readiness receipt. |
+| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, [both independent reviews](#verify-both-independent-reviews), zero unresolved findings, and an update readiness receipt. |
 | After a change lands on `main` | Full CI validation. |
 
 The OSV job verifies the lockfile audit stored by `prepare` against the PR
@@ -96,7 +96,7 @@ subject to its create receipt and explicit remote/CI authority. An unsatisfied
 publication gate still blocks that action; this document does not waive it.
 
 Before merge, require every applicable hosted phase to pass for the current
-candidate or verified base/head merge result, qualifying independent review,
+candidate or verified base/head merge result, current Codex and CodeRabbit reviews,
 zero unresolved findings and the normal readiness receipt. The CI scope rules
 below still determine full versus ordinary-prose validation. Local proof does
 not replace hosted proof, and opening a PR is not stage or product acceptance.
@@ -107,6 +107,59 @@ changes invalidate affected evidence. Do not repeat an unchanged successful
 local aggregate merely to publish a PR. Preserve failed and interrupted runs;
 focused passes cannot relabel them successful. Required full hosted gates are
 not removed to reduce latency, and no numeric speed improvement is assumed.
+
+## Verify both independent reviews
+
+Run `python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
+authenticated for this repository. Exit 0 means the observed head has both
+review signals. A nonzero result blocks the local decision. Continue to
+require the [PR receipts](../CONTRIBUTING.md#pull-request-receipts), current
+CI and an independent assessment of findings. Recheck after any push.
+
+The [review workflow](../.github/workflows/review-readiness.yml) reads the
+protected default branch only. It publishes `review-readiness` on each
+open PR head targeting `main`. It uses the same evaluator locally and on
+GitHub. PR events, bot comments and base pushes trigger evaluation. Scheduled
+reconciliation covers delayed checks and missed events. The workflow job
+can succeed when it successfully publishes a blocking decision. Require
+the **commit status** on the candidate.
+
+* Codex must report a completed code review on this head with both finding
+  flags false. A security summary alone cannot satisfy this requirement.
+* CodeRabbit must cover this head and complete the associated review check
+  successfully. A skipped review or a green check alone is insufficient.
+* An unresolved thread, requested changes, ambiguous evidence or a provider
+  error blocks clearance. Repair the issue and obtain a fresh review.
+  Current-head provider comments in formal reviews require reconciliation.
+* A push changes the candidate. Discard previous review and CI decisions
+  and issue fresh receipts. The workflow rechecks the PR and discussions
+  before granting success. A base change during the check also blocks it.
+
+### Activate and verify enforcement
+
+This source change alone does not enable a branch rule. A trusted workflow
+must be on the default branch before it can process PR events. Verify its
+publisher from a live run. A GitHub Actions source identifies the integration,
+not an individual workflow. If other workflows can issue the same status,
+use a dedicated trusted App before activation.
+
+1. Pilot on a disposable target with the same protection. Keep the existing
+   CircleCI checks and thread resolution. Add a separate required status
+   rule for `review-readiness` bound to the verified publisher, with no
+   bypass actors. Require an up-to-date candidate for base changes.
+2. Use an isolated PR with passing CI. Record the head, rules, status source,
+   review evidence and GitHub merge eligibility for each observation.
+   Check the browser and API while both reviews are missing, while only
+   one has completed and after both pass. An unavailable check must block.
+3. Push a new commit. Verify that the old result cannot clear the new head.
+   Repeat with an unresolved finding. Resolve it and collect both fresh
+   reviews. Never merge the probe into the protected default branch.
+4. Apply the verified rule to `main` only after the pilot passes. Read back
+   the rule and repeat the blocked and eligible observations on a disposable
+   PR. A local test or draft status alone cannot establish enforcement.
+5. If the publisher fails, pause merges and repair it. If rollback is
+   authorised, remove only the added rule and retain existing protections.
+   Record the resulting gap before reopening merges.
 
 ## Validation scope and phases
 
