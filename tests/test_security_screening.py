@@ -202,7 +202,7 @@ def test_every_invisible_format_character_is_flagged_with_its_path(text: str) ->
 
 
 def test_an_escape_written_in_plain_text_is_not_a_hidden_character() -> None:
-    """Writing a joiner as an escape, as a fixture should, keeps the meaning and passes the scan."""
+    """A joiner spelled as visible escape text passes the scan; a consumer must decode it to restore the character."""
     escaped = b'family = "\\U0001F469\\u200D\\U0001F4BB"'
     assert source_security_indicators("references/example.md", escaped) == ()
 
