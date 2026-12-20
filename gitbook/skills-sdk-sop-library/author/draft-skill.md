@@ -64,7 +64,7 @@ policy:
   allow_implicit_invocation: false
 ```
 
-For implicit invocation, remove the Claude opt-out or set it to `false`; remove the Codex opt-out or set `allow_implicit_invocation` to `true`. Use YAML booleans in both files and review the diff before checking the package. `validate` and `build` leave the files unchanged.
+For implicit invocation, remove `disable-model-invocation` from Claude `SKILL.md` frontmatter for SDK-managed skills. For other packages, remove the key; setting it to `false` is also an option when the package contract permits the key. Remove the Codex opt-out or set `allow_implicit_invocation` to `true`. Use YAML booleans for retained settings and review the diff before checking the package. `validate` and `build` leave the files unchanged.
 
 For an SDK-managed plugin, row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist) compares the two host settings. An explicit-only skill can pass row 10 but is blocked at row 1: SDK validation rejects Claude’s `disable-model-invocation` frontmatter key. Record the intended route and the blocker. Passing row 10 establishes file agreement; verify actual selection separately with [SOP-08](../evaluate/verify-runtime.md).
 
