@@ -289,12 +289,24 @@ def _write_receipt(path: Path, index: int, first: list[str] | None, collection: 
     path.write_text(json.dumps(receipt, sort_keys=True) + "\n")
 
 
+_RERUN_HINT = "a rerun that reuses earlier shard results can cause this, so start a new pipeline with a new commit"
+
+
+def _read_receipt(output: Path, index: int) -> dict[str, Any]:
+    """Read one shard record, naming the likely cause when it is absent."""
+    path = output / f"shard-{index}.json"
+    if not path.is_file():
+        raise ValueError(f"shard {index} left no record for this run; {_RERUN_HINT}")
+    receipt: dict[str, Any] = json.loads(path.read_text())
+    return receipt
+
+
 def verify(output: Path, expected_revision: str) -> None:
     """Require both current-source shards and the exact complete collection."""
-    receipts = [json.loads((output / f"shard-{index}.json").read_text()) for index in range(2)]
+    receipts = [_read_receipt(output, index) for index in range(2)]
     catalog = read_catalog(output / "collection.json", expected_revision)
     if receipts[0].get("first_files") != receipts[1].get("first_files"):
-        raise ValueError("shards disagree on timing allocation")
+        raise ValueError(f"shards disagree on timing allocation; {_RERUN_HINT}")
     for index, receipt in enumerate(receipts):
         _check_receipt(receipt, expected_revision, index, catalog)
         check_results(_ShardFiles(output, index).junit, receipt["selected"], idle_node=not receipt["selected"])
