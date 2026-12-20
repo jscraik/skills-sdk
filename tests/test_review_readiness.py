@@ -202,6 +202,21 @@ def test_unresolved_later_page(evidence: gate.Row, monkeypatch: pytest.MonkeyPat
     assert gate.reason(PR)
 
 
+def test_thread_opened_during_last_inventory(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _threads()
+    inventory = gate._outstanding
+
+    def read_reviews(pr: gate.Candidate, findings: list[str]) -> bool:
+        if reads.call_count == 2:
+            row["reviewThreads"]["nodes"] = [{"isResolved": False}]
+        return inventory(pr, findings)
+
+    reads = Mock(side_effect=read_reviews)
+    monkeypatch.setattr(gate, "_outstanding", reads)
+    monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
+    assert gate._decision(PR) == ("failure", "Open discussion, review decision or changed revision")
+
+
 def test_push_during_evaluation(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "_current", lambda pr: False)
     assert gate._decision(PR)[0] != "success"

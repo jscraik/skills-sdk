@@ -377,10 +377,10 @@ def reason(pr: Candidate) -> str:
     if pr.draft or pr.author in (CODEX, RABBIT):
         return Pending("Draft or reviewer is the author")
     findings: list[str] = []
-    if not _threads_clear(pr, findings):
-        return "Open discussion, review decision or changed revision"
     if _outstanding(pr, findings):
         return "Review needs reconciliation"
+    if not _threads_clear(pr, findings):
+        return "Open discussion, review decision or changed revision"
     return _evidence(pr, max(findings, default=""))
 
 

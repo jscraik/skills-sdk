@@ -121,7 +121,8 @@ IDs for `chatgpt-codex-connector[bot]` and `coderabbitai[bot]` in
 [`review_readiness.py`](../scripts/review_readiness.py).
 Approval to implement the check leaves activation as a separate decision.
 
-Run `python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
+For PRs targeting `main`, run
+`python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
 authenticated for this repository. Exit 0 means the observed head has both
 review signals. A nonzero result blocks the local decision. Continue to
 require the [PR receipts](../CONTRIBUTING.md#pull-request-receipts), current
@@ -151,7 +152,15 @@ evaluation. Scheduled runs leave the previous status visible until the
 new decision. The evaluator rejects duplicate open heads targeting
 `main` before publishing success.
 
-Before merging, check that the status description begins with
+For the first deployment only, verify that the publisher is absent from
+protected `main` and that this PR adds it. Require the local evaluator to
+pass on the current head. Record both review links, the head and base
+SHAs, resolved discussions, passing CI and required receipts before
+seeking merge approval. Only the unpublished status is unavailable.
+Repeat verification if either revision changes.
+
+For subsequent PRs into `main`, require the published status even before
+branch protection enforces it. Check that its description begins with
 `PR #NUMBER on BASE:` for this PR and the first 12 characters of its
 current base SHA. Run `python3 -I -B scripts/review_readiness.py --pr NUMBER`
 again. Stop if the command fails or the status names another PR or base.
@@ -508,6 +517,13 @@ unclassified.
 CircleCI `prepare` accepts pull requests targeting `main` or `gitbook-sync`.
 It rejects other targets. Review SOP changes on `main` first, then carry only
 the approved SOP changes into a pull request targeting `gitbook-sync`.
+
+The evaluator and publisher target `main` only. For the carry-over PR,
+verify both providers manually against the review criteria above.
+Record both review links and the carry-over head SHA with the PR receipts.
+Check discussions, change requests, review freshness and CI again before
+merge. Stop on missing or ambiguous evidence. A review of the original
+PR cannot clear the carry-over commit. Repeat after every push.
 
 On that branch, both the PR head and GitHub's test merge may change only
 regular Markdown under `gitbook/skills-sdk-sop-library/` or the validation
