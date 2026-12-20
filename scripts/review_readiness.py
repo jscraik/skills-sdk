@@ -20,7 +20,7 @@ THREADS = """query($number:Int!, $cursor:String) {
     pullRequest(number:$number) {
       headRefOid baseRefOid isDraft state reviewDecision
       reviewThreads(first:100, after:$cursor) {
-        nodes { isResolved }
+        nodes { isResolved comments(last:1) { nodes { createdAt } } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -35,6 +35,7 @@ class Candidate:
     base: str
     draft: bool
     author: str
+    fork: bool = False
 
 
 def candidate(row: Row) -> Candidate:
@@ -42,7 +43,12 @@ def candidate(row: Row) -> Candidate:
         raise ValueError("unexpected target")
     if row["state"] != "open" or type(row["draft"]) is not bool:
         raise ValueError("expected open PR")
-    return Candidate(row["number"], _sha(row["head"]), _sha(row["base"]), row["draft"], row["user"]["login"])
+    fork = _from_fork(row["head"])
+    return Candidate(row["number"], _sha(row["head"]), _sha(row["base"]), row["draft"], row["user"]["login"], fork)
+
+
+def _from_fork(ref: Row) -> bool:
+    return (ref.get("repo") or {}).get("fork") is True
 
 
 def _sha(ref: Row) -> str:
@@ -53,7 +59,7 @@ def _sha(ref: Row) -> str:
 
 def _api(*arguments: str) -> Any:
     result = subprocess.run(
-        ["gh", "api", "--hostname", "github.com", *arguments], check=True, capture_output=True, timeout=50
+        ["gh", "api", "--hostname", "github.com", *arguments], check=True, capture_output=True, timeout=12
     )
     return json.loads(result.stdout)
 
@@ -100,13 +106,18 @@ def _clear(pr: Candidate, row: Row) -> bool:
     return _matches(pr, row) and all(t["isResolved"] is True for t in row["reviewThreads"]["nodes"])
 
 
-def _threads_clear(pr: Candidate) -> bool:
+def _timestamps(threads: Row) -> list[str]:
+    return [t["comments"]["nodes"][0]["createdAt"] for t in threads["nodes"]]
+
+
+def _threads_clear(pr: Candidate, findings: list[str]) -> bool:
     cursor = ""
     while True:
         row = _discussion(pr, cursor)
         threads = row["reviewThreads"]
         if not _clear(pr, row):
             return False
+        findings.extend(_timestamps(threads))
         page = threads["pageInfo"]
         if page["hasNextPage"] is False:
             return True
@@ -159,23 +170,39 @@ def _rabbit(body: str, head: str) -> bool:
     return coverage == {"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head}
 
 
-def _reports(comments: list[Row], source: tuple[str, int, int], marker: str) -> list[str]:
-    return [c["body"].replace("\r\n", "\n") for c in comments if _trusted(c, *source) and marker in c["body"]]
+def _reports(comments: list[Row], source: tuple[str, int, int], marker: str) -> list[Row]:
+    return [c for c in comments if _trusted(c, *source) and marker in c["body"]]
 
 
-def _summaries(pr: Candidate, comments: list[Row]) -> str:
-    codex = _reports(comments, (CODEX, 199175422, 1144995), "codex-review-state:")
+def _fresh(timestamp: str, after: str) -> bool:
+    return bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", timestamp)) and timestamp > after
+
+
+def _codex_passed(pr: Candidate, comments: list[Row], after: str) -> bool:
+    source = (CODEX, 199175422, 1144995)
+    reports = _reports(comments, source, "codex-review-state:")
+    if len(reports) != 1:
+        return False
+    report = reports[0]
+    if after and not _fresh(report["updated_at"], after):
+        return False
+    return _codex(report["body"].replace("\r\n", "\n"), pr.head)
+
+
+def _summaries(pr: Candidate, comments: list[Row], after: str = "") -> str:
     rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
-    if len(codex) != 1 or not _codex(codex[0], pr.head):
+    if not _codex_passed(pr, comments, after):
         return "Waiting for clean Codex code review"
-    if len(rabbit) != 1 or not _rabbit(rabbit[0], pr.head):
+    if len(rabbit) != 1 or not _rabbit(rabbit[0]["body"].replace("\r\n", "\n"), pr.head):
         return "Waiting for CodeRabbit coverage"
     return ""
 
 
 def _bound(run: Row, pr: Candidate) -> bool:
     link = f"https://app.coderabbit.ai/change-stack/{REPO}/pull/{pr.number}?"
-    return link in run["output"]["summary"] and [item["number"] for item in run["pull_requests"]] == [pr.number]
+    numbers = [item["number"] for item in run["pull_requests"]]
+    associated = numbers == [pr.number] or (pr.fork and not numbers)
+    return associated and link in run["output"]["summary"]
 
 
 def _finished(run: Row, pr: Candidate) -> bool:
@@ -188,12 +215,18 @@ def _finished(run: Row, pr: Candidate) -> bool:
     )
 
 
-def _check_run(pr: Candidate) -> bool:
+def _check_run(pr: Candidate, after: str = "") -> bool:
     path = f"commits/{pr.head}/check-runs?check_name=CodeRabbit&app_id=347564&filter=latest&per_page=100"
     runs = list(_pages(path, "check_runs"))
     if len(runs) != 1:
         return False
     run = runs[0]
+    return _valid_check(run, pr, after)
+
+
+def _valid_check(run: Row, pr: Candidate, after: str) -> bool:
+    if after and not _fresh(run["started_at"], after):
+        return False
     return run["app"]["id"] == 347564 and run["name"] == "CodeRabbit" and _finished(run, pr)
 
 
@@ -205,20 +238,39 @@ def _blocking_review(review: Row, pr: Candidate) -> bool:
     return review["state"] != "APPROVED"
 
 
+def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str) -> None:
+    if _blocking_review(review, pr):
+        blockers.add(login)
+    elif review["state"] == "APPROVED" and review["commit_id"] == pr.head:
+        blockers.discard(login)
+
+
+def _outstanding(pr: Candidate) -> bool:
+    # The reviews endpoint returns reviews in chronological order.
+    blockers: set[str] = set()
+    for review in _pages(f"pulls/{pr.number}/reviews?per_page=100"):
+        login = (review.get("user") or {}).get("login")
+        if not login:
+            return True
+        _reconcile(blockers, review, pr, login)
+    return bool(blockers)
+
+
 def reason(pr: Candidate) -> str:
     if pr.draft or pr.author in (CODEX, RABBIT):
         return "Draft or reviewer is the author"
-    if not _threads_clear(pr):
+    findings: list[str] = []
+    if not _threads_clear(pr, findings):
         return "Open discussion, review decision or changed revision"
-    return _evidence(pr)
+    return _evidence(pr, max(findings, default=""))
 
 
-def _evidence(pr: Candidate) -> str:
-    if any(_blocking_review(r, pr) for r in _pages(f"pulls/{pr.number}/reviews?per_page=100")):
+def _evidence(pr: Candidate, after: str) -> str:
+    if _outstanding(pr):
         return "Review needs reconciliation"
-    if not _check_run(pr):
+    if not _check_run(pr, after):
         return "CodeRabbit check missing or incomplete"
-    return _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")))
+    return _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")), after)
 
 
 def _same_status(pr: Candidate, state: str, description: str) -> bool:
@@ -259,7 +311,7 @@ def _decision(pr: Candidate) -> tuple[str, str]:
     message = reason(pr)
     if message:
         return _blocked_state(message), message
-    if not _current(pr) or not _threads_clear(pr):
+    if not _current(pr) or reason(pr):
         return "failure", "Candidate changed during evaluation"
     return "success", "Both reviews passed"
 
@@ -284,6 +336,8 @@ def _load(number: int, publish: bool) -> Candidate:
     if not publish:
         return candidate(_api(f"repos/{REPO}/pulls/{number}"))
     head = _sha({"sha": os.environ["EXPECTED_HEAD"]})
+    if os.getenv("GITHUB_EVENT_NAME") != "schedule":
+        _publish(Candidate(number, head, "unknown", True, ""), "pending", "Refreshing review evidence")
     try:
         pr = candidate(_api(f"repos/{REPO}/pulls/{number}"))
         if pr.head != head:

@@ -130,7 +130,10 @@ the **commit status** on the candidate.
   successfully. A skipped review or a green check alone is insufficient.
 * An unresolved thread, requested changes, ambiguous evidence or a provider
   error blocks clearance. Repair the issue and obtain a fresh review.
-  Current-head provider comments in formal reviews require reconciliation.
+  Only a later approval by the same reviewer on this head clears their
+  change request or formal provider comment. After a thread receives a
+  reply, require a later Codex summary update and CodeRabbit check start.
+  A summary edit alone cannot prove a fresh run. Verify the review receipt.
 * A push changes the candidate. Discard previous review and CI decisions
   and issue fresh receipts. The workflow rechecks the PR and discussions
   before granting success. A base change during the check also blocks it.
@@ -143,7 +146,12 @@ publisher from a live run. A GitHub Actions source identifies the integration,
 not an individual workflow. If other workflows can issue the same status,
 use a dedicated trusted App before activation.
 
-1. Pilot on a disposable target with the same protection. Keep the existing
+1. After trusted deployment, pilot on a disposable PR into `main` with
+   a separate test rule in evaluation mode. Inspect rule insights for
+   expected failures. Evaluation mode cannot demonstrate a merge block.
+   If unavailable, use an isolated repository with its own protected
+   `main` and explicitly adapt all repository identity checks there.
+   Keep the existing
    CircleCI checks and thread resolution. Add a separate required status
    rule for `review-readiness` bound to the verified publisher, with no
    bypass actors. Require an up-to-date candidate for base changes.
@@ -154,7 +162,7 @@ use a dedicated trusted App before activation.
 3. Push a new commit. Verify that the old result cannot clear the new head.
    Repeat with an unresolved finding. Resolve it and collect both fresh
    reviews. Never merge the probe into the protected default branch.
-4. Apply the verified rule to `main` only after the pilot passes. Read back
+4. With separate authorisation, enforce the rule after the pilot. Read back
    the rule and repeat the blocked and eligible observations on a disposable
    PR. A local test or draft status alone cannot establish enforcement.
 5. If the publisher fails, pause merges and repair it. If rollback is

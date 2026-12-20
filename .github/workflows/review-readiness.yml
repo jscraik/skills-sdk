@@ -6,7 +6,7 @@ on:
   issue_comment:
     types: [created, edited, deleted]
   check_run:
-    types: [completed]
+    types: [created, rerequested, completed]
   push:
     branches: [main]
   schedule:
@@ -34,10 +34,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || '' }}
+          CHECK_HEAD: ${{ github.event.check_run.head_sha || '' }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha || '' }}
         run: |
           set -euo pipefail
+          if [[ -n "$EVENT_HEAD" ]]; then
+            numbers=$(jq -cn '[{number: ($ENV.NUMBER | tonumber), head: $ENV.EVENT_HEAD}]')
+            echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == check_run && -z "$CHECK_HEAD" ]]; then
+            exit 1
+          fi
           numbers=$(gh api --paginate --slurp 'repos/jscraik/skills-sdk/pulls?base=main&state=open&per_page=100' |
-            jq -ce '[.[][] | select($ENV.NUMBER == "" or (.number | tostring) == $ENV.NUMBER) | {number, head: .head.sha}]')
+            jq -ce '[.[][] | select($ENV.NUMBER == "" or (.number | tostring) == $ENV.NUMBER)
+              | select($ENV.CHECK_HEAD == "" or .head.sha == $ENV.CHECK_HEAD) | {number, head: .head.sha}]')
           echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
 
   evaluate:
@@ -48,7 +59,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.inventory.outputs.numbers) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     concurrency:
       group: sdk-review-${{ matrix.head }}
       cancel-in-progress: false

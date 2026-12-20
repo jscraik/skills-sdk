@@ -103,6 +103,35 @@ def test_clean_reviews_pass(evidence: gate.Row) -> None:
     assert gate._decision(PR)[0] == "success"
 
 
+def test_empty_check_association_only_for_bound_fork(evidence: gate.Row) -> None:
+    fork = gate.Candidate(234, HEAD, BASE, False, "writer", fork=True)
+    run = evidence["commits"][0]
+    run["pull_requests"] = []
+    assert gate.reason(PR)
+    assert not gate.reason(fork)
+    run["pull_requests"] = [{"number": 235}]
+    assert gate.reason(fork)
+    run["pull_requests"] = []
+    run["output"]["summary"] = run["output"]["summary"].replace("234?", "235?")
+    assert gate.reason(fork)
+
+
+def test_review_arriving_during_evaluation(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    def changed(pr: gate.Candidate) -> bool:
+        evidence["pulls"].append({"state": "CHANGES_REQUESTED", "user": {"login": "alice"}})
+        return True
+
+    monkeypatch.setattr(gate, "_current", changed)
+    assert gate._decision(PR)[0] == "failure"
+
+
+def test_resolved_thread_missing_history(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _threads()
+    row["reviewThreads"]["nodes"] = [{"isResolved": True}]
+    monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
+    assert not gate._evaluate(PR, False)
+
+
 def test_findings_block_even_after_resolution(evidence: gate.Row) -> None:
     evidence["issues"][0] = _codex(findings=True)
     assert gate.reason(PR)
@@ -210,5 +239,32 @@ def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(gate, "_publish", publish)
     with pytest.raises(subprocess.TimeoutExpired):
         gate._load(234, True)
+    assert [call.args[1] for call in publish.call_args_list] == ["pending", "error"]
     assert publish.call_args.args[0].head == HEAD
     assert publish.call_args.args[1] == "error"
+
+
+@pytest.mark.parametrize("source,state", [("alice", "CHANGES_REQUESTED"), (gate.RABBIT, "COMMENTED")])
+def test_superseded_review(evidence: gate.Row, source: str, state: str) -> None:
+    original = {"state": state, "user": {"login": source}, "commit_id": HEAD}
+    approval = dict(original, state="APPROVED")
+    evidence["pulls"] = [original, dict(approval, user={"login": "bob"})]
+    assert gate.reason(PR)
+    evidence["pulls"].append(approval)
+    assert not gate.reason(PR)
+    evidence["pulls"].append(original)
+    assert gate.reason(PR)
+
+
+def test_late_finding_needs_fresh_evidence(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _threads()
+    comment = {"createdAt": "2026-01-02T00:00:00Z"}
+    row["reviewThreads"]["nodes"] = [{"isResolved": True, "comments": {"nodes": [comment]}}]
+    monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
+    evidence["issues"][0]["updated_at"] = "2026-01-01T00:00:00Z"
+    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
+    assert gate.reason(PR)
+    evidence["issues"][0]["updated_at"] = "2026-01-03T00:00:00Z"
+    assert gate.reason(PR)
+    evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
+    assert not gate.reason(PR)
