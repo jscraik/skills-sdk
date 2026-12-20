@@ -104,10 +104,15 @@ def _assert_accepted_gitbook_merge(fixture: _CircleCIFixture, result: subprocess
     )
 
 
+_SCRIPT = "scripts/circleci_pr_contract.sh"
+_AUTHORING_SKILL = "plugins/skills-sdk-authoring/skills/author-managed-plugin/SKILL.md"
+
+
+@pytest.mark.parametrize("control", [_SCRIPT, _AUTHORING_SKILL])
 @pytest.mark.parametrize("matches_main", [True, False])
-def test_gitbook_copies_only_main_reviewed_control(tmp_path: Path, matches_main: bool) -> None:
-    fixture = _gitbook_fixture(tmp_path, "scripts/circleci_pr_contract.sh")
-    _configure_sync_main(fixture, matches_main)
+def test_gitbook_copies_only_main_reviewed_control(tmp_path: Path, matches_main: bool, control: str) -> None:
+    fixture = _gitbook_fixture(tmp_path, control)
+    _configure_sync_main(fixture, matches_main, control)
     result = _run_circleci_contract(fixture)
     if matches_main:
         _assert_accepted_gitbook_merge(fixture, result)
@@ -117,12 +122,14 @@ def test_gitbook_copies_only_main_reviewed_control(tmp_path: Path, matches_main:
 
 
 # A partial copy is rejected when main changed another validation control.
-def test_gitbook_rejects_a_partial_copy_of_the_main_controls(tmp_path: Path) -> None:
+@pytest.mark.parametrize("other_control", ["AGENTS.md", _AUTHORING_SKILL])
+def test_gitbook_rejects_a_partial_copy_of_the_main_controls(tmp_path: Path, other_control: str) -> None:
     fixture = _gitbook_fixture(tmp_path, "scripts/circleci_pr_contract.sh")
     _configure_sync_main(fixture, matches_main=True)
     root = fixture.checkout.root
-    (root / "AGENTS.md").write_text("# A second control that main changed\n")
-    _git(root, "add", "AGENTS.md")
+    (root / other_control).parent.mkdir(parents=True, exist_ok=True)
+    (root / other_control).write_text("# A second control that main changed\n")
+    _git(root, "add", other_control)
     _git(root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture main also changes a second control")
     accepted = _git(root, "rev-parse", "HEAD")
     _git(root, "update-ref", _MAIN_REF, accepted)
@@ -182,13 +189,13 @@ def _publish_fixture(tmp_path: Path, root: Path, revisions: tuple[str, str, str]
     return fixture
 
 
-def _configure_sync_main(fixture: _CircleCIFixture, matches_main: bool) -> None:
+def _configure_sync_main(fixture: _CircleCIFixture, matches_main: bool, control: str = _SCRIPT) -> None:
     checkout = fixture.checkout
     root = checkout.root
     _git(root, "checkout", "--detach", checkout.head)
     if not matches_main:
-        (root / "scripts/circleci_pr_contract.sh").write_text("# Different main control\n")
-        _git(root, "add", "scripts/circleci_pr_contract.sh")
+        (root / control).write_text("# Different main control\n")
+        _git(root, "add", control)
         _git(root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture separate main version")
     accepted = _git(root, "rev-parse", "HEAD")
     _git(root, "update-ref", _MAIN_REF, accepted)
