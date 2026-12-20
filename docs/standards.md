@@ -119,7 +119,11 @@ CI and an independent assessment of findings. Recheck after any push.
 The [review workflow](../.github/workflows/review-readiness.yml) reads the
 protected default branch only. It publishes `review-readiness` on each
 open PR head targeting `main`. It uses the same evaluator locally and on
-GitHub. PR events, bot comments and base pushes trigger evaluation. Scheduled
+GitHub. PR events, bot comments and base pushes trigger evaluation. A
+[signal workflow](../.github/workflows/review-signal.yml) has no token
+permissions. Formal reviews and inline comments trigger it. The default
+branch publisher reads GitHub again without loading PR code or artifacts.
+Scheduled
 reconciliation covers delayed checks and missed events. The workflow job
 can succeed when it successfully publishes a blocking decision. Require
 the **commit status** on the candidate.
@@ -133,7 +137,9 @@ the **commit status** on the candidate.
   Only a later approval by the same reviewer on this head clears their
   change request. A bot comment cannot clear a change request. Approval
   leaves the time of the latest finding intact for both freshness checks.
-* After a formal provider comment or thread reply, resolve the finding
+* An empty formal review or explicit clean verdict adds no finding time.
+  Both reports and all thread checks are still required. Treat unknown
+  provider text as a finding. After a finding or thread reply, resolve it
   and request fresh reviews from both providers. Check that CodeRabbit
   started and Codex updated its clean report after the latest comment.
   This also applies to a resolved CodeRabbit thread created during its

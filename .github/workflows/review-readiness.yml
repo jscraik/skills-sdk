@@ -1,5 +1,8 @@
 name: Review evidence
 on:
+  workflow_run:
+    workflows: [Review changed]
+    types: [requested]
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, review_requested, review_request_removed]
@@ -33,8 +36,8 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || '' }}
-          CHECK_HEAD: ${{ github.event.check_run.head_sha || '' }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || '' }}
+          CHECK_HEAD: ${{ github.event.check_run.head_sha || github.event.workflow_run.head_sha || '' }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha || '' }}
         run: |
           set -euo pipefail
@@ -43,7 +46,9 @@ jobs:
             echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_EVENT_NAME" == check_run && -z "$CHECK_HEAD" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && -n "$NUMBER" ]]; then
+            export CHECK_HEAD=""
+          elif [[ "$GITHUB_EVENT_NAME" =~ ^(check_run|workflow_run)$ && -z "$CHECK_HEAD" ]]; then
             exit 1
           fi
           numbers=$(gh api --paginate --slurp 'repos/jscraik/skills-sdk/pulls?base=main&state=open&per_page=100' |

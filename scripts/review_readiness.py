@@ -231,7 +231,19 @@ def _valid_check(run: Row, pr: Candidate, after: str) -> bool:
 
 
 def _provider_comment(review: Row, pr: Candidate, login: str) -> bool:
-    return login in (CODEX, RABBIT) and review["commit_id"] == pr.head and review["state"] == "COMMENTED"
+    if login not in (CODEX, RABBIT) or review["commit_id"] != pr.head:
+        return False
+    return review["state"] == "COMMENTED" and not _clean_comment(review, pr)
+
+
+def _clean_comment(review: Row, pr: Candidate) -> bool:
+    # Inline findings are tracked independently through reviewThreads.
+    body = review.get("body")
+    if not isinstance(body, str):
+        return False
+    marker = "<!-- coderabbit-ai-generated:v1 -->"
+    statement = f"No findings for {pr.head}."
+    return body.strip() in ("", statement, f"{marker}\n\n{statement}", "No actionable comments were generated.")
 
 
 def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str, findings: list[str]) -> None:

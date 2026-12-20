@@ -103,6 +103,28 @@ def test_clean_reviews_pass(evidence: gate.Row) -> None:
     assert gate._decision(PR)[0] == "success"
 
 
+@pytest.mark.parametrize("body", ["", f"No findings for {HEAD}.", "No actionable comments were generated."])
+def test_clean_review_does_not_expire_its_own_check(evidence: gate.Row, body: str) -> None:
+    review = {"user": {"login": gate.RABBIT}, "commit_id": HEAD, "state": "COMMENTED", "body": body}
+    review["submitted_at"] = "2026-01-02T00:00:00Z"
+    evidence["pulls"] = [review]
+    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
+    assert gate._decision(PR)[0] == "success"
+    review["body"] = body + "\nUnresolved finding"
+    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
+
+
+def test_review_signal_only_wakes_trusted_publisher() -> None:
+    root = Path(__file__).parents[1] / ".github/workflows"
+    signal = yaml.load((root / "review-signal.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    publisher = yaml.load((root / "review-readiness.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert signal["permissions"] == {}
+    assert set(signal["on"]) == {"pull_request_review", "pull_request_review_comment"}
+    assert signal["jobs"]["signal"]["steps"] == [{"run": 'echo "Review activity received"'}]
+    assert publisher["on"]["workflow_run"] == {"workflows": [signal["name"]], "types": ["requested"]}
+    assert "github.ref == 'refs/heads/main'" in publisher["jobs"]["inventory"]["if"]
+
+
 def test_empty_check_association_only_for_bound_fork(evidence: gate.Row) -> None:
     fork = gate.Candidate(234, HEAD, BASE, False, "writer", fork=True)
     run = evidence["commits"][0]
