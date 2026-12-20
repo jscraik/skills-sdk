@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -122,6 +123,43 @@ def test_every_page_declares_one_document_type() -> None:
 
 
 AUTHORING_SKILL = ROOT / "plugins" / "skills-sdk-authoring" / "skills" / "author-managed-plugin"
+
+
+def _advertised_tasks(surface: str) -> set[str]:
+    return {verb.title() for verb in re.findall(r"\b(create|update|check)s?\b", surface, re.I)}
+
+
+def test_authoring_listing_and_task_branches_agree() -> None:
+    manifest = json.loads((AUTHORING_SKILL.parents[1] / "plugin.json").read_text(encoding="utf-8"))
+    interface = manifest["extensions"]["com.openai"]["interface"]
+    skill = (AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8")
+    branches = set(re.findall(r"^\* \*\*(\w+)\*\*", _section(skill, "Choose the task"), re.M))
+    assert branches == {"Create", "Update", "Check"}
+    assert {prompt.split()[0] for prompt in interface["defaultPrompt"]} == branches
+    description = next(line for line in skill.splitlines() if line.startswith("description:"))
+    surfaces = [manifest["description"], interface["shortDescription"], interface["longDescription"], description]
+    for surface in surfaces:
+        assert _advertised_tasks(surface) == branches
+
+
+def test_authoring_skill_preserves_review_and_update_boundaries() -> None:
+    skill = (AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8")
+    routes = _section(skill, "Choose the task")
+    assert "leave the candidate unchanged" in routes.split("**Create**")[0]
+    assert "Never stage, publish, install or run an evaluation" in skill
+    update = routes.split("**Update**")[1]
+    sop = (LIBRARY / "author" / "update-plugin.md").read_text(encoding="utf-8")
+    for term in ("unchanged membership", "--baseline-root", "ordered skill paths"):
+        assert term in update and term in sop
+
+
+def test_authoring_skill_keeps_manual_decisions_after_a_clean_script_run() -> None:
+    skill = (AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8")
+    evidence = _section(skill, "Interpret evidence")
+    assert "Exit `0` is pass and exit `2` is blocked" not in skill
+    assert "manifest_unreadable" in evidence and "row 2 unassessed" in evidence
+    for row, decision in [(8, "archive closure"), (9, "licence permits"), (11, "stated size")]:
+        assert any(line.startswith(f"* **Row {row}**") and decision in line for line in evidence.splitlines())
 
 
 def _plain(item: str) -> str:
