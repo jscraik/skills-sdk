@@ -78,6 +78,7 @@ ROUTE_CAPABILITIES: Final[dict[str, RouteCapability]] = {
     "eval:matched-local": RouteCapability.IMPLEMENTED,
     "eval:matched-regression": RouteCapability.IMPLEMENTED,
     "maintain-entrypoint": RouteCapability.WRITE_GATED,
+    "prepare-invocation": RouteCapability.WRITE_GATED,
 }
 
 DISCOVERY_ONLY_EXIT: Final[int] = 3
@@ -170,6 +171,7 @@ def _add_service_commands(commands: argparse._SubParsersAction[argparse.Argument
             commands.add_parser(name, help=help_text, description=help_text)
     _add_compare_copy(commands)
     _add_entrypoint_maintenance(commands)
+    _add_invocation_preparation(commands)
 
 
 def _add_compare_copy(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -194,6 +196,15 @@ def _add_entrypoint_maintenance(commands: argparse._SubParsersAction[argparse.Ar
     )
     command.add_argument("--apply", action="store_true", help="apply the separately authorized repair")
     _add_json(command)
+
+
+def _add_invocation_preparation(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "prepare-invocation",
+        help="write the Claude and Codex invocation settings a skill's metadata.invocation implies",
+    )
+    command.add_argument("skill_root", type=Path)
+    command.add_argument("--apply", action="store_true", help="write the settings; without it, only report them")
 
 
 def _command_with_description(

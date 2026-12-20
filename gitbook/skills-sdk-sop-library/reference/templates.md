@@ -97,7 +97,7 @@ A public OpenAI listing displays the selected verified developer identity. Verif
 
 ### Managed plugin template <a href="#managed-plugin-template" id="managed-plugin-template"></a>
 
-Start a new Jamie-owned, SDK-managed plugin from the [template in the SDK repository](https://github.com/jscraik/skills-sdk/tree/main/examples/managed-plugin-template). It already carries the fields that rows 1, 3 and 4 of the [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) check: the Agent Plugins `$schema`, name, version, description, Jamie's author details, the listing fields and per-skill `metadata`. An SDK test keeps those three rows passing on the template.
+Start a new Jamie-owned, SDK-managed plugin from the [template in the SDK repository](https://github.com/jscraik/skills-sdk/tree/main/examples/managed-plugin-template). It already carries the fields that rows 1, 3 and 4 of the [managed plugin checklist](../author/check-package.md#managed-plugin-checklist) check: the Agent Plugins `$schema`, name, version, description, Jamie's author details, the listing fields and per-skill `metadata`, including `invocation: "implicit"`. Change that value to `explicit` for a skill the user must name, then run `prepare-invocation --apply` on the skill. An SDK test keeps those three rows passing on the template.
 
 1. Copy the template to a new plugin root and rename `example-plugin` and `skills/example-skill`. The skill folder name must match its `name` field.
 2. Replace every placeholder description and prompt with text that matches what the skills actually do.

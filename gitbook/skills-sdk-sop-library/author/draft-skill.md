@@ -57,16 +57,16 @@ For each skill intended for Codex, record the intended route and why it suits th
 * **Allow implicit invocation** when an ordinary request should lead Codex to consider the skill without the user naming it. This is the default. A plugin’s main entry point is a good candidate.
 * **Require explicit invocation** when the user should deliberately select a specialist workflow or reference. For example, a collection of conference talks can remain available on request without advertising every talk in each chat.
 
-For explicit-only use, set this boolean in the skill’s `agents/openai.yaml`. Preserve other policy fields.
+Record the route once, in the skill's own `SKILL.md`, as the portable `metadata.invocation` field. Its values are `implicit` (the default when the field is absent) and `explicit`. Metadata values are strings, so quote the value.
 
 ```yaml
-policy:
-  allow_implicit_invocation: false
+metadata:
+  invocation: "explicit"
 ```
 
-[OpenAI’s skill documentation](https://developers.openai.com/codex/skills/) confirms that explicit `$skill` invocation remains supported. This setting applies to the Codex host. Keep it out of portable `SKILL.md` frontmatter.
+Each host reads its own setting: Claude reads `disable-model-invocation: true` in `SKILL.md` frontmatter, and Codex reads `policy.allow_implicit_invocation: false` in the skill's `agents/openai.yaml`. From an SDK checkout, run `skills-sdk prepare-invocation SKILL_ROOT` to preview the files it would change, then add `--apply` to write them. It preserves other policy fields in `agents/openai.yaml` and the rest of `SKILL.md`, though not YAML comments in `agents/openai.yaml`. It is the only SDK route that writes these settings; `validate` and `build` never do. Rerun it after changing the field. If malformed host settings block preparation, repair only the malformed settings by hand, then run `skills-sdk prepare-invocation SKILL_ROOT --apply` and repeat row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist).
 
-For an SDK-managed plugin, check that every selected host and package contract can express the choice before you rely on it. Portable `SKILL.md` cannot carry Claude's `disable-model-invocation`, so a managed skill is implicit in both hosts today and an explicit-only skill is Blocked at row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist). Record the intended route and that blocker; do not enable implicit invocation to get a pass.
+[OpenAI’s skill documentation](https://developers.openai.com/codex/skills/) confirms that explicit `$skill` invocation remains supported. For an SDK-managed plugin, row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist) compares each host setting with the field and reports a disagreement or a malformed value as a finding. Passing row 10 shows the files agree; it does not show that either host honours the setting. Record the host release and observations using SOP-08 before relying on it.
 
 Making a skill explicit-only can free space in the automatic catalogue while the skill remains enabled in the host inventory. Other entries can fill that space. To verify the effect, compare the catalogue before and after the change and check the skill’s enabled flag separately. Record the candidate, host version, model, catalogue budget and observations using [SOP-08](../evaluate/verify-runtime.md). Treat the effect as unverified for any host you have not tested.
 
