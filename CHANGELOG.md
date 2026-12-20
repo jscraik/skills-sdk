@@ -19,7 +19,8 @@ breaking contract change cannot remain compatible.
   `disable-model-invocation` as a boolean frontmatter key. Managed checklist
   row 10 compares each host setting with the field and reports
   `invocation_claude_disagrees` or `invocation_codex_disagrees` in place of
-  `invocation_settings_disagree`. SOP-01 documented explicit-only skills as
+  `invocation_settings_disagree`; `invocation_settings_invalid` and
+  `skill_frontmatter_invalid` are unchanged. SOP-01 documented explicit-only skills as
   Blocked at row 10; that wording is gone. No Claude or Codex host was run.
 
 - Matched evaluations reuse model metadata and parsed YAML within callbacks.

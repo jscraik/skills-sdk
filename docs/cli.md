@@ -785,19 +785,32 @@ would change and exits `0`; with `--apply` it writes the Claude setting
 `implicit`) and the Codex setting (`policy.allow_implicit_invocation` in
 `agents/openai.yaml`). Other policy fields and the rest of `SKILL.md` are kept;
 YAML comments in `agents/openai.yaml` are not. It never creates
-`agents/openai.yaml` for an implicit skill that has none. An invalid field
-value (an absent field is `implicit` and prepares normally), an unreadable
-`SKILL.md` or `agents/openai.yaml`, a non-boolean `disable-model-invocation`, a
-frontmatter shape it cannot edit without changing other fields, a symbolic link
-or a wrong kind of file at a path it would write causes exit `2` with a located
-code before any write. If `SKILL.md` or a file it would replace changes after
-planning, the command exits `2` with `invocation_source_changed` before replacing it, and no file is
-written when the change is seen before the first write. If the change appears
-only after `agents/openai.yaml` was written, or any other write fails after the
-first file, the command reports `invocation_write_partial` and lists the files
-already written. A very small window between the final check and the replacement
-remains, because the operating system offers no conditional replace. Duplicate keys and YAML aliases
-in `agents/openai.yaml` are rejected as `invocation_settings_invalid`. `validate`
+`agents/openai.yaml` for an implicit skill that has none.
+
+Every blocker exits `2` with a located code. These are the codes a caller can
+receive, each naming the file it concerns:
+
+- `invocation_field_invalid`: `metadata.invocation` is not `implicit` or
+  `explicit`, or `metadata` is not a mapping. An absent field is `implicit`.
+- `skill_frontmatter_invalid`: `SKILL.md` cannot be read or its frontmatter is
+  unreadable or not closed.
+- `skill_frontmatter_unsupported`: the frontmatter has a shape the edit cannot
+  make without changing another field.
+- `invocation_claude_invalid`: `disable-model-invocation` is not a boolean.
+- `invocation_settings_invalid`: `agents/openai.yaml` is unreadable, malformed,
+  has duplicate keys or YAML aliases, or its policy is not a mapping or its
+  setting not a boolean.
+- `invocation_path_unsafe`: a symbolic link or a wrong kind of file at a path it
+  would write. This and the codes above block before any write.
+- `invocation_source_changed`: `SKILL.md` or a file it would replace changed
+  after planning. No file is written when the change is seen before the first
+  write.
+- `invocation_write_failed`: a write failed before any file was replaced.
+- `invocation_write_partial`: a change was seen, or a write failed, after the
+  first file was replaced. The output lists the files already written.
+
+A very small window between the final check and the replacement remains,
+because the operating system offers no conditional replace. `validate`
 and `build` never call this command.
 Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
 setting with the field. Agreement of the files is not evidence that Claude or

@@ -504,6 +504,8 @@ carried it was previously blocked as `unknown_frontmatter`. No schema, receipt
 or JSON result changed. Row 10 finding codes `invocation_claude_disagrees`,
 `invocation_codex_disagrees`, `invocation_field_invalid` and
 `invocation_claude_invalid` are new; `invocation_settings_disagree` is retired.
+`invocation_settings_invalid` and `skill_frontmatter_invalid` already existed and
+keep their meaning.
 This is local file agreement, not proof of host behaviour.
 
 ## Local quality composition v2
