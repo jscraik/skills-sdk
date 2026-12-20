@@ -140,6 +140,17 @@ threads and status before merging. The workflow job
 can succeed when it successfully publishes a blocking decision. Require
 the **commit status** on the candidate.
 
+GitHub shares commit statuses across PRs with the same head. A new PR
+can briefly show another PR's success. PR events publish pending before
+evaluation. Scheduled runs leave the previous status visible until the
+new decision. The evaluator rejects duplicate open heads targeting
+`main` before publishing success.
+
+Before merging, check that the status description begins with
+`PR #NUMBER on BASE:` for this PR and the first 12 characters of its
+current base SHA. Run `python3 -I -B scripts/review_readiness.py --pr NUMBER`
+again. Stop if the command fails or the status names another PR or base.
+
 * Codex must report a completed code review on this head with both finding
   flags false. A security summary alone cannot satisfy this requirement.
 * CodeRabbit must cover this head and complete the associated review check

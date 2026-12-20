@@ -171,9 +171,7 @@ the diagnostic, including any recovery or cleanup path.
   entrypoints; record blocked local lanes rather than bypassing guards or
   requiring manual execution. A full local run is optional when permitted.
   Require the appropriate current hosted aggregate, independent review and
-  readiness evidence before merge. Skills SDK requires
-  [both Codex and CodeRabbit](docs/standards.md#verify-both-independent-reviews)
-  to review the current head. Opening a PR does not establish acceptance.
+  readiness evidence before merge. Opening a PR does not establish acceptance.
   `bash scripts/validate-repository.sh` remains the full validation contract.
   Ordinary prose-only changes may use
   `bash scripts/validate-docs.sh --base <accepted-base> --head <current-head>`
