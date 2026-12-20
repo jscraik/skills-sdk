@@ -412,3 +412,22 @@ def test_review_edit_time(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_duplicate_head_during_final_pass(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "_current", Mock(side_effect=[True, False]))
     assert gate._decision(PR) == ("failure", "Candidate changed during evaluation")
+
+
+def test_final_pass_preserves_waiting_reason(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    message = "Waiting for clean Codex code review"
+    monkeypatch.setattr(gate, "reason", Mock(side_effect=["", message]))
+    assert gate._decision(PR) == ("pending", message)
+
+
+def test_dismissed_comment_preserves_original_finding(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "_dismissed_reviews", lambda pr: [{"review_id": 7, "state": "commented"}])
+    review = {"id": 7, "state": "DISMISSED", "user": {"login": gate.RABBIT}, "commit_id": HEAD}
+    evidence["pulls"] = [dict(review, submitted_at="2026-01-02T00:00:00Z", body="finding")]
+    _assert_freshness_required(evidence)
+
+
+def test_same_second_cannot_prove_order() -> None:
+    body = _completed("2026-01-02T00:00:00.987654Z")["body"]
+    assert not gate._completed_after(body, HEAD, "2026-01-02T00:00:00Z")
+    assert gate._completed_after(body, HEAD, "2026-01-01T23:59:59Z")

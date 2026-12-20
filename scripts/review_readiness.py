@@ -233,6 +233,7 @@ def _completed_after(body: str, head: str, after: str) -> bool:
     )
     if not match or not head.startswith(match[2]):
         return False
+    # GitHub finding times have second precision. Ties cannot prove ordering.
     completed = datetime.fromisoformat(match[1]).replace(microsecond=0)
     return completed > datetime.fromisoformat(after)
 
@@ -343,6 +344,8 @@ def _original_review(pr: Candidate, review: Row) -> Row:
         return review
     if states == ["changes_requested"]:
         return dict(review, state="CHANGES_REQUESTED")
+    if states == ["commented"]:
+        return dict(review, state="COMMENTED")
     raise ValueError("missing or ambiguous dismissal history")
 
 
@@ -412,8 +415,13 @@ def _decision(pr: Candidate) -> tuple[str, str]:
     message = reason(pr)
     if message:
         return _blocked_state(message), message
-    if not _current(pr) or reason(pr) or not _current(pr):
+    if not _current(pr):
         return "failure", "Candidate changed during evaluation"
+    message = reason(pr)
+    if not _current(pr):
+        return "failure", "Candidate changed during evaluation"
+    if message:
+        return _blocked_state(message), message
     return "success", "Both reviews passed"
 
 

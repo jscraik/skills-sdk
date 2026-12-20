@@ -110,12 +110,15 @@ not removed to reduce latency, and no numeric speed improvement is assumed.
 
 ## Verify both independent reviews
 
-The Skills SDK maintainer owns this repository-specific exception to the
-single-reviewer baseline. [PR #234](https://github.com/jscraik/skills-sdk/pull/234)
-merged after CI passed while both reviews were outstanding. The maintainer
-requested both reviews as a merge condition in the follow-up work for
-[PR #244](https://github.com/jscraik/skills-sdk/pull/244). This requirement
-preserves independent assessment of findings and all existing CI checks.
+Both Codex and CodeRabbit must pass on the current head before merge.
+Together they satisfy the independent review requirement for Skills SDK.
+This is an explicit exception to the advisory CodeRabbit baseline.
+The Skills SDK maintainer required both reviewers for
+[PR #244](https://github.com/jscraik/skills-sdk/pull/244) after
+[PR #234](https://github.com/jscraik/skills-sdk/pull/234) merged with
+both reviews outstanding. The evaluator checks the bot account and app
+IDs for `chatgpt-codex-connector[bot]` and `coderabbitai[bot]` in
+[`review_readiness.py`](../scripts/review_readiness.py).
 Approval to implement the check leaves activation as a separate decision.
 
 Run `python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
@@ -169,7 +172,9 @@ again. Stop if the command fails or the status names another PR or base.
   and request fresh reviews from both providers. Check that CodeRabbit
   started and Codex completed its code review after the latest comment.
   Use the Code Review row for this head. Ignore summary edit times and
-  security review times. Verify the latest editor of each edited summary
+  security review times. GitHub reports findings to the second. A review
+  in that same second cannot prove it followed the finding, even when
+  Codex reports fractional seconds. Verify the latest editor of each edited summary
   is the provider bot and the body still matches GitHub's current copy.
   This also applies to a resolved CodeRabbit thread created during its
   own run. Request a full review if the original check predates the thread.
