@@ -107,20 +107,22 @@ class _PluginCapture:
     resource_count: int = 0
     total_size: int = 0
 
-    def _visit(self, descriptor: int, prefix: str, depth: int) -> None:
+    def _visit(self, descriptor: int, prefix: str, depth: int, *, exclude_git: bool = False) -> None:
         before = _metadata(descriptor)
         self.entries[prefix] = before
         if depth > MAX_DEPTH or before[2] & 0o7000:
             raise ValueError("plugin directory exceeds ordinary capture bounds")
-        for name in self._directory_names(descriptor):
+        for name in self._directory_names(descriptor, exclude_git=exclude_git):
             self._capture_child(descriptor, name, prefix, depth)
         if before != _metadata(descriptor):
             raise ValueError("plugin directory changed during capture")
 
-    def _directory_names(self, descriptor: int) -> list[str]:
+    def _directory_names(self, descriptor: int, *, exclude_git: bool) -> list[str]:
         names: list[str] = []
         with os.scandir(descriptor) as iterator:
             for entry in iterator:
+                if exclude_git and entry.name == ".git":
+                    continue
                 self.resource_count += 1
                 if self.resource_count > MAX_RESOURCES:
                     raise ValueError("plugin resources exceed their bound")
@@ -179,13 +181,13 @@ def _plugin_resource_path(prefix: str, name: str) -> str:
 
 
 def _capture_plugin_descriptor(
-    descriptor: int,
+    descriptor: int, *, exclude_root_git: bool = False
 ) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]:
     """Capture the directory retained by the caller using bounded, no-follow reads."""
     if not getattr(os, "O_NONBLOCK", 0):
         raise OSError("safe nonblocking package reads are unavailable")
     capture = _PluginCapture()
-    capture._visit(descriptor, "", 0)
+    capture._visit(descriptor, "", 0, exclude_git=exclude_root_git)
     _recheck_entries(descriptor, capture.entries)
     records = tuple(sorted(capture.records, key=attrgetter("path")))
     return records, capture.payloads, tuple(sorted(capture.directories))

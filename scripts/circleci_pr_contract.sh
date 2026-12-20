@@ -140,7 +140,7 @@ else
       fi
     done
   fi
-  # Pin the complete open GitHub stack. Only main can supply trusted controls.
+  # Pin the complete GitHub stack. Only main can supply trusted controls.
   verify_stack() {
     local pr="$1" phase="$2" trunk
     ref_metadata main > "$metadata/$phase-main.json"
@@ -166,17 +166,23 @@ else
              $rows[$pos-1].base.ref == $branch and $rows[$pos-1].base.sha == $base) |
       select(([$rows[].number] | unique | length) == ($rows | length) and
              ([$rows[].head.ref] | unique | length) == ($rows | length)) |
+      ([$rows[].state == "open"] | index(true)) as $first_open |
+      select($first_open != null and $pos - 1 > $first_open) |
       select(all(range(0; $rows | length); . as $i | $rows[$i] as $p |
-        $p.state == "open" and $p.merged_at == null and $p.head.repo.id == $repo and $p.base.repo.id == $repo and
+        $p.head.repo.id == $repo and $p.base.repo.id == $repo and
         ($p.head.sha | test("^[0-9a-f]{40}$")) and ($p.head.ref | type) == "string" and
         $p.head.ref != "main" and $p.head.ref != "gitbook-sync" and
-        (if $i == 0 then $p.base.ref == "main" and $p.base.sha == $trunk
+        (if $i < $first_open then $p.state == "closed" and ($p.merged_at | type == "string" and length > 0)
+         else $p.state == "open" and $p.merged_at == null end) and
+        (if $i == $first_open then $p.base.ref == "main" and $p.base.sha == $trunk
+         elif $i == 0 then $p.base.ref == "main"
          else $p.base.ref == $rows[$i-1].head.ref and $p.base.sha == $rows[$i-1].head.sha end))) |
-      {id:$s.id, trunk:$trunk, position:$pos, layers:[$rows[] | [.number,.head.ref,.head.sha]]}
+      {id:$s.id, trunk:$trunk, position:$pos, first_open:$first_open,
+       layers:[$rows[] | [.number,.head.ref,.head.sha,.base.ref,.base.sha,.merged_at]]}
     ' "$metadata/$phase-stack.json" > "$metadata/$phase-chain.json"
     # GitHub stacks merge each layer onto the preceding test merge.
     local prior="$trunk" number tip ref
-    jq -r '.layers[:.position-1][] | [.[0], .[2]] | @tsv' \
+    jq -r '.layers[.first_open:.position-1][] | [.[0], .[2]] | @tsv' \
       "$metadata/$phase-chain.json" > "$metadata/$phase-parents"
     while read -r number tip; do
       [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
@@ -196,7 +202,7 @@ else
     verify_stack "$metadata/pr.json" initial
     trusted_main="$(jq -er .trunk "$metadata/initial-chain.json")"
     previous="$trusted_main"
-    jq -r '.layers[:.position][][2]' "$metadata/initial-chain.json" > "$metadata/heads"
+    jq -r '.layers[.first_open:.position][][2]' "$metadata/initial-chain.json" > "$metadata/heads"
     while read -r layer; do
       git merge-base --is-ancestor "$previous" "$layer"
       previous="$layer"

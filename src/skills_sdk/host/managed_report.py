@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -10,8 +11,9 @@ from tempfile import TemporaryDirectory
 from skills_sdk.host import managed_checklist
 from skills_sdk.models.plugin import PluginCapturedFile, PluginPackageValidation, PluginValidationPolicy
 from skills_sdk.validation.developer_metadata import DeveloperMetadataFormat, DeveloperProfile, check_developer_metadata
-from skills_sdk.validation.plugin_capture import capture_plugin_source
+from skills_sdk.validation.plugin_capture import _capture_plugin_descriptor, capture_plugin_source
 from skills_sdk.validation.plugin_package import validate_plugin_package
+from skills_sdk.validation.skill_package import _open_directory_tree
 
 POLICY = PluginValidationPolicy(require_version=True, require_description=True)
 PENDING = {
@@ -119,10 +121,19 @@ def _restore(root: Path, files: tuple[PluginCapturedFile, ...], data: dict[str, 
         target.chmod(item.permission_mode)
 
 
+def _capture_checkout(root: Path) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]:
+    """Capture managed payload without opening repository metadata at its root."""
+    descriptor = _open_directory_tree(root)
+    try:
+        return _capture_plugin_descriptor(descriptor, exclude_root_git=True)
+    finally:
+        os.close(descriptor)
+
+
 def _delivery(files: tuple[PluginCapturedFile, ...], delivered: Path) -> dict[str, object]:
     """Compare the supplied copy, including modes. This cannot establish host activation."""
     expected = {item.path: item for item in files}
-    observed = {item.path: item for item in capture_plugin_source(delivered)[0]}
+    observed = {item.path: item for item in _capture_checkout(delivered)[0]}
     changed = sorted(path for path in expected.keys() & observed.keys() if expected[path] != observed[path])
     return {
         "missing": sorted(expected.keys() - observed.keys()),
@@ -134,7 +145,7 @@ def _delivery(files: tuple[PluginCapturedFile, ...], delivered: Path) -> dict[st
 
 def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | None = None) -> dict[str, object]:
     """Run all readers on one private snapshot and reject source drift before returning."""
-    source = capture_plugin_source(root)
+    source = _capture_checkout(root)
     with TemporaryDirectory() as directory:
         snapshot = Path(directory).resolve(strict=True)
         _restore(snapshot, *source)
@@ -143,7 +154,7 @@ def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | 
         result = _report(snapshot, revision, profile)
     if delivered is not None:
         _compare(result, source[0], delivered)
-    if capture_plugin_source(root) != source:
+    if _capture_checkout(root) != source:
         return {"status": "blocked", "error": "source_changed", "mechanical": {}}
     return result
 

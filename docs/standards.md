@@ -110,20 +110,28 @@ not removed to reduce latency, and no numeric speed improvement is assumed.
 
 ## Validation scope and phases
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:08b5ab9063861c30478924f8b3204e704499819758d8b68b7f4ea120c76fb2f7 -->
+
 CircleCI accepts a feature branch as a PR target only for an open GitHub
 stack rooted at current `main`. The stack must identify the same repository,
-ordered branches, commits and immediate parent as the PR. Each layer through
-the candidate must descend from the preceding commit. Refresh the stack if
-the trunk or parent moves. A branch name or a link in the PR body cannot
-establish membership.
+ordered branches, commits and immediate parent as the PR. Merged layers
+may appear below the open chain. Each open layer through the candidate must
+descend from the preceding commit, starting from current `main`. Refresh the
+stack if the trunk or parent moves. A branch name or a link in the PR body
+cannot establish membership.
 
 Stacked changes always run full validation. The template and validator come
 from verified `main`. The changelog check compares the immediate parent with
-GitHub's verified test merge. Each merge must have the preceding test merge
-(or main for the first layer) and the layer head as its only parents. Its
-tree must match the layer head. Preparation checks the stack and trunk again
-before handing off that merge. This result covers only that layer. Recheck
-the new merge result after retargeting. Review and release gates still apply.
+GitHub's verified test merge. For each open layer, the only test merge parents
+are the preceding test merge (or current `main` for the first open layer) and
+the layer head. The merge tree must match the layer head. Preparation checks
+the stack and trunk again before handing off that merge. This result covers
+only that layer. Recheck the new merge result after retargeting. Review and
+release gates still apply.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The default aggregate runs every phase and stops at the first failure. Each
 phase prints its start, exit status and elapsed seconds. The hosted `prepare`,

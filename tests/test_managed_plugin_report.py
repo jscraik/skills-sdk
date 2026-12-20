@@ -13,6 +13,7 @@ from scripts import managed_plugin_report as report
 from skills_sdk.cli.main import _read_intake_context, main
 from skills_sdk.host import managed_checklist, managed_report
 from skills_sdk.validation.developer_metadata import DeveloperProfile
+from skills_sdk.validation.plugin_capture import capture_plugin_source
 
 AUTHORING = Path(__file__).resolve().parents[1] / "plugins" / "skills-sdk-authoring"
 PROFILE = DeveloperProfile("Jamie Scott Craik", "jscraik@brainwav.io", "https://jscraik.com", "Developer Tools")
@@ -54,6 +55,19 @@ def test_authoring_snapshot(tmp_path: Path) -> None:
     assert before == _snapshot(root)
 
 
+def test_managed_inspection_ignores_root_git_metadata(tmp_path: Path) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "checkout")
+    delivered = shutil.copytree(AUTHORING, tmp_path / "delivered")
+    expected = managed_report.inspect(root, REVISION, EXPECTED, delivered)
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (delivered / ".git").write_text("gitdir: elsewhere\n")
+    assert expected["status"] == "pass"
+    assert managed_report.inspect(root, REVISION, EXPECTED, delivered) == expected
+    with pytest.raises(ValueError, match="unsafe plugin resource"):
+        capture_plugin_source(root)
+
+
 def test_missing_coverage_blocks_an_empty_findings_list(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(managed_checklist, "check_rows", lambda root: {2: [], 8: [], 9: [], 10: []})
     assert managed_report.inspect(AUTHORING, REVISION, EXPECTED)["status"] == "blocked"
@@ -93,9 +107,13 @@ def test_metadata_mismatch_does_not_disclose_expected_values(capsys: pytest.Capt
     assert rows["3"] and rows["4"]["skills/author-managed-plugin"]
 
 
-def test_unsafe_capture_has_no_coverage(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("resource", ["symlink", "nested-git"])
+def test_unsafe_capture_has_no_coverage(tmp_path: Path, capsys: pytest.CaptureFixture[str], resource: str) -> None:
     root = shutil.copytree(AUTHORING, tmp_path / "unsafe")
-    (root / "outside").symlink_to(AUTHORING)
+    if resource == "symlink":
+        (root / "outside").symlink_to(AUTHORING)
+    else:
+        (root / "skills" / ".git").mkdir()
     assert report.main([str(root), *ARGS]) == 2
     assert json.loads(capsys.readouterr().out)["mechanical"] == {}
 
@@ -116,6 +134,7 @@ def test_delivered_copy_detects_incomplete_and_stale_files(tmp_path: Path, capsy
 
 def test_changed_candidate_discards_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = shutil.copytree(AUTHORING, tmp_path / "changing")
+    (root / ".git").mkdir()
     original = managed_report._reference_sizes
 
     def change(snapshot: Path) -> dict[str, int | None]:
