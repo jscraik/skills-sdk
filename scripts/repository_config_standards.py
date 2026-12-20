@@ -140,13 +140,17 @@ CIRCLECI_CONTRACT_FRAGMENTS = (
     'git show "$BASE_SHA:.github/PULL_REQUEST_TEMPLATE.md"',
     '\n  SDK_CHANGELOG_BASE="$BASE_SHA" SDK_CHANGELOG_HEAD="$merge_sha" \\\n'
     '    python3 "$validator" --template "$template" --body-file "$body_file"\n'
-    '  main_metadata > "$metadata/final-main.json"',
+    '  ref_metadata "$BASE_BRANCH" > "$metadata/final-base.json"',
     '"https://api.github.com/repos/$repo/pulls/$PR_NUMBER"',
     '--body-file "$body_file"',
     "git rev-parse --verify refs/ci/pr-merge^1",
     "git rev-parse --verify refs/ci/pr-merge^2",
     "git checkout --detach refs/ci/pr-merge",
-    "+refs/heads/main:refs/remotes/origin/main",
+    "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH",
+    "+refs/heads/$BASE_BRANCH:refs/ci/final-base",
+    ".[0].base.ref == $branch",
+    "main|gitbook-sync) ;;",
+    'git diff --no-renames --quiet "$sync_main" "$revision" -- "${sync_controls[@]}"',
 )
 
 
