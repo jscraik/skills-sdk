@@ -197,6 +197,13 @@ def test_row_10_compares_each_host_setting_with_the_field(
     assert [code for _, code, _ in _hygiene(root)] == expected
 
 
+def test_verdict_line_names_the_rows_it_checked(capsys: pytest.CaptureFixture[str]) -> None:
+    """A pass must say which rows it covers, so a checkout that checks fewer rows cannot read as a full pass."""
+    assert check_managed_plugin.main([str(TEMPLATE)]) == 2
+    verdict = capsys.readouterr().err.strip()
+    assert verdict == "check-managed-plugin: blocked (rows 2, 8, 9, 10 and 11 only; no other row is checked)"
+
+
 def test_hygiene_check_reports_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert check_managed_plugin.main([str(TEMPLATE), "--json"]) == 2
     assert json.loads(capsys.readouterr().out) == [{"row": 9, "code": "licence_missing", "path": "plugin.json"}]
