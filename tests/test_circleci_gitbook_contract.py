@@ -108,11 +108,53 @@ _SCRIPT = "scripts/circleci_pr_contract.sh"
 _AUTHORING_SKILL = "plugins/skills-sdk-authoring/skills/author-managed-plugin/SKILL.md"
 
 
+def _add_route_evidence(fixture: _CircleCIFixture, case: str) -> None:
+    prefix = (
+        'MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest '
+    )
+    main = f"- Command: `{prefix}tests/test_circleci_pr_contract.py` -> pass"
+    gitbook = f"- Command: `{prefix}tests/test_circleci_gitbook_contract.py` -> blocked (missing jq)"
+    if case == "hidden":
+        gitbook = f"<!-- {gitbook} -->"
+    if case == "no-outcome":
+        gitbook = gitbook.split(" -> ")[0]
+    body = json.loads(fixture.metadata.read_text())
+    body["body"] = body["body"].replace("## Reviewer focus", f"{main}\n{gitbook}\n\n## Reviewer focus")
+    fixture.metadata.write_text(json.dumps(body))
+
+
+@pytest.mark.parametrize("target", ["main", "gitbook-sync"])
+@pytest.mark.parametrize("case", ["complete", "missing", "hidden", "no-outcome"])
+def test_changed_pr_route_requires_visible_focused_evidence(tmp_path: Path, target: str, case: str) -> None:
+    fixture = _gitbook_fixture(tmp_path, _SCRIPT)
+    if target == "main":
+        _write_pr_metadata(fixture)
+        _write_main_metadata(fixture.main_metadata, fixture.checkout.base)
+    else:
+        _configure_sync_main(fixture, matches_main=True)
+    if case != "missing":
+        _add_route_evidence(fixture, case)
+    result = _run_circleci_contract(fixture)
+    if case == "complete":
+        _assert_accepted_gitbook_merge(fixture, result)
+    else:
+        _assert_incomplete_evidence(result, case)
+        _assert_rejected_checkout(fixture)
+
+
+def _assert_incomplete_evidence(result: subprocess.CompletedProcess[str], case: str) -> None:
+    assert result.returncode != 0
+    diagnostic = "Invalid Command evidence" if case == "no-outcome" else "Missing CircleCI route evidence"
+    assert diagnostic in result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("control", [_SCRIPT, _AUTHORING_SKILL])
 @pytest.mark.parametrize("matches_main", [True, False])
 def test_gitbook_copies_only_main_reviewed_control(tmp_path: Path, matches_main: bool, control: str) -> None:
     fixture = _gitbook_fixture(tmp_path, control)
     _configure_sync_main(fixture, matches_main, control)
+    if control == _SCRIPT and matches_main:
+        _add_route_evidence(fixture, "complete")
     result = _run_circleci_contract(fixture)
     if matches_main:
         _assert_accepted_gitbook_merge(fixture, result)
