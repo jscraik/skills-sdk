@@ -2,7 +2,7 @@
 
 **Form:** Reference
 
-**Status:** Retained guidance and examples; no new operational checks · **Revised:** 18 December 2026
+**Status:** Retained guidance and examples; no new operational checks · **Revised:** 20 December 2026
 
 Open the section relevant to the task routed from SOP-01, SOP-02 or SOP-02a. These sections retain their original operative wording and historical evidence limits; the dated Transcript to Skill heading has an explicit link anchor. Moving them here does not add a required stage or change execution, installation or release authority.
 
@@ -67,6 +67,38 @@ A script-backed procedure fits a task with a useful executable operation. Use th
 > Identify the task routes that need supporting material. For each required resource, establish whether it is bundled or supplied by a named external prerequisite. Locate a missing resource against the route that needs it. Keep optional aids optional. State which contents were inspected and which loading or runtime claims remain unverified.
 
 This applies R5/R8/R30. It defines inspectable work without claiming that presence proves loading or that this wording improves performance.
+
+## Adapting an upstream skill <a href="#invocation-examples" id="invocation-examples"></a>
+
+Use these examples when choosing what to carry into a managed plugin. The last column shows mistakes an adapter could make. The upstream projects follow their own contracts.
+
+| Upstream example | Preserve in the managed skill | Avoid |
+| --- | --- | --- |
+| [Emil’s animation review](https://github.com/emilkowalski/skills/blob/82d613b20ae1ef6e8c1951232d8f8edabf784f95/skills/review-animations/SKILL.md#L1-L5) and [pstack’s verification generator](https://github.com/cursor/plugins/blob/37a77f767cd0a409a746e00bff005f6a9166d218/pstack/skills/create-verification-skill/SKILL.md#L1-L5) disable automatic selection in Claude. | If the brief calls for deliberate selection, set `metadata.invocation: "explicit"` and [prepare both host settings](../author/draft-skill.md#choose-how-each-skill-is-invoked). | Copy only the Claude flag. Even if both host settings agree, row 10 checks each against the declared route, which defaults to implicit. |
+| [HumanLayer’s RPI](https://github.com/humanlayer/skills/blob/4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329/plugins/rpi/skills/rpi/SKILL.md#L1-L20) asks for explicit selection in its description. Its separate show-me skill [sets the Claude flag](https://github.com/humanlayer/skills/blob/ca7c8088db69e315a8b2deea43820270457f8f3c/plugins/show-me/skills/show-me/SKILL.md#L1-L6) and [the Codex policy](https://github.com/humanlayer/skills/blob/ca7c8088db69e315a8b2deea43820270457f8f3c/plugins/show-me/skills/show-me/agents/openai.yaml#L1-L2). | Check the prepared files, then verify selection separately under [SOP-08](../evaluate/verify-runtime.md). | Treat the description or a passing file check as proof that a host honours the request. |
+| [Matt Pocock’s writing guide](https://github.com/mattpocock/skills/blob/6634aff3416b6cd9cc6ac825ab68349096ff35eb/skills/productivity/writing-for-agents/SKILL.md#L6-L16) points skill authors to a specialist reference. | [Name the decision that needs the reference](#reference-trigger). | Load every reference for unrelated writing tasks or assume the entry point alone supplies the method. |
+| [pstack’s old name](https://github.com/cursor/plugins/blob/36cecbf2b5089b275254d59cb4612d6f96f00fbd/pstack/skills/poteto-mode/SKILL.md#L1-L5) contained a space. [The authors report](https://github.com/cursor/plugins/commit/a968159326d1fc6b7d483491ec5c457986a20af2) that Claude Code parsed only part of the command while Cursor used the folder name. | [Match the folder and frontmatter name](https://github.com/cursor/plugins/blob/a968159326d1fc6b7d483491ec5c457986a20af2/scripts/generate-pstack-harness-trees.mjs#L92-L95) in the managed copy. Check callers after a rename. | Put a display label such as `Release Review` in `name` for the folder `release-review`. A host display field can keep the label. |
+
+### When to load a reference <a href="#reference-trigger" id="reference-trigger"></a>
+
+These fictional notes both contain a condition, size and reading mode. Only the first tells the agent which decision needs the file.
+
+* When a public API change breaks compatibility, use `references/migration.md` to identify consumer changes. About 900 words. Search by heading.
+* As needed, skim `references/migration.md` (about 900 words).
+
+Skip the guide for a private rename. If it is missing during a breaking change, flag the migration decision as unresolved and continue independent work. Keep optional aids optional.
+
+### Recover from an invocation finding <a href="#invocation-recovery" id="invocation-recovery"></a>
+
+Use the [row 10 finding](../author/check-package.md#managed-plugin-checklist) to choose the next action for a managed skill. After changing the field or repairing malformed settings, [prepare both hosts](../author/draft-skill.md#choose-how-each-skill-is-invoked) even if the files now agree. Repeat row 10 and refresh stale evidence.
+
+| State | Action |
+| --- | --- |
+| Field absent | The default is implicit. If both hosts restrict selection, report **both** disagreements. If the brief requires manual selection, set `invocation: "explicit"` under `metadata` before preparing the files. Otherwise preserve implicit intent. |
+| Invalid field or unreadable frontmatter | Resolve the intended route from the brief and correct the invalid input. Never infer a default from a parse error. |
+| Malformed host setting | Repair only the malformed setting. Preserve unrelated policy and skill content. |
+| Valid settings disagree with the field | Preview with `skills-sdk prepare-invocation SKILL_ROOT`. Once authorised, add `--apply` and repeat row 10. |
+| Files agree | Record file agreement. Use [SOP-08](../evaluate/verify-runtime.md) for selection and loading evidence on each host and release. |
 
 ## Turn a correction into a scoped improvement <a href="#turn-a-correction-into-a-scoped-improvement" id="turn-a-correction-into-a-scoped-improvement"></a>
 
