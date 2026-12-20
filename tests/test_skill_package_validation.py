@@ -60,6 +60,21 @@ def test_validation_builds_portable_identity_and_deterministic_manifest(tmp_path
     SchemaRegistry().validate("package-receipt.v2", first.model_dump(mode="json"))
 
 
+def test_same_candidate_can_share_receipt_id_across_policy_outcomes(tmp_path: Path) -> None:
+    root = _write_skill(tmp_path / "fixture-skill")
+    policy = SkillValidationPolicy(required_files=("absent.md",))
+    built = build_skill_package(root, source_revision=REVISION, clock=_clock)
+    blocked = build_skill_package(root, source_revision=REVISION, policy=policy, clock=_clock)
+
+    assert built.status == "built"
+    assert built.manifest is not None and built.package_digest is not None
+    assert built.candidate is not None and blocked.candidate == built.candidate
+    assert blocked.receipt_id == built.receipt_id
+    assert blocked.status == "blocked"
+    assert blocked.blocker is not None and blocked.blocker.code == "required_file_missing"
+    assert blocked.manifest is None and blocked.package_digest is None
+
+
 def _skill_with_reference(path: Path) -> Path:
     root = _write_skill(path / "fixture-skill")
     (root / "README.md").write_text("# Fixture\n", encoding="utf-8")
