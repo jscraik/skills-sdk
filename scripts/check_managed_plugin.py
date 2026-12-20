@@ -253,7 +253,8 @@ def _report(findings: list[Finding], as_json: bool) -> None:
 def _verdict(findings: list[Finding], description: str) -> str:
     """Name the rows checked, so a run from an older checkout that skips some rows is not read as a pass."""
     rows = description.removeprefix("Check managed plugin checklist rows ").rstrip(".")
-    return f"check-managed-plugin: {'blocked' if findings else 'pass'} (rows {rows} only; no other row is checked)"
+    status = "blocked" if findings else "pass"
+    return f"check-managed-plugin: {status} (checked rows {rows}; this script does not validate any other row)"
 
 
 def main(argv: list[str] | None = None) -> int:
