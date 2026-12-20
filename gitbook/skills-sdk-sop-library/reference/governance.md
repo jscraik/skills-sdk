@@ -24,9 +24,7 @@ Changing these files does not alter the GitBook site, its access settings or any
 
 ### Admit a change only for an observed failure <a href="#admit-a-change-only-for-an-observed-failure" id="admit-a-change-only-for-an-observed-failure"></a>
 
-Add or strengthen SOP guidance through maintainer adoption as described below, or in response to an observed failure: a real candidate, session or check where following the current SOPs produced a wrong or missing result. Record what ran, what the SOPs led to and what should have happened. A comparison with other skill collections, or "it would be better if", suggests where to look; it does not by itself justify new text, because every added line must be read and kept current. Corrections, removals and clarity edits that keep meaning need no observed failure.
-
-The maintainer may also adopt a rule without an observed failure, when the aim is the best version of the plugins and skills rather than a repair. Record it in the changelog as adopted by the maintainer and untested, name the source that suggested it, and list it as unenforced where nothing checks it. A later observed failure can then confirm, tighten or remove it.
+Add or strengthen SOP guidance only when it answers an observed failure: a real candidate, session or check where following the current SOPs produced a wrong or missing result. Record what ran, what the SOPs led to and what should have happened. A comparison with other skill collections, or "it would be better if", suggests where to look; it does not by itself justify new text, because every added line must be read and kept current. Corrections, removals and clarity edits that keep meaning need no observed failure.
 
 The maintainer may also adopt a rule without an observed failure, when the aim is the best version of the plugins and skills rather than a repair. Record it in the changelog as adopted by the maintainer and untested, name the source that suggested it, and list it as unenforced where nothing checks it. A later observed failure can then confirm, tighten or remove it.
 
