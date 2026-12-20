@@ -134,7 +134,8 @@ GitHub. PR events, bot comments and base pushes trigger evaluation. A
 [signal workflow](../.github/workflows/review-signal.yml) has no token
 permissions. Formal reviews and inline comments trigger it. The default
 branch publisher reads GitHub again without loading PR code or artifacts.
-Scheduled reconciliation covers delayed checks and missed events.
+An hourly sweep covers delayed checks and missed events. Review events
+still trigger immediate checks. The slower fallback limits API use.
 Keep GitHub's required conversation resolution enabled. Resolving or
 reopening a thread alone may leave the published status stale. Run
 `gh workflow run review-readiness.yml --ref main` after a thread change

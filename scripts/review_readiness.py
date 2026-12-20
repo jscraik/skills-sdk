@@ -249,12 +249,16 @@ def _codex_passed(pr: Candidate, comments: list[Row], after: str) -> bool:
     return _codex(body, pr.head)
 
 
+class Pending(str):
+    """A transient blocker. Other nonempty reasons fail closed."""
+
+
 def _summaries(pr: Candidate, comments: list[Row], after: str = "") -> str:
     rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
     if not _codex_passed(pr, comments, after):
-        return "Waiting for clean Codex code review"
+        return Pending("Waiting for clean Codex code review")
     if len(rabbit) != 1 or not _rabbit(rabbit[0]["body"].replace("\r\n", "\n"), pr.head):
-        return "Waiting for CodeRabbit coverage"
+        return Pending("Waiting for CodeRabbit coverage")
     return ""
 
 
@@ -362,7 +366,7 @@ def _outstanding(pr: Candidate, findings: list[str]) -> bool:
 
 def reason(pr: Candidate) -> str:
     if pr.draft or pr.author in (CODEX, RABBIT):
-        return "Draft or reviewer is the author"
+        return Pending("Draft or reviewer is the author")
     findings: list[str] = []
     if not _threads_clear(pr, findings):
         return "Open discussion, review decision or changed revision"
@@ -373,7 +377,7 @@ def reason(pr: Candidate) -> str:
 
 def _evidence(pr: Candidate, after: str) -> str:
     if not _check_run(pr, after):
-        return "CodeRabbit check missing or incomplete"
+        return Pending("CodeRabbit check missing or incomplete")
     return _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")), after)
 
 
@@ -406,7 +410,7 @@ def _publish(pr: Candidate, state: str, description: str) -> None:
 
 
 def _blocked_state(message: str) -> str:
-    if message.startswith(("Waiting", "Draft", "CodeRabbit check")):
+    if isinstance(message, Pending):
         return "pending"
     return "failure"
 

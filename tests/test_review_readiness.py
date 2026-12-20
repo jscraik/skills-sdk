@@ -289,14 +289,16 @@ def test_shared_commit_is_ambiguous(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not gate._current(PR)
 
 
-def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("event,states", [("schedule", ["error"]), ("pull_request_target", ["pending", "error"])])
+def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch, event: str, states: list[str]) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     monkeypatch.setenv("EXPECTED_HEAD", HEAD)
     monkeypatch.setattr(gate, "_api", Mock(side_effect=subprocess.TimeoutExpired("gh", 1)))
     publish = Mock()
     monkeypatch.setattr(gate, "_publish", publish)
     with pytest.raises(subprocess.TimeoutExpired):
         gate._load(234, True)
-    assert [call.args[1] for call in publish.call_args_list] == ["pending", "error"]
+    assert [call.args[1] for call in publish.call_args_list] == states
     assert publish.call_args.args[0].head == HEAD
     assert publish.call_args.args[1] == "error"
 
@@ -385,7 +387,8 @@ def test_dismissal_preserves_change_request(evidence: gate.Row) -> None:
     evidence["issues"] = [dict(row, event=row.get("event", "other")) for row in evidence["issues"]]
     assert gate.reason(PR) == "Review needs reconciliation"
     event["review_id"] = 8
-    assert not gate._evaluate(PR, False)
+    with pytest.raises(ValueError, match="dismissal history"):
+        gate._outstanding(PR, [])
 
 
 def test_earlier_comment_edit_sets_cutoff() -> None:
@@ -415,7 +418,8 @@ def test_duplicate_head_during_final_pass(evidence: gate.Row, monkeypatch: pytes
 
 
 def test_final_pass_preserves_waiting_reason(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
-    message = "Waiting for clean Codex code review"
+    message = gate.Pending("Awaiting a new review")
+    assert gate._blocked_state("Waiting for unrecognised evidence") == "failure"
     monkeypatch.setattr(gate, "reason", Mock(side_effect=["", message]))
     assert gate._decision(PR) == ("pending", message)
 
