@@ -82,8 +82,10 @@ else
     sop_markdown=':(top,glob,exclude)gitbook/skills-sdk-sop-library/**/*.md'
     # The guard has to reach the publication branch once. Permit only an
     # exact main-reviewed copy of its own controls, never general SDK changes.
+    # The authoring skill restates the SOP checklist rows, so a publication copy must carry it too.
     sync_controls=(
       AGENTS.md
+      plugins/skills-sdk-authoring/skills/author-managed-plugin/SKILL.md
       scripts/circleci_pr_contract.sh
       scripts/repository_config_standards.py
       tests/test_circleci_gitbook_contract.py
