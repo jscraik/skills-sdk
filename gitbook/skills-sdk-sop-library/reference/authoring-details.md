@@ -81,6 +81,8 @@ Use these examples when choosing what to carry into a managed plugin. The last c
 
 ### When to load a reference <a href="#reference-trigger" id="reference-trigger"></a>
 
+For a long reference, put a short contents list at the top so a partial read reveals the available sections. Link directly to the relevant heading when only one section matters. A second index should never be the only route to a required file.
+
 These fictional notes both contain a condition, size and reading mode. Only the first tells the agent which decision needs the file.
 
 * When a public API change breaks compatibility, use `references/migration.md` to identify consumer changes. About 900 words. Search by heading.
@@ -135,6 +137,8 @@ For Jamie's distributions, identify the creator and current maintainer in a supp
 ## Scripts and dependencies where the job needs them <a href="#scripts-and-dependencies-where-the-job-needs-them" id="scripts-and-dependencies-where-the-job-needs-them"></a>
 
 Give each script its runtime/input contract, purpose, output/exit expectations, required file modes where applicable and useful failure diagnostics. Declare dependencies in their owning manifest or supported host overlay; follow the selected contract's version/pinning/provisioning policy rather than requiring a universal duplicate version list. Static review checks consistency and relevant prerequisite handling; it does not install or run the script.
+
+Keep the default script summary short. Show the outcome, scope, failures and where to find the complete evidence. Preserve structured output, exit status and diagnostics for the caller. If a result is truncated, name the missing coverage and retrieve the complete record before claiming a pass. Never discard findings to meet a size target.
 
 For scripts with consequential effects, distinguish required from optional operations and completed, partial and failed outcomes. Describe input validation, preservation of unrelated data and retry or interruption recovery where they matter. Define completion through a positive postcondition appropriate to the claim: service readiness does not establish that the requested record was written. The exit status and final message must agree with the operations completed; an unsuccessful required write cannot be reported as completed. Preserve the primary result through wrappers, cleanup and summaries; successful cleanup cannot erase a failed required operation. Record material cleanup failures separately. Retain relevant results, scope, omissions and supporting evidence before reducing the display, within authorised access and retention limits. Identify proportionate error-path fixtures for authorised checking, using disposable files and controlled substitutes for external services where appropriate. A person's first run is not a substitute for those checks; retain untested paths explicitly rather than presenting planned tests as executed evidence.
 
