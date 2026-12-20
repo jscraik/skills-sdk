@@ -150,6 +150,12 @@ CIRCLECI_CONTRACT_FRAGMENTS = (
     "+refs/heads/$BASE_BRANCH:refs/ci/final-base",
     ".[0].base.ref == $branch",
     "main|gitbook-sync) ;;",
+    'verify_stack "$metadata/pr.json" initial',
+    'verify_stack "$metadata/final.json" final',
+    'cmp "$metadata/initial-chain.json" "$metadata/final-chain.json"',
+    'git merge-base --is-ancestor "$previous" "$layer"',
+    'git show "$trusted_main:.github/scripts/validate_pr_template_body.py"',
+    'git show "$trusted_main:.github/PULL_REQUEST_TEMPLATE.md"',
     'git diff --no-renames --quiet "$sync_main" "$revision" -- "${sync_controls[@]}"',
 )
 

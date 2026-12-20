@@ -110,6 +110,19 @@ not removed to reduce latency, and no numeric speed improvement is assumed.
 
 ## Validation scope and phases
 
+CircleCI accepts a feature branch as a PR target only for an open GitHub
+stack rooted at current `main`. The stack must identify the same repository,
+ordered branches, commits and immediate parent as the PR. Each layer through
+the candidate must descend from the preceding commit. Refresh the stack if
+the trunk or parent moves. A branch name or a link in the PR body cannot
+establish membership.
+
+Stacked changes always run full validation. The template and validator come
+from verified `main`. The changelog check compares the immediate parent with
+GitHub's verified test merge. Preparation checks the stack and trunk again
+before handing off that merge. This result covers only that layer. Recheck
+the new merge result after retargeting. Review and release gates still apply.
+
 The default aggregate runs every phase and stops at the first failure. Each
 phase prints its start, exit status and elapsed seconds. The hosted `prepare`,
 `tests` and `installed` jobs run quality, build, diff hygiene, test shards and

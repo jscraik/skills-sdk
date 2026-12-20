@@ -1,0 +1,107 @@
+"""Exercise native GitHub stack admission with real Git and controlled public metadata."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_circleci_pr_contract import (
+    _MERGE_REF,
+    _assert_rejected_checkout,
+    _Checkout,
+    _circleci_fixture,
+    _CircleCIFixture,
+    _ref_commit,
+    _run_circleci_contract,
+    _write_main_metadata,
+    _write_pr_metadata,
+)
+from test_validation_performance import _git
+
+
+def _ref(name: str, sha: str) -> dict[str, Any]:
+    return {"ref": name, "sha": sha, "repo": {"id": 5, "full_name": "fixture/sdk"}}
+
+
+def _chain(fixture: _CircleCIFixture, main: str) -> dict[str, Any]:
+    parent = _ref("codex/parent", fixture.checkout.base)
+    head = _ref("fixture-head", fixture.checkout.head)
+    trunk = _ref("main", main)
+    rows = [
+        {"number": 51, "state": "open", "base": trunk, "head": parent},
+        {"number": 52, "state": "open", "base": parent, "head": head},
+    ]
+    pr = json.loads(fixture.metadata.read_text())
+    pr.update(rows[1], stack={"id": 88, "number": 7, "position": 2, "size": 2, "base": trunk})
+    fixture.metadata.write_text(json.dumps(pr))
+    return {"id": 88, "number": 7, "open": True, "base": {"ref": "main"}, "pull_requests": rows}
+
+
+def _stack(tmp_path: Path, *, diverged: bool = False) -> _CircleCIFixture:
+    original = _circleci_fixture(tmp_path)
+    root, main, parent = original.checkout.root, original.checkout.base, original.checkout.head
+    head = _ref_commit(original.checkout, "child", main if diverged else parent)
+    merge = _ref_commit(original.checkout, "merge", parent, head)
+    _git(root, "update-ref", _MERGE_REF, merge)
+    _git(root, "update-ref", "refs/heads/codex/parent", parent)
+    _git(root, "checkout", "--detach", head)
+    fixture = _CircleCIFixture(_Checkout(root, parent, head, merge), original.environment)
+    _write_pr_metadata(fixture)
+    _write_refs(tmp_path, fixture, main)
+    return fixture
+
+
+def _write_refs(tmp_path: Path, fixture: _CircleCIFixture, main: str) -> None:
+    stack = tmp_path / "stack.json"
+    stack.write_text(json.dumps(_chain(fixture, main)))
+    fixture.environment.update(CI_STACK=str(stack), CIRCLE_SHA1=fixture.checkout.head)
+    fixture.environment["CI_SYNC_MAIN_METADATA"] = str(tmp_path / "trunk.json")
+    _write_main_metadata(tmp_path / "trunk.json", main)
+    fixture.main_metadata.write_text(json.dumps(_ref_metadata(fixture.checkout.base)))
+
+
+def _ref_metadata(sha: str) -> dict[str, Any]:
+    return {"ref": "refs/heads/codex/parent", "object": {"type": "commit", "sha": sha}}
+
+
+def test_stack_uses_main_controls_and_full_parent_delta(tmp_path: Path) -> None:
+    fixture = _stack(tmp_path)
+    result = _run_circleci_contract(fixture)
+    assert result.returncode == 0, result.stderr
+    assert _git(fixture.checkout.root, "rev-parse", "HEAD") == fixture.checkout.merge
+    expected = f"export SDK_CI_SCOPE=full\nexport SDK_CI_BASE_SHA={fixture.checkout.base}\n"
+    assert Path(fixture.environment["BASH_ENV"]).read_text() == expected
+
+
+@pytest.mark.parametrize(
+    "case", ["closed", "fork", "drift", "missing", "diverged", "wrong-parent", "wrong-trunk", "invalid-body"]
+)
+def test_stack_rejects_untrusted_or_changed_chain(tmp_path: Path, case: str) -> None:
+    fixture = _stack(tmp_path, diverged=case == "diverged")
+    path = Path(fixture.environment["CI_STACK"])
+    stack = json.loads(path.read_text())
+    _damage(stack, case)
+    if case == "missing":
+        stack["pull_requests"].pop()
+    path.write_text(json.dumps(stack))
+    if case == "drift":
+        stack["pull_requests"][0]["number"] = 50
+        fixture.environment["CI_STACK_NEXT"] = json.dumps(stack)
+    if case == "invalid-body":
+        fixture.metadata.write_text(json.dumps({**json.loads(fixture.metadata.read_text()), "body": ""}))
+    assert _run_circleci_contract(fixture).returncode != 0
+    _assert_rejected_checkout(fixture)
+
+
+def _damage(stack: dict[str, Any], case: str) -> None:
+    parent = stack["pull_requests"][0]
+    if case == "closed":
+        parent["state"] = "closed"
+    if case == "fork":
+        parent["head"]["repo"]["id"] = 6
+    if case == "wrong-parent":
+        parent["head"]["sha"] = "a" * 40
+    if case == "wrong-trunk":
+        stack["base"]["ref"] = "other"
