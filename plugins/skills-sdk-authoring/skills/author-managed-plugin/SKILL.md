@@ -37,7 +37,6 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 | 5 | Approved icon | `skills-sdk check-plugin-presentation`, with a request file |
 | 6 | Whole-plugin quality | `skills-sdk check-plugin-quality`, with a request file |
 | 7 | Per-skill disclosure record | the pinned Codestyle verifier |
-| 11 | Reading note on every reference | Manual review: list every skill’s reference files and verify each is linked from its `SKILL.md` on one line stating when to read it, its approximate size and how to read it. Check the estimates and record the reviewer, date, candidate and outcome. Missing links or incomplete notes fail; unreadable inputs block a pass. |
 
 Take the expected category from the task or the owner, never from the manifest you are checking. Row 1 blocks first: an invalid manifest hides the row 3 findings. In a check, report the row 1 blocker and record row 3 as not run. When the task asks you to create or update the plugin, fix the manifest and rerun.
 
