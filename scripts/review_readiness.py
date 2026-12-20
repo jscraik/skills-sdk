@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -450,7 +451,8 @@ def _evaluate(pr: Candidate, publish: bool) -> bool:
     token = _deadline.set(monotonic() + EVALUATION_BUDGET)
     try:
         state, message = _decision(pr)
-    except (KeyError, IndexError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        print(f"Review evidence error: {type(exc).__name__}", file=sys.stderr)
         state, message = "error", "Review evidence unavailable or malformed"
     finally:
         _deadline.reset(token)
@@ -469,15 +471,16 @@ def _load(number: int, publish: bool) -> Candidate:
     if not publish:
         return candidate(_api(f"repos/{REPO}/pulls/{number}"))
     head = _sha({"sha": os.environ["EXPECTED_HEAD"]})
-    if os.getenv("GITHUB_EVENT_NAME") != "schedule":
-        _publish(Candidate(number, head, "unknown", True, ""), "pending", "Refreshing review evidence")
+    inventory = Candidate(number, head, "unknown", True, "")
     try:
+        if os.getenv("GITHUB_EVENT_NAME") != "schedule":
+            _publish(inventory, "pending", "Refreshing review evidence")
         pr = candidate(_api(f"repos/{REPO}/pulls/{number}"))
         if pr.head != head:
             raise ValueError("head moved since inventory")
         return pr
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
-        _publish(Candidate(number, head, "unknown", True, ""), "error", "Refresh PR inventory")
+        _publish(inventory, "error", "Refresh PR inventory")
         raise
 
 

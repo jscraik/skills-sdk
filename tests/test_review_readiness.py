@@ -134,10 +134,19 @@ def test_review_signal_only_wakes_trusted_publisher() -> None:
     assert set(signal["on"]) == {"pull_request_review", "pull_request_review_comment"}
     assert signal["jobs"]["signal"]["steps"] == [{"run": 'echo "Review activity received"'}]
     assert publisher["on"]["workflow_run"] == {"workflows": [signal["name"]], "types": ["requested"]}
-    assert "github.ref == 'refs/heads/main'" in publisher["jobs"]["inventory"]["if"]
     condition = publisher["jobs"]["inventory"]["if"]
+    assert "github.ref == 'refs/heads/main'" in condition
     for identity in (199175422, 136622811):
         assert f"github.event.comment.user.id == {identity}" in condition
+    _assert_refresh_routes(signal["run-name"], condition, publisher["on"]["pull_request_target"]["types"])
+
+
+def _assert_refresh_routes(run_name: str, condition: str, events: list[str]) -> None:
+    assert "github.event.review.state == 'changes_requested'" in run_name
+    assert "|| 'Ordinary review activity'" in run_name
+    assert "display_title == 'Refresh review evidence'" in condition
+    assert {"edited", "converted_to_draft", "ready_for_review"} <= set(events)
+    assert "github.event.action != 'edited' || github.event.changes.base" in condition
 
 
 @pytest.mark.parametrize(
@@ -271,18 +280,6 @@ def test_wrapped_rabbit_verdict() -> None:
     assert not gate._clean_comment(review, PR)
 
 
-def test_review_triggers_filter_ordinary_activity() -> None:
-    root = Path(__file__).parents[1] / ".github/workflows"
-    signal = yaml.load((root / "review-signal.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    publisher = yaml.load((root / "review-readiness.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    assert "github.event.review.state == 'changes_requested'" in signal["run-name"]
-    assert "|| 'Ordinary review activity'" in signal["run-name"]
-    condition = publisher["jobs"]["inventory"]["if"]
-    assert "display_title == 'Refresh review evidence'" in condition
-    assert {"edited", "converted_to_draft", "ready_for_review"} <= set(publisher["on"]["pull_request_target"]["types"])
-    assert "github.event.action != 'edited' || github.event.changes.base" in condition
-
-
 def test_draft_never_publishes_success(evidence: gate.Row) -> None:
     assert gate.reason(gate.Candidate(234, HEAD, BASE, True, "writer"))
 
@@ -352,18 +349,18 @@ def test_shared_commit_is_ambiguous(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not gate._current(PR)
 
 
-@pytest.mark.parametrize("event,states", [("schedule", ["error"]), ("pull_request_target", ["pending", "error"])])
-def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch, event: str, states: list[str]) -> None:
-    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+@pytest.mark.parametrize("failure", ["schedule", "inventory", "pending"])
+def test_inventory_failure_invalidates_status(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule" if failure == "schedule" else "pull_request_target")
     monkeypatch.setenv("EXPECTED_HEAD", HEAD)
     monkeypatch.setattr(gate, "_api", Mock(side_effect=subprocess.TimeoutExpired("gh", 1)))
-    publish = Mock()
+    publish = Mock(side_effect=[subprocess.TimeoutExpired("gh", 1), None] if failure == "pending" else None)
     monkeypatch.setattr(gate, "_publish", publish)
     with pytest.raises(subprocess.TimeoutExpired):
         gate._load(234, True)
+    states = ["error"] if failure == "schedule" else ["pending", "error"]
     assert [call.args[1] for call in publish.call_args_list] == states
     assert publish.call_args.args[0].head == HEAD
-    assert publish.call_args.args[1] == "error"
 
 
 @pytest.mark.parametrize("source", ["alice", gate.RABBIT])
@@ -436,10 +433,13 @@ def test_approval_keeps_comment_freshness(evidence: gate.Row, login: str, reques
 def test_latest_editor(monkeypatch: pytest.MonkeyPatch, editor_id: int | None, edited: bool) -> None:
     stamp = "2026-01-01T00:00:00Z" if edited else None
     node = {"body": "report", "lastEditedAt": stamp, "editor": None if editor_id is None else {"databaseId": editor_id}}
-    monkeypatch.setattr(gate, "_api", Mock(return_value={"data": {"node": node}}))
+    response: gate.Row = {"data": {"node": node}}
+    monkeypatch.setattr(gate, "_api", Mock(return_value=response))
     comment = {"body": "report", "node_id": "test"}
     assert gate._editor_matches(comment, 199175422) is (editor_id == 199175422 if edited else editor_id is None)
     assert not gate._editor_matches(dict(comment, body="changed"), 199175422)
+    response["errors"] = [{"message": "partial query response"}]
+    assert not gate._editor_matches(comment, 199175422)
 
 
 def test_dismissal_preserves_change_request(evidence: gate.Row) -> None:

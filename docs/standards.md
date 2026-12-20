@@ -133,8 +133,10 @@ protected default branch only. It publishes `review-readiness` on each
 open PR head targeting `main`. It uses the same evaluator locally and on
 GitHub. PR events, bot comments and base pushes trigger evaluation. A
 [signal workflow](../.github/workflows/review-signal.yml) has no token
-permissions. Change requests and dismissals trigger refreshes from any
-reviewer. Ordinary external comments wait for the next sweep. Maintainer
+permissions. Its run name requests a refresh for change requests and
+dismissals from any reviewer. The PR branch can affect this signal, so
+missing signals carry no readiness meaning. Verify live review state
+before merging. Ordinary external comments wait for the next sweep. Maintainer
 and provider activity can trigger immediate refreshes. The default
 branch publisher reads GitHub again without loading PR code or artifacts.
 An hourly sweep covers delayed checks and missed events to limit API use.
@@ -217,6 +219,9 @@ use a dedicated trusted App before activation.
    bypass actors. Require an up-to-date candidate for base changes.
 2. Use an isolated PR with passing CI. Record the head, rules, status source,
    review evidence and rule insights for each observation.
+   Test a change request when the review signal does not arrive. If stale
+   success still permits a merge, require a trusted event source or a
+   native merge rule that blocks the change request before activation.
    Inspect the simulated results while both reviews are missing, while only
    one has completed and after both pass. An unavailable check must block.
 3. Push a new commit. Verify that the old result cannot clear the new head.
