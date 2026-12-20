@@ -1,10 +1,10 @@
 # Understand the parts
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 20 December 2026
 
 **Form:** Explanation
 
-A skill gives an agent guidance for a recognisable job. Its name identifies it, its description helps selection and its body explains the work. A plugin packages skills and any applicable connections or resources. The host is the application delivering guidance and controlling available actions. A candidate is the exact version under review; an artefact is a saved output such as a draft, package or report.
+A skill gives an agent guidance for a recognisable job. Its name identifies the job. Its description refines selection where visible. Its body explains the work. A plugin packages skills and any applicable connections or resources. The host is the application delivering guidance and controlling available actions. A candidate is the exact version under review; an artefact is a saved output such as a draft, package or report.
 
 Use this page to understand those relationships before choosing a procedure. It explains the library's terms; it does not supply installation commands or establish that a host implements every documented control.
 

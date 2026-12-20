@@ -213,6 +213,32 @@ def test_verdict_line_names_the_rows_on_a_pass(tmp_path: Path, capsys: pytest.Ca
     assert verdict == _VERDICT.format("pass")
 
 
+def test_authoring_plugin_passes_mechanical_checks() -> None:
+    assert check_managed_plugin.check(ROOT / "plugins" / "skills-sdk-authoring") == []
+
+
+def test_usage_error_has_no_candidate_verdict(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        check_managed_plugin.main(["--json"])
+    assert error.value.code == 2
+    report = capsys.readouterr()
+    assert report.out == ""
+    assert "checked rows" not in report.err
+
+
+def test_bad_manifest_preserves_independent_findings(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _licensed_copy(tmp_path)
+    (root / "plugin.json").write_text("{", encoding="utf-8")
+    (root / "tests").mkdir()
+    assert check_managed_plugin.main([str(root), "--json"]) == 2
+    report = capsys.readouterr()
+    assert [(item["row"], item["code"]) for item in json.loads(report.out)] == [
+        (1, "manifest_unreadable"),
+        (8, "maintenance_file_in_payload"),
+    ]
+    assert "checked rows 8, 9, 10 and 11" in report.err
+
+
 def test_hygiene_check_reports_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert check_managed_plugin.main([str(TEMPLATE), "--json"]) == 2
     assert json.loads(capsys.readouterr().out) == [{"row": 9, "code": "licence_missing", "path": "plugin.json"}]
