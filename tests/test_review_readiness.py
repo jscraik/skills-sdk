@@ -129,7 +129,10 @@ def test_resolved_thread_missing_history(evidence: gate.Row, monkeypatch: pytest
     row = _threads()
     row["reviewThreads"]["nodes"] = [{"isResolved": True}]
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
-    assert not gate._evaluate(PR, False)
+    publish = Mock()
+    monkeypatch.setattr(gate, "_publish", publish)
+    assert not gate._evaluate(PR, True)
+    publish.assert_called_once_with(PR, "error", "Review evidence unavailable or malformed")
 
 
 def test_findings_block_even_after_resolution(evidence: gate.Row) -> None:
@@ -261,10 +264,24 @@ def test_late_finding_needs_fresh_evidence(evidence: gate.Row, monkeypatch: pyte
     comment = {"createdAt": "2026-01-02T00:00:00Z"}
     row["reviewThreads"]["nodes"] = [{"isResolved": True, "comments": {"nodes": [comment]}}]
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
-    evidence["issues"][0]["updated_at"] = "2026-01-01T00:00:00Z"
-    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
-    assert gate.reason(PR)
+    evidence["issues"][0]["updated_at"] = comment["createdAt"]
+    evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
+    assert gate.reason(PR) == "Waiting for clean Codex code review"
     evidence["issues"][0]["updated_at"] = "2026-01-03T00:00:00Z"
-    assert gate.reason(PR)
+    evidence["commits"][0]["started_at"] = comment["createdAt"]
+    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
     evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
     assert not gate.reason(PR)
+
+
+@pytest.mark.parametrize("login", [gate.CODEX, gate.RABBIT])
+def test_comment_needs_fresh_reviews_without_formal_approval(evidence: gate.Row, login: str) -> None:
+    review = {"commit_id": HEAD, "user": {"login": login}, "state": "COMMENTED", "submitted_at": "2026-01-02T00:00:00Z"}
+    evidence["pulls"] = [review]
+    evidence["issues"][0]["updated_at"] = "2026-01-03T00:00:00Z"
+    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
+    assert gate.reason(PR)
+    evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
+    assert gate._decision(PR)[0] == "success"
+    evidence["pulls"].insert(0, dict(review, state="CHANGES_REQUESTED"))
+    assert gate.reason(PR) == "Review needs reconciliation"

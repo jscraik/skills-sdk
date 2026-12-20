@@ -230,30 +230,38 @@ def _valid_check(run: Row, pr: Candidate, after: str) -> bool:
     return run["app"]["id"] == 347564 and run["name"] == "CodeRabbit" and _finished(run, pr)
 
 
-def _blocking_review(review: Row, pr: Candidate) -> bool:
+def _provider_comment(review: Row, pr: Candidate, login: str) -> bool:
+    return login in (CODEX, RABBIT) and review["commit_id"] == pr.head and review["state"] == "COMMENTED"
+
+
+def _reconcile(blockers: dict[str, str], review: Row, pr: Candidate, login: str) -> None:
     if review["state"] == "CHANGES_REQUESTED":
-        return True
-    if review["commit_id"] != pr.head or review["user"]["login"] not in (CODEX, RABBIT):
-        return False
-    return review["state"] != "APPROVED"
-
-
-def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str) -> None:
-    if _blocking_review(review, pr):
-        blockers.add(login)
+        blockers[login] = ""
     elif review["state"] == "APPROVED" and review["commit_id"] == pr.head:
-        blockers.discard(login)
+        blockers.pop(login, None)
+    elif _provider_comment(review, pr, login):
+        _record_comment(blockers, login, review.get("submitted_at"))
 
 
-def _outstanding(pr: Candidate) -> bool:
+def _record_comment(blockers: dict[str, str], login: str, submitted: str | None) -> None:
+    if blockers.get(login) == "":
+        return
+    if not submitted or not _fresh(submitted, ""):
+        blockers[login] = ""
+        return
+    blockers[login] = max(submitted, blockers.get(login, ""))
+
+
+def _outstanding(pr: Candidate, findings: list[str]) -> bool:
     # The reviews endpoint returns reviews in chronological order.
-    blockers: set[str] = set()
+    blockers: dict[str, str] = {}
     for review in _pages(f"pulls/{pr.number}/reviews?per_page=100"):
         login = (review.get("user") or {}).get("login")
         if not login:
             return True
         _reconcile(blockers, review, pr, login)
-    return bool(blockers)
+    findings.extend(blockers.values())
+    return "" in blockers.values()
 
 
 def reason(pr: Candidate) -> str:
@@ -262,12 +270,12 @@ def reason(pr: Candidate) -> str:
     findings: list[str] = []
     if not _threads_clear(pr, findings):
         return "Open discussion, review decision or changed revision"
+    if _outstanding(pr, findings):
+        return "Review needs reconciliation"
     return _evidence(pr, max(findings, default=""))
 
 
 def _evidence(pr: Candidate, after: str) -> str:
-    if _outstanding(pr):
-        return "Review needs reconciliation"
     if not _check_run(pr, after):
         return "CodeRabbit check missing or incomplete"
     return _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")), after)
