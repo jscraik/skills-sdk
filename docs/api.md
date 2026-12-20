@@ -515,6 +515,15 @@ unsafe state at its model and `SchemaRegistry` boundaries.
   model validation enforces these cross-field relationships;
   `PackageReceipt` preserves the historical `package-receipt/v1` contract for
   compatible readers.
+
+  When `build_skill_package` resolves a candidate, it derives `receipt_id`
+  from the package ID and the first 16 characters of `content_sha256`.
+  The ID omits the source revision, validation policy and outcome. Do not
+  use it as a unique key for build attempts. Retain the policy alongside
+  each receipt. Before accepting a build, check that the policy meets your
+  requirements, `status` is `built` and the full candidate matches the
+  expected package ID, revision and content digest. Validate the v2 receipt
+  to check the manifest and its digest.
 - **Evaluation:** `ScenarioSet`, `ScenarioCase`, `ScorerProfile`,
   `ScenarioObservation`, `ScenarioCaseResult`, and `EvaluationReceipt`. Use
   `evaluate_scenario_set` to score externally produced observations with a
