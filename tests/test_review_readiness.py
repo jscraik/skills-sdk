@@ -432,14 +432,14 @@ def test_approval_keeps_comment_freshness(evidence: gate.Row, login: str, reques
     _assert_freshness_required(evidence)
 
 
-@pytest.mark.parametrize("editor", [None, {"databaseId": 42}, {"databaseId": 199175422}])
-def test_latest_editor(monkeypatch: pytest.MonkeyPatch, editor: gate.Row | None) -> None:
-    node = {"body": "report", "lastEditedAt": "2026-01-01T00:00:00Z", "editor": editor}
+@pytest.mark.parametrize("editor_id,edited", [(None, True), (42, True), (199175422, True), (None, False), (42, False)])
+def test_latest_editor(monkeypatch: pytest.MonkeyPatch, editor_id: int | None, edited: bool) -> None:
+    stamp = "2026-01-01T00:00:00Z" if edited else None
+    node = {"body": "report", "lastEditedAt": stamp, "editor": None if editor_id is None else {"databaseId": editor_id}}
     monkeypatch.setattr(gate, "_api", Mock(return_value={"data": {"node": node}}))
     comment = {"body": "report", "node_id": "test"}
-    assert gate._editor_matches(comment, 199175422) == (editor == {"databaseId": 199175422})
-    node["body"] = "changed"
-    assert not gate._editor_matches(comment, 199175422)
+    assert gate._editor_matches(comment, 199175422) is (editor_id == 199175422 if edited else editor_id is None)
+    assert not gate._editor_matches(dict(comment, body="changed"), 199175422)
 
 
 def test_dismissal_preserves_change_request(evidence: gate.Row) -> None:
