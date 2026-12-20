@@ -158,13 +158,17 @@ again. Stop if the command fails or the status names another PR or base.
 * An unresolved thread, requested changes, ambiguous evidence or a provider
   error blocks clearance. Repair the issue and obtain a fresh review.
   Only a later approval by the same reviewer on this head clears their
-  change request. A bot comment cannot clear a change request. Approval
+  change request. Dismissal does not clear it. Missing dismissal history
+  blocks the decision. A bot comment cannot clear a change request. Approval
   leaves the time of the latest finding intact for both freshness checks.
 * An empty formal review or explicit clean verdict adds no finding time.
   Both reports and all thread checks are still required. Treat unknown
   provider text as a finding. After a finding or thread reply, resolve it
   and request fresh reviews from both providers. Check that CodeRabbit
-  started and Codex updated its clean report after the latest comment.
+  started and Codex completed its code review after the latest comment.
+  Use the Code Review row for this head. Ignore summary edit times and
+  security review times. Verify the latest editor of each edited summary
+  is the provider bot and the body still matches GitHub's current copy.
   This also applies to a resolved CodeRabbit thread created during its
   own run. Request a full review if the original check predates the thread.
   A summary edit alone cannot prove a fresh run. Verify the review receipt.

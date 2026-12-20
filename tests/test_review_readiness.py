@@ -35,6 +35,16 @@ def _codex(head: str = HEAD, findings: bool = False) -> gate.Row:
     return _comment(gate.CODEX, 199175422, 1144995, body)
 
 
+def _completed(time: str) -> gate.Row:
+    report = _codex()
+    report["updated_at"] = "2026-02-01T00:00:00Z"
+    report["body"] += (
+        f'\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="{time}">'
+        f"{time}</relative-time> | `{HEAD[:7]}` | New commits |"
+    )
+    return report
+
+
 def _rabbit(head: str = HEAD) -> gate.Row:
     data = json.dumps({"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head})
     body = f"<!-- coderabbit-ai-generated:v1 -->\n<!-- final_review_risk_coverage:{data} -->"
@@ -71,6 +81,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> gate.Row:
     monkeypatch.setattr(gate, "_pages", lambda path, field="": iter(data[path.split("/")[0]]))
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: _threads())
     monkeypatch.setattr(gate, "_current", lambda pr: True)
+    monkeypatch.setattr(gate, "_editor_matches", lambda comment, identity: True)
     return data
 
 
@@ -307,12 +318,12 @@ def test_superseded_review(evidence: gate.Row, source: str) -> None:
 
 
 def _assert_freshness_required(evidence: gate.Row) -> None:
-    evidence["issues"][0]["updated_at"] = "2026-01-01T00:00:00Z"
+    evidence["issues"][0] = _completed("2026-01-01T00:00:00Z")
     evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
     assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
     evidence["commits"][0]["started_at"] = "2026-01-04T00:00:00Z"
     assert gate.reason(PR) == "Waiting for clean Codex code review"
-    evidence["issues"][0]["updated_at"] = "2026-01-04T00:00:00Z"
+    evidence["issues"][0] = _completed("2026-01-04T00:00:00Z")
     assert not gate.reason(PR)
 
 
@@ -321,10 +332,10 @@ def test_late_finding_needs_fresh_evidence(evidence: gate.Row, monkeypatch: pyte
     comment = {"createdAt": "2026-01-02T00:00:00Z"}
     row["reviewThreads"]["nodes"] = [{"isResolved": True, "comments": {"nodes": [comment]}}]
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
-    evidence["issues"][0]["updated_at"] = comment["createdAt"]
+    evidence["issues"][0] = _completed(comment["createdAt"])
     evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
     assert gate.reason(PR) == "Waiting for clean Codex code review"
-    evidence["issues"][0]["updated_at"] = "2026-01-03T00:00:00Z"
+    evidence["issues"][0] = _completed("2026-01-03T00:00:00Z")
     evidence["commits"][0]["started_at"] = comment["createdAt"]
     assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
     evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
@@ -335,7 +346,7 @@ def test_late_finding_needs_fresh_evidence(evidence: gate.Row, monkeypatch: pyte
 def test_comment_needs_fresh_reviews_without_formal_approval(evidence: gate.Row, login: str) -> None:
     review = {"commit_id": HEAD, "user": {"login": login}, "state": "COMMENTED", "submitted_at": "2026-01-02T00:00:00Z"}
     evidence["pulls"] = [review]
-    evidence["issues"][0]["updated_at"] = "2026-01-03T00:00:00Z"
+    evidence["issues"][0] = _completed("2026-01-03T00:00:00Z")
     evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
     assert gate.reason(PR)
     evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
@@ -352,3 +363,24 @@ def test_approval_keeps_comment_freshness(evidence: gate.Row, login: str, reques
         evidence["pulls"].append(dict(review, state="CHANGES_REQUESTED"))
     evidence["pulls"].extend([review, dict(review, state="APPROVED", submitted_at="2026-01-03T00:00:00Z")])
     _assert_freshness_required(evidence)
+
+
+@pytest.mark.parametrize("editor", [None, {"databaseId": 42}, {"databaseId": 199175422}])
+def test_latest_editor(monkeypatch: pytest.MonkeyPatch, editor: gate.Row | None) -> None:
+    node = {"body": "report", "lastEditedAt": "2026-01-01T00:00:00Z", "editor": editor}
+    monkeypatch.setattr(gate, "_api", Mock(return_value={"data": {"node": node}}))
+    comment = {"body": "report", "node_id": "test"}
+    assert gate._editor_matches(comment, 199175422) == (editor == {"databaseId": 199175422})
+    node["body"] = "changed"
+    assert not gate._editor_matches(comment, 199175422)
+
+
+def test_dismissal_preserves_change_request(evidence: gate.Row) -> None:
+    review = {"id": 7, "state": "DISMISSED", "user": {"login": "alice"}, "submitted_at": "2026-01-02T00:00:00Z"}
+    evidence["pulls"] = [review]
+    event = {"review_id": 7, "state": "changes_requested"}
+    evidence["issues"].append({"event": "review_dismissed", "dismissed_review": event})
+    evidence["issues"] = [dict(row, event=row.get("event", "other")) for row in evidence["issues"]]
+    assert gate.reason(PR) == "Review needs reconciliation"
+    event["review_id"] = 8
+    assert not gate._evaluate(PR, False)

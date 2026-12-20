@@ -7,6 +7,7 @@ import re
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 Row = dict[str, Any]
@@ -170,12 +171,49 @@ def _rabbit(body: str, head: str) -> bool:
     return coverage == {"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head}
 
 
+def _editor_matches(comment: Row, identity: int) -> bool:
+    query = """query($id:ID!) { node(id:$id) { ... on IssueComment {
+      body lastEditedAt editor { ... on Bot { databaseId } }
+    } } }"""
+    result = _api("graphql", "-f", f"query={query}", "-f", f"id={comment['node_id']}")
+    node = result["data"]["node"]
+    if result.get("errors") or node["body"] != comment["body"]:
+        return False
+    if node["lastEditedAt"] is None:
+        return node["editor"] is None
+    return (node["editor"] or {}).get("databaseId") == identity
+
+
 def _reports(comments: list[Row], source: tuple[str, int, int], marker: str) -> list[Row]:
-    return [c for c in comments if _trusted(c, *source) and marker in c["body"]]
+    rows = [c for c in comments if _trusted(c, *source) and marker in c["body"]]
+    return _verified_report(rows, source[1])
+
+
+def _verified_report(rows: list[Row], identity: int) -> list[Row]:
+    if len(rows) != 1 or not _editor_matches(rows[0], identity):
+        return []
+    return rows
 
 
 def _fresh(timestamp: str, after: str) -> bool:
     return bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", timestamp)) and timestamp > after
+
+
+def _completion_row(body: str) -> str:
+    rows = [line for line in body.splitlines() if line.startswith("| 📝 **Code Review** |")]
+    return rows[0] if len(rows) == 1 else ""
+
+
+def _completed_after(body: str, head: str, after: str) -> bool:
+    match = re.fullmatch(
+        r'\| 📝 \*\*Code Review\*\* \| ✅ \*\*Completed\*\* <relative-time datetime="'
+        r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z)">\1</relative-time> \| `([a-f0-9]{7,40})` \| [^|]+ \|',
+        _completion_row(body),
+    )
+    if not match or not head.startswith(match[2]):
+        return False
+    completed = datetime.fromisoformat(match[1]).replace(microsecond=0)
+    return completed > datetime.fromisoformat(after)
 
 
 def _codex_passed(pr: Candidate, comments: list[Row], after: str) -> bool:
@@ -183,10 +221,10 @@ def _codex_passed(pr: Candidate, comments: list[Row], after: str) -> bool:
     reports = _reports(comments, source, "codex-review-state:")
     if len(reports) != 1:
         return False
-    report = reports[0]
-    if after and not _fresh(report["updated_at"], after):
+    body = reports[0]["body"].replace("\r\n", "\n")
+    if after and not _completed_after(body, pr.head, after):
         return False
-    return _codex(report["body"].replace("\r\n", "\n"), pr.head)
+    return _codex(body, pr.head)
 
 
 def _summaries(pr: Candidate, comments: list[Row], after: str = "") -> str:
@@ -263,6 +301,26 @@ def _comment_time(review: Row) -> str:
     return str(submitted)
 
 
+def _dismissed_reviews(pr: Candidate) -> list[Row]:
+    events = _pages(f"issues/{pr.number}/events?per_page=100")
+    return [e["dismissed_review"] for e in events if e["event"] == "review_dismissed"]
+
+
+def _dismissed_states(pr: Candidate, review: Row) -> list[str]:
+    return [d["state"] for d in _dismissed_reviews(pr) if d["review_id"] == review["id"]]
+
+
+def _original_review(pr: Candidate, review: Row) -> Row:
+    if review["state"] != "DISMISSED":
+        return review
+    states = _dismissed_states(pr, review)
+    if states == ["approved"]:
+        return review
+    if states == ["changes_requested"]:
+        return dict(review, state="CHANGES_REQUESTED")
+    raise ValueError("missing or ambiguous dismissal history")
+
+
 def _outstanding(pr: Candidate, findings: list[str]) -> bool:
     # The reviews endpoint returns reviews in chronological order.
     blockers: set[str] = set()
@@ -270,7 +328,7 @@ def _outstanding(pr: Candidate, findings: list[str]) -> bool:
         login = (review.get("user") or {}).get("login")
         if not login:
             return True
-        _reconcile(blockers, review, pr, login, findings)
+        _reconcile(blockers, _original_review(pr, review), pr, login, findings)
     return bool(blockers)
 
 
