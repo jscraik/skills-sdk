@@ -110,6 +110,14 @@ not removed to reduce latency, and no numeric speed improvement is assumed.
 
 ## Verify both independent reviews
 
+The Skills SDK maintainer owns this repository-specific exception to the
+single-reviewer baseline. [PR #234](https://github.com/jscraik/skills-sdk/pull/234)
+merged after CI passed while both reviews were outstanding. The maintainer
+requested both reviews as a merge condition in the follow-up work for
+[PR #244](https://github.com/jscraik/skills-sdk/pull/244). This requirement
+preserves independent assessment of findings and all existing CI checks.
+Approval to implement the check leaves activation as a separate decision.
+
 Run `python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
 authenticated for this repository. Exit 0 means the observed head has both
 review signals. A nonzero result blocks the local decision. Continue to
