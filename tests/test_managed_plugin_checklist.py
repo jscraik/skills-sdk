@@ -197,6 +197,22 @@ def test_row_10_compares_each_host_setting_with_the_field(
     assert [code for _, code, _ in _hygiene(root)] == expected
 
 
+_VERDICT = "check-managed-plugin: {} (checked rows 2, 8, 9, 10 and 11; this script does not validate any other row)"
+
+
+def test_verdict_line_names_the_rows_it_checked(capsys: pytest.CaptureFixture[str]) -> None:
+    """A pass must say which rows it covers, so a checkout that checks fewer rows cannot read as a full pass."""
+    assert check_managed_plugin.main([str(TEMPLATE)]) == 2
+    verdict = capsys.readouterr().err.strip()
+    assert verdict == _VERDICT.format("blocked")
+
+
+def test_verdict_line_names_the_rows_on_a_pass(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert check_managed_plugin.main([str(_licensed_copy(tmp_path))]) == 0
+    verdict = capsys.readouterr().err.strip()
+    assert verdict == _VERDICT.format("pass")
+
+
 def test_hygiene_check_reports_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert check_managed_plugin.main([str(TEMPLATE), "--json"]) == 2
     assert json.loads(capsys.readouterr().out) == [{"row": 9, "code": "licence_missing", "path": "plugin.json"}]
@@ -252,7 +268,11 @@ def test_unreadable_manifest_is_a_located_finding(tmp_path: Path, capsys: pytest
     root = _licensed_copy(tmp_path)
     (root / "plugin.json").write_text("[]", encoding="utf-8")
     assert check_managed_plugin.main([str(root), "--json"]) == 2
-    assert json.loads(capsys.readouterr().out) == [{"row": 1, "code": "manifest_unreadable", "path": "plugin.json"}]
+    report = capsys.readouterr()
+    assert json.loads(report.out) == [{"row": 1, "code": "manifest_unreadable", "path": "plugin.json"}]
+    assert report.err.strip() == (
+        "check-managed-plugin: blocked (checked rows 8, 9, 10 and 11; this script does not validate any other row)"
+    )
 
 
 def test_active_fallback_manifest_is_not_a_duplicate(tmp_path: Path) -> None:
