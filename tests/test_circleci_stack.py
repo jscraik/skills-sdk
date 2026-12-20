@@ -43,7 +43,8 @@ def _stack(tmp_path: Path, *, diverged: bool = False) -> _CircleCIFixture:
     original = _circleci_fixture(tmp_path)
     root, main, parent = original.checkout.root, original.checkout.base, original.checkout.head
     head = _ref_commit(original.checkout, "child", main if diverged else parent)
-    merge = _ref_commit(original.checkout, "merge", parent, head)
+    merge = _ref_commit(original.checkout, "merge", original.checkout.merge, head)
+    _git(root, "update-ref", "refs/pull/51/merge", original.checkout.merge)
     _git(root, "update-ref", _MERGE_REF, merge)
     _git(root, "update-ref", "refs/heads/codex/parent", parent)
     _git(root, "checkout", "--detach", head)
@@ -64,6 +65,13 @@ def _write_refs(tmp_path: Path, fixture: _CircleCIFixture, main: str) -> None:
 
 def _ref_metadata(sha: str) -> dict[str, Any]:
     return {"ref": "refs/heads/codex/parent", "object": {"type": "commit", "sha": sha}}
+
+
+def test_stack_rejects_replaced_parent_merge(tmp_path: Path) -> None:
+    fixture = _stack(tmp_path)
+    _git(fixture.checkout.root, "update-ref", "refs/pull/51/merge", fixture.checkout.base)
+    assert _run_circleci_contract(fixture).returncode != 0
+    _assert_rejected_checkout(fixture)
 
 
 def test_stack_uses_main_controls_and_full_parent_delta(tmp_path: Path) -> None:

@@ -41,10 +41,10 @@ else
     main|gitbook-sync) ;;
     *)
       # Reject unsafe refspecs and URL components before fetching anything by branch.
-      [[ "$BASE_BRANCH" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9._/-]*$ ]]
+      [[ "$BASE_BRANCH" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9._/-]*$ ]] || exit 1
       git check-ref-format "refs/heads/$BASE_BRANCH"
       stack_number="$(jq -ser 'select(length == 1) | .[0].stack.number' "$metadata/pr.json")"
-      [[ "$stack_number" =~ ^[1-9][0-9]*$ ]]
+      [[ "$stack_number" =~ ^[1-9][0-9]*$ ]] || exit 1
       stacked=true
       ;;
   esac
@@ -81,7 +81,7 @@ else
     echo "Fetched merge does not match GitHub test merge" >&2
     exit 1
   fi
-  if [[ "$merge_base" != "$BASE_SHA" || "$merge_head" != "$HEAD_SHA" ]] || \
+  if [[ ( "$stacked" == false && "$merge_base" != "$BASE_SHA" ) || "$merge_head" != "$HEAD_SHA" ]] || \
     git rev-parse --verify 'refs/ci/pr-merge^3' >/dev/null 2>&1; then
     echo "PR merge parents do not match live base and head" >&2
     exit 1
@@ -145,9 +145,9 @@ else
     local pr="$1" phase="$2" trunk
     ref_metadata main > "$metadata/$phase-main.json"
     trunk="$(ref_sha "$metadata/$phase-main.json" main)"
-    [[ "$trunk" =~ ^[0-9a-f]{40}$ ]]
+    [[ "$trunk" =~ ^[0-9a-f]{40}$ ]] || return 1
     git fetch --no-tags origin "+refs/heads/main:refs/ci/$phase-main"
-    [[ "$(git rev-parse --verify "refs/ci/$phase-main^{commit}")" == "$trunk" ]]
+    [[ "$(git rev-parse --verify "refs/ci/$phase-main^{commit}")" == "$trunk" ]] || return 1
     curl --fail --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 \
       --header 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/stacks/$stack_number" \
       > "$metadata/$phase-stack.json"
@@ -174,6 +174,20 @@ else
          else $p.base.ref == $rows[$i-1].head.ref and $p.base.sha == $rows[$i-1].head.sha end))) |
       {id:$s.id, trunk:$trunk, position:$pos, layers:[$rows[] | [.number,.head.ref,.head.sha]]}
     ' "$metadata/$phase-stack.json" > "$metadata/$phase-chain.json"
+    # GitHub stacks merge each layer onto the preceding test merge.
+    local prior="$trunk" number tip ref
+    jq -r '.layers[:.position-1][] | [.[0], .[2]] | @tsv' \
+      "$metadata/$phase-chain.json" > "$metadata/$phase-parents"
+    while read -r number tip; do
+      [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
+      ref="refs/ci/$phase-parent-$number"
+      git fetch --no-tags origin "+refs/pull/$number/merge:$ref"
+      [[ "$(git show -s --format=%P "$ref")" == "$prior $tip" ]] || return 1
+      [[ "$(git rev-parse --verify "$ref^{tree}")" == "$(git rev-parse --verify "$tip^{tree}")" ]] || return 1
+      prior="$(git rev-parse --verify "$ref^{commit}")"
+    done < "$metadata/$phase-parents"
+    [[ "$merge_base" == "$prior" ]] || return 1
+    [[ "$(git rev-parse --verify "$merge_sha^{tree}")" == "$(git rev-parse --verify "$HEAD_SHA^{tree}")" ]] || return 1
   }
   validator="$metadata/validator.py"
   template="$metadata/template.md"

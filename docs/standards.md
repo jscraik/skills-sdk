@@ -119,7 +119,9 @@ establish membership.
 
 Stacked changes always run full validation. The template and validator come
 from verified `main`. The changelog check compares the immediate parent with
-GitHub's verified test merge. Preparation checks the stack and trunk again
+GitHub's verified test merge. Each merge must have the preceding test merge
+(or main for the first layer) and the layer head as its only parents. Its
+tree must match the layer head. Preparation checks the stack and trunk again
 before handing off that merge. This result covers only that layer. Recheck
 the new merge result after retargeting. Review and release gates still apply.
 
