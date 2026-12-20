@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from argparse import Namespace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -69,13 +70,37 @@ def test_discovery_only_routes_exit_loudly(
 ) -> None:
     """Discovery-only routes must not look like successful lifecycle work."""
     assert main(arguments) == DISCOVERY_ONLY_EXIT
-    err = capsys.readouterr().err
-    assert "discovery-only:" in err
-    assert "ROUTE_CAPABILITIES" in err
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"discovery-only: `{' '.join(arguments)}`" in captured.err
+    assert "ROUTE_CAPABILITIES" in captured.err
 
 
-def test_registry_marks_write_gated_entrypoint() -> None:
-    assert ROUTE_CAPABILITIES["maintain-entrypoint"] is RouteCapability.WRITE_GATED
+def test_command_reference_matches_parser_inventory() -> None:
+    reference = Path(__file__).parents[1] / "docs" / "cli.md"
+    section = reference.read_text(encoding="utf-8").split("## Command reference\n", 1)[1]
+    listing = section.split("```text\n", 1)[1].split("```", 1)[0]
+    assert set(listing.split()) == set(_nested_choices(build_parser(), "command"))
+
+
+def test_only_explicit_apply_commands_are_write_gated() -> None:
+    commands = _nested_choices(build_parser(), "command")
+    gated = {key for key, value in ROUTE_CAPABILITIES.items() if value is RouteCapability.WRITE_GATED}
+    assert gated == {"maintain-entrypoint", "prepare-invocation"}
+    assert {key for key, parser in commands.items() if "--apply" in parser._option_string_actions} == gated
+    assert ROUTE_CAPABILITIES["normalize-plugin"] is RouteCapability.IMPLEMENTED
+
+
+@pytest.mark.parametrize("name", ["maintain-entrypoint", "prepare-invocation"])
+def test_write_gated_commands_default_to_preview(name: str) -> None:
+    commands = _nested_choices(build_parser(), "command")
+    assert commands[name].get_default("apply") is False
+
+
+def test_discovery_only_inventory_is_exact() -> None:
+    reserved = {key for key, value in ROUTE_CAPABILITIES.items() if value is RouteCapability.DISCOVERY_ONLY}
+    assert reserved == {"inventory", "package", "project", "tessl:prepare", "tessl:verify"}
+    assert DISCOVERY_ONLY_EXIT == 3
 
 
 @pytest.mark.parametrize("arguments", [[], ["tessl"], ["eval"], ["verify"]])
