@@ -60,6 +60,9 @@ breaking contract change cannot remain compatible.
 
 ### For maintainers
 
+- Register reserved CLI commands from their capability and help metadata.
+  Check the documented command inventory against the parser.
+
 - Trial dynamic test batches on two CircleCI nodes with full revision checks.
 
 - [Preview publisher branch cleanup](docs/circleci-publisher.md#retire-a-merged-branch)
