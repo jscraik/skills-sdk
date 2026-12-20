@@ -63,6 +63,12 @@ At SDK revision `2dab1bdeea582ba809e04386845470f6df9a54be`, portable validation 
 
 The matched fixtures covered a standalone skill, the same malformed child in a whole plugin and valid controls. Apply this evidence to the pinned validator. Evaluate reference closure, host behaviour and release gates with their own checks. [Portable frontmatter change and fixture evidence](https://github.com/jscraik/skills-sdk/pull/156).
 
+## Portable name and description limits on 20 December 2026
+
+The [Agent Skills specification](https://agentskills.io/specification), retrieved on 20 December 2026 (the page shows no version or date), states that `name` is 1 to 64 characters and `description` is 1 to 1,024 characters. Before this change `validate` enforced the name pattern, the match with the package directory and a non-empty description, but accepted a 70-character name and a 1,209-character description. It now blocks them as `name_too_long` and `description_too_long`, counting characters (Python code points). The description is counted as parsed, so a trailing newline from a YAML block scalar counts, as in the reference `skills-ref` validator. The focused tests `test_portable_name_and_description_limits_accept_the_boundary` and the over-limit and repair cases in `tests/test_skill_package_validation.py` cover the 64 and 1,024 boundaries. This page records coverage, not run results.
+
+This covers only those two limits. The reserved words `anthropic` and `claude` and the ban on XML tags come from Anthropic's skill-authoring guide, not from the portable specification, so portable validation does not check them. A pass here does not establish host acceptance or description quality.
+
 ## Contract-derived evidence mapping
 
 Complete the contract-source/revision and owner fields before treating a row as a resolved gate. Rows with unknown applicability remain unresolved, not passed or silently excluded.
