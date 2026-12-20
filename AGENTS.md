@@ -98,6 +98,11 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
   first-run route, [`docs/cli.md`](docs/cli.md) for command behavior,
   [`docs/api.md`](docs/api.md) for contract families, and
   [`docs/compatibility.md`](docs/compatibility.md) for versioning rules.
+- Review Skills SDK SOP changes on `main` first. GitBook imports the SOP
+  library from `gitbook-sync`; a merge to `main` is not publication. Carry over
+  only the approved SOP changes, stop on conflicting GitBook edits, and verify
+  the rendered pages before calling them published. Do not change sync settings
+  to get a failed check through.
 - Keep this file limited to rules every task needs. Put reader-facing detail
   and examples in the linked documentation surfaces.
 
