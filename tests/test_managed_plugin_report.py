@@ -118,6 +118,17 @@ def test_unsafe_capture_has_no_coverage(tmp_path: Path, capsys: pytest.CaptureFi
     assert json.loads(capsys.readouterr().out)["mechanical"] == {}
 
 
+def test_delivery_includes_empty_directories(tmp_path: Path) -> None:
+    delivered = shutil.copytree(AUTHORING, tmp_path / "delivered")
+    invalid = delivered / "mcp.json"
+    invalid.mkdir()
+    report = managed_report.inspect(AUTHORING, REVISION, EXPECTED, delivered)
+    assert report["status"] == "blocked"
+    assert report["delivery"] == {"matches": False, "missing": [], "unexpected": ["mcp.json"], "changed": []}
+    invalid.rmdir()
+    assert managed_report.inspect(AUTHORING, REVISION, EXPECTED, delivered)["status"] == "pass"
+
+
 def test_delivered_copy_detects_incomplete_and_stale_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     copy = shutil.copytree(AUTHORING, tmp_path / "installed")
     args = [str(AUTHORING), *ARGS, "--delivered-root", str(copy)]

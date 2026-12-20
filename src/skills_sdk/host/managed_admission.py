@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from threading import BoundedSemaphore, Event
 from typing import Literal, Protocol
 
 from skills_sdk.evaluation.plugin_quality import check_plugin_quality
@@ -70,12 +74,30 @@ class Decision:
         return self.reason == "evaluation_preparation" and self.stage == "03"
 
 
-async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | Decision:
-    caller = StageOneCaller()
+_INTAKE = StageOneCaller()
+_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="admission")
+_SLOTS = BoundedSemaphore(2)
+
+
+async def _bounded[T](work: Callable[[Event], T], timeout: float) -> T:
+    """Keep abandoned work charged until the worker actually exits."""
+    if not _SLOTS.acquire(blocking=False):
+        raise ValueError("admission capacity exceeded")
+    stop = Event()
     try:
-        result = await caller.run(request, verifier=policy.verifier, timeout_seconds=policy.intake_timeout)
+        future = _WORKERS.submit(copy_context().run, work, stop)
+    except RuntimeError:
+        _SLOTS.release()
+        raise
+    future.add_done_callback(lambda _: _SLOTS.release())
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
     finally:
-        caller.close()
+        stop.set()
+
+
+async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | Decision:
+    result = await _INTAKE.run(request, verifier=policy.verifier, timeout_seconds=policy.intake_timeout)
     if not isinstance(result, StageOneReady):
         return Decision("01", getattr(result, "code", result.status))
     return result
@@ -109,14 +131,14 @@ async def _check(handoff: StageOnePluginHandoff) -> PluginQualityResult:
 
 
 async def _quality(identity: StageOneReady, handoff: StageOnePluginHandoff, policy: ManagedPolicy) -> Review | Decision:
-    if not await asyncio.to_thread(_mechanical, handoff, policy.profile):
+    if not await _bounded(lambda _: _mechanical(handoff, policy.profile), policy.intake_timeout):
         return Decision("02", "mechanical_checks_blocked")
     result = await _check(handoff)
     if result.status != "local_checks_passed":
         return Decision("02", result.blocker.code if result.blocker else "quality_incomplete")
     assert result.final_capture is not None
     review = Review(identity, result, _quality_checks(result.final_capture))
-    if missing := _missing(review, policy.verifier):
+    if missing := await _bounded(lambda _: _missing(review, policy.verifier), policy.intake_timeout):
         return Decision("02", "review_required", missing, review)
     return review
 
@@ -151,10 +173,12 @@ _SECURITY = (
 )
 
 
-def _security_review(review: Review, safety: PluginPreExecutionSafetyEvidence, profile: SkillSpector) -> Review:
+def _security_review(
+    review: Review, safety: PluginPreExecutionSafetyEvidence, profile: SkillSpector, stop: Event
+) -> Review:
     handoff = review.identity.handoff
     proof = safety.validation
-    scans = scan_children(handoff.root, proof, profile)
+    scans = scan_children(handoff.root, proof, profile, stop=stop)
     changes = _changes(review.quality, proof)
     required: tuple[str, ...] = _SECURITY
     if changes:
@@ -164,7 +188,9 @@ def _security_review(review: Review, safety: PluginPreExecutionSafetyEvidence, p
     return Review(review.identity, review.quality, review.obligations + required, changes, safety, scans, profile)
 
 
-def _permissions(proof: PluginPackageValidation, policy: ManagedPolicy) -> frozenset[str]:
+def _permissions(proof: PluginPackageValidation, policy: ManagedPolicy, stop: Event) -> frozenset[str]:
+    if stop.is_set():
+        raise InterruptedError
     values = policy.verifier.permissions(proof)
     if type(values) is not frozenset or len(values) > 1024:
         raise ValueError("unknown permissions")
@@ -177,16 +203,16 @@ def _valid_permission(value: str) -> bool:
     return type(value) is str and bool(value) and value.strip() == value and len(value) <= 256
 
 
-def _delta(review: Review, policy: ManagedPolicy) -> Review:
+def _delta(review: Review, policy: ManagedPolicy, stop: Event) -> Review:
     result = review.quality
     if result.final_capture is None:
         raise ValueError("missing capture")
-    current = _permissions(result.final_capture, policy)
+    current = _permissions(result.final_capture, policy, stop)
     if not isinstance(result, PluginQualityResultV4):
         return review
     if result.baseline_final_capture is None:
         raise ValueError("missing prior permissions")
-    expanded = current - _permissions(result.baseline_final_capture, policy)
+    expanded = current - _permissions(result.baseline_final_capture, policy, stop)
     if not expanded:
         return review
     checks = (*review.obligations, "renewed_permission_approval")
@@ -203,7 +229,7 @@ def _baseline_matches(result: PluginQualityResult, handoff: StageOnePluginHandof
     return validate_plugin_package(handoff.baseline_root, source_revision=revision, policy=POLICY) == baseline
 
 
-def _security(review: Review, safety: object, policy: ManagedPolicy) -> Decision:
+def _security(review: Review, safety: object, policy: ManagedPolicy, stop: Event) -> Decision:
     root = review.identity.handoff.root
     if blocker := assess_plugin_pre_execution_safety(root, safety, policy=POLICY):
         return Decision("03", blocker.code)
@@ -211,13 +237,13 @@ def _security(review: Review, safety: object, policy: ManagedPolicy) -> Decision
     if parsed.validation != review.quality.final_capture:
         return Decision("03", "safety_capture_mismatch")
     try:
-        complete = _security_review(review, parsed, policy.scanner)
+        complete = _security_review(review, parsed, policy.scanner, stop)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
         return Decision("03", "skillspector_incomplete")
-    try:
-        return _finish(_delta(complete, policy), policy)
-    except (OSError, TypeError, ValueError, RecursionError):
-        return Decision("03", "security_evidence_unavailable")
+    checked = _delta(complete, policy, stop)
+    if stop.is_set():
+        raise InterruptedError
+    return _finish(checked, policy)
 
 
 def _finish(review: Review, policy: ManagedPolicy) -> Decision:
@@ -250,8 +276,13 @@ async def admit_managed_plugin(request: object, safety: object, policy: ManagedP
         return Decision("01", "whole_plugin_required")
     try:
         quality = await _quality(identity, handoff, policy)
-        if isinstance(quality, Decision):
-            return quality
-        return await asyncio.to_thread(_security, quality, safety, policy)
     except (OSError, TypeError, ValueError, RecursionError):
         return Decision("02", "evidence_unavailable")
+    return quality if isinstance(quality, Decision) else await _screen(quality, safety, policy)
+
+
+async def _screen(quality: Review, safety: object, policy: ManagedPolicy) -> Decision:
+    try:
+        return await _bounded(lambda stop: _security(quality, safety, policy, stop), 3600)
+    except (OSError, TypeError, ValueError, RecursionError):
+        return Decision("03", "security_evidence_unavailable")

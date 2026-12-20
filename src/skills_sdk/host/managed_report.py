@@ -130,10 +130,20 @@ def _capture_checkout(root: Path) -> tuple[tuple[PluginCapturedFile, ...], dict[
         os.close(descriptor)
 
 
-def _delivery(files: tuple[PluginCapturedFile, ...], delivered: Path) -> dict[str, object]:
+type _Inventory = tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]
+
+
+def _entries(source: _Inventory) -> dict[str, PluginCapturedFile | None]:
+    files, _, directories = source
+    entries: dict[str, PluginCapturedFile | None] = {item.path: item for item in files}
+    entries.update(dict.fromkeys(directories))
+    return entries
+
+
+def _delivery(source: _Inventory, delivered: Path) -> dict[str, object]:
     """Compare the supplied copy, including modes. This cannot establish host activation."""
-    expected = {item.path: item for item in files}
-    observed = {item.path: item for item in _capture_checkout(delivered)[0]}
+    expected = _entries(source)
+    observed = _entries(_capture_checkout(delivered))
     changed = sorted(path for path in expected.keys() & observed.keys() if expected[path] != observed[path])
     return {
         "missing": sorted(expected.keys() - observed.keys()),
@@ -153,15 +163,15 @@ def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | 
             raise ValueError("snapshot differs")
         result = _report(snapshot, revision, profile)
     if delivered is not None:
-        _compare(result, source[0], delivered)
+        _compare(result, source, delivered)
     if _capture_checkout(root) != source:
         return {"status": "blocked", "error": "source_changed", "mechanical": {}}
     return result
 
 
-def _compare(result: dict[str, object], files: tuple[PluginCapturedFile, ...], delivered: Path) -> None:
+def _compare(result: dict[str, object], source: _Inventory, delivered: Path) -> None:
     try:
-        comparison = _delivery(files, delivered)
+        comparison = _delivery(source, delivered)
     except (OSError, ValueError):
         comparison = {"matches": False, "error": "delivered_copy_unreadable"}
     result["delivery"] = comparison

@@ -3,11 +3,14 @@
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from test_managed_plugin_report import AUTHORING, REVISION
 
+from skills_sdk.host import skillspector
 from skills_sdk.host.managed_report import POLICY
 from skills_sdk.host.skillspector import SkillSpector, _report, scan_children
 from skills_sdk.validation.plugin_package import validate_plugin_package
@@ -30,10 +33,10 @@ def _payload(name: str) -> dict[str, Any]:
     }
 
 
-def _docker(command: list[str], **options: object) -> None:
+def _docker(command: list[str], stop: Event) -> None:
     assert {"--network=none", "--pull=never", "--read-only", "--no-llm", "--fail-on-incomplete"} <= set(command)
     assert "SKILLSPECTOR_OSV_DB_PATH=/opt/osv-db" in command
-    assert options["timeout"] == 60
+    assert not stop.is_set()
     mounts = [entry.split(",")[1][4:] for entry in command if entry.startswith("type=bind,")]
     child, output = map(Path, mounts)
     assert (child / "SKILL.md").is_file() and AUTHORING not in child.parents
@@ -42,7 +45,7 @@ def _docker(command: list[str], **options: object) -> None:
 
 def test_authoring_inventory_uses_isolated_static_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     proof = validate_plugin_package(AUTHORING, source_revision=REVISION, policy=POLICY)
-    monkeypatch.setattr("skills_sdk.host.skillspector.subprocess.run", _docker)
+    monkeypatch.setattr("skills_sdk.host.skillspector._execute", _docker)
     scans = scan_children(AUTHORING, proof, _profile())
     assert scans
     assert [item.child for item in scans] == [item.path for item in proof.skills]
@@ -64,3 +67,38 @@ def test_duplicate_and_stale_scan_rejected() -> None:
     raw = json.dumps(_payload("demo")).encode()
     with pytest.raises(ValueError, match="stale"):
         _report(raw, "skills/demo", datetime.now(UTC) + timedelta(minutes=1))
+
+
+def _scanner_client(monkeypatch: pytest.MonkeyPatch) -> tuple[MagicMock, MagicMock, MagicMock]:
+    client = MagicMock()
+    client.poll.return_value = None
+    process = MagicMock()
+    process.return_value.__enter__.return_value = client
+    cleanup = MagicMock()
+    monkeypatch.setattr(skillspector.subprocess, "Popen", process)
+    monkeypatch.setattr(skillspector.subprocess, "run", cleanup)
+    monkeypatch.setattr(skillspector, "monotonic", iter([0, 61]).__next__)
+    return client, process, cleanup
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_scanner_reaps_container_on_abandonment(monkeypatch: pytest.MonkeyPatch, cancel: bool) -> None:
+    client, process, cleanup = _scanner_client(monkeypatch)
+    stop = Event()
+    if cancel:
+        client.poll.side_effect = stop.set
+    with pytest.raises(InterruptedError if cancel else TimeoutError):
+        skillspector._execute(["docker", "run", "--rm"], stop)
+    client.kill.assert_called_once()
+    client.wait.assert_called_once_with(timeout=5)
+    _assert_removal(process.call_args.args[0], cleanup)
+    stop.set()
+    with pytest.raises(InterruptedError):
+        skillspector._execute(["docker", "run"], stop)
+    process.assert_called_once()
+
+
+def _assert_removal(command: list[str], cleanup: MagicMock) -> None:
+    assert command[2] == "--name" and command[3].startswith("sdk-scan-")
+    assert cleanup.call_args.args[0] == ["docker", "rm", "--force", command[3]]
+    assert cleanup.call_args.kwargs["check"]

@@ -1,9 +1,11 @@
 """Stage handoffs reject unverified evidence before using the next capability."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
@@ -68,7 +70,7 @@ def test_managed_identity_and_mechanical_stops(tmp_path: Path) -> None:
 def _fixture_policy(monkeypatch: pytest.MonkeyPatch, authority: _Authority) -> ManagedPolicy:
     # The quality fixture has synthetic branding. The real authoring profile is tested separately.
     monkeypatch.setattr(service, "_mechanical", lambda handoff, profile: True)
-    monkeypatch.setattr("skills_sdk.host.skillspector.subprocess.run", _docker)
+    monkeypatch.setattr("skills_sdk.host.skillspector._execute", _docker)
     return ManagedPolicy(authority, EXPECTED, _profile())
 
 
@@ -104,14 +106,14 @@ def test_missing_scanner_stops_before_final_review(tmp_path: Path, monkeypatch: 
     request = _update_request(tmp_path)
     verifier = _Authority()
     policy = _fixture_policy(monkeypatch, verifier)
-    monkeypatch.setattr("skills_sdk.host.skillspector.subprocess.run", _unavailable)
+    monkeypatch.setattr("skills_sdk.host.skillspector._execute", _unavailable)
     decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
     assert not decision.ready
     assert decision.reason == "skillspector_incomplete"
     assert len(verifier.reviews) == 1
 
 
-def _unavailable(command: list[str], **options: object) -> None:
+def _unavailable(command: list[str], stop: object) -> None:
     raise FileNotFoundError("scanner fixture unavailable")
 
 
@@ -129,3 +131,31 @@ def test_approval_cannot_survive_late_mode_change(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(verifier, "verified", approve)
     decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
     assert not decision.ready and decision.stage == "03"
+
+
+def test_abandoned_callbacks_keep_capacity_until_exit() -> None:
+    release = Event()
+    started = [Event(), Event()]
+
+    def block(index: int, stop: Event) -> bool:
+        started[index].set()
+        release.wait(5)
+        return stop.is_set()
+
+    try:
+        asyncio.run(_exercise_capacity(block, started))
+    finally:
+        release.set()
+
+
+async def _exercise_capacity(block: Callable[[int, Event], bool], started: list[Event]) -> None:
+    first = asyncio.create_task(service._bounded(lambda stop: block(0, stop), 2))
+    assert await asyncio.to_thread(started[0].wait, 1)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    with pytest.raises(TimeoutError):
+        await service._bounded(lambda stop: block(1, stop), 0.2)
+    assert started[1].is_set()
+    with pytest.raises(ValueError, match="capacity"):
+        await service._bounded(lambda _: True, 1)
