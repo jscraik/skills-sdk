@@ -1,6 +1,6 @@
 # SOP-01: Define and draft a skill
 
-**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 18 December 2026
+**Edition:** 0.1 · **Status:** Editorial/source-reviewed draft · **Prepared:** 22 October 2026 · **Revised:** 20 December 2026
 
 **Form:** How-to
 
@@ -67,6 +67,8 @@ metadata:
 Each host reads its own setting: Claude reads `disable-model-invocation: true` in `SKILL.md` frontmatter, and Codex reads `policy.allow_implicit_invocation: false` in the skill's `agents/openai.yaml`. From an SDK checkout, run `skills-sdk prepare-invocation SKILL_ROOT` to preview the files it would change, then add `--apply` to write them. It preserves other policy fields in `agents/openai.yaml` and the rest of `SKILL.md`, though not YAML comments in `agents/openai.yaml`. It is the only SDK route that writes these settings; `validate` and `build` never do. Rerun it after changing the field. If malformed host settings block preparation, repair only the malformed settings by hand, then run `skills-sdk prepare-invocation SKILL_ROOT --apply` and repeat row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist).
 
 [OpenAI’s skill documentation](https://developers.openai.com/codex/skills/) confirms that explicit `$skill` invocation remains supported. For an SDK-managed plugin, row 10 of the [managed plugin checklist](check-package.md#managed-plugin-checklist) compares each host setting with the field and reports a disagreement or a malformed value as a finding. Passing row 10 shows the files agree; it does not show that either host honours the setting. Record the host release and observations using SOP-08 before relying on it.
+
+When adapting an existing skill, [compare the upstream examples](../reference/authoring-details.md#invocation-examples) before copying host settings.
 
 Making a skill explicit-only can free space in the automatic catalogue while the skill remains enabled in the host inventory. Other entries can fill that space. To verify the effect, compare the catalogue before and after the change and check the skill’s enabled flag separately. Record the candidate, host version, model, catalogue budget and observations using [SOP-08](../evaluate/verify-runtime.md). Treat the effect as unverified for any host you have not tested.
 

@@ -2,7 +2,7 @@
 
 **Form:** Reference
 
-**Status:** Retained guidance and examples; no new operational checks · **Revised:** 18 December 2026
+**Status:** Retained guidance and examples; no new operational checks · **Revised:** 20 December 2026
 
 Open the section relevant to the task routed from SOP-01, SOP-02 or SOP-02a. These sections retain their original operative wording and historical evidence limits; the dated Transcript to Skill heading has an explicit link anchor. Moving them here does not add a required stage or change execution, installation or release authority.
 
@@ -67,6 +67,17 @@ A script-backed procedure fits a task with a useful executable operation. Use th
 > Identify the task routes that need supporting material. For each required resource, establish whether it is bundled or supplied by a named external prerequisite. Locate a missing resource against the route that needs it. Keep optional aids optional. State which contents were inspected and which loading or runtime claims remain unverified.
 
 This applies R5/R8/R30. It defines inspectable work without claiming that presence proves loading or that this wording improves performance.
+
+## Adapting an upstream skill <a href="#invocation-examples" id="invocation-examples"></a>
+
+Use these examples when choosing what to carry into a managed plugin. The last column shows mistakes an adapter could make. The upstream projects follow their own contracts.
+
+| Upstream example | Preserve in the managed skill | Avoid |
+| --- | --- | --- |
+| [Emil’s animation review](https://github.com/emilkowalski/skills/blob/82d613b20ae1ef6e8c1951232d8f8edabf784f95/skills/review-animations/SKILL.md#L1-L5) and [pstack’s verification generator](https://github.com/cursor/plugins/blob/37a77f767cd0a409a746e00bff005f6a9166d218/pstack/skills/create-verification-skill/SKILL.md#L1-L5) disable automatic selection in Claude. | If the brief calls for deliberate selection, set `metadata.invocation: "explicit"` and [prepare both host settings](../author/draft-skill.md#choose-how-each-skill-is-invoked). | Copy only the Claude flag. Even if both host settings agree, row 10 checks each against the declared route, which defaults to implicit. |
+| [HumanLayer’s RPI](https://github.com/humanlayer/skills/blob/4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329/plugins/rpi/skills/rpi/SKILL.md#L1-L20) asks for explicit selection in its description. | Check the prepared files, then verify selection separately under [SOP-08](../evaluate/verify-runtime.md). | Treat the description or a passing file check as proof that a host honours the request. |
+| [Matt Pocock’s writing guide](https://github.com/mattpocock/skills/blob/6634aff3416b6cd9cc6ac825ab68349096ff35eb/skills/productivity/writing-for-agents/SKILL.md#L6-L16) points skill authors to a specialist reference. | State when the reader needs the guide, such as when choosing an invocation route for a skill. | Load every reference for unrelated writing tasks or assume the entry point alone supplies the method. |
+| [Taste’s frontend skill](https://github.com/Leonxlnx/taste-skill/blob/bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb/skills/taste-skill/SKILL.md#L1-L8) declares `design-taste-frontend` inside `taste-skill`. | Agree on one name for the managed folder and skill, then check references to it. | Copy the two different names into a package that requires them to match. |
 
 ## Turn a correction into a scoped improvement <a href="#turn-a-correction-into-a-scoped-improvement" id="turn-a-correction-into-a-scoped-improvement"></a>
 
