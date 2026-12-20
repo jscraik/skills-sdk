@@ -132,10 +132,11 @@ protected default branch only. It publishes `review-readiness` on each
 open PR head targeting `main`. It uses the same evaluator locally and on
 GitHub. PR events, bot comments and base pushes trigger evaluation. A
 [signal workflow](../.github/workflows/review-signal.yml) has no token
-permissions. Formal reviews and inline comments trigger it. The default
+permissions. Change requests and dismissals trigger refreshes from any
+reviewer. Ordinary external comments wait for the next sweep. Maintainer
+and provider activity can trigger immediate refreshes. The default
 branch publisher reads GitHub again without loading PR code or artifacts.
-An hourly sweep covers delayed checks and missed events. Review events
-still trigger immediate checks. The slower fallback limits API use.
+An hourly sweep covers delayed checks and missed events to limit API use.
 Keep GitHub's required conversation resolution enabled. Resolving or
 reopening a thread alone may leave the published status stale. Run
 `gh workflow run review-readiness.yml --ref main` after a thread change

@@ -305,9 +305,18 @@ def _clean_comment(review: Row, pr: Candidate) -> bool:
     body = review.get("body")
     if not isinstance(body, str):
         return False
+    if review["user"]["login"] == RABBIT:
+        body = _rabbit_verdict(body)
+    return body.strip() in ("", f"No findings for {pr.head}.", "No actionable comments were generated.")
+
+
+def _rabbit_verdict(body: str) -> str:
     marker = "<!-- coderabbit-ai-generated:v1 -->"
-    statement = f"No findings for {pr.head}."
-    return body.strip() in ("", statement, f"{marker}\n\n{statement}", "No actionable comments were generated.")
+    footer = "<!-- This is an auto-generated comment by CodeRabbit for review status -->"
+    verdict = body.strip().removeprefix(marker).strip().removesuffix(footer).strip()
+    if not verdict:
+        return body
+    return verdict
 
 
 def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str, findings: list[str]) -> None:

@@ -216,8 +216,37 @@ def test_outage(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_new_review_blocks(evidence: gate.Row) -> None:
-    evidence["pulls"] = [{"state": "CHANGES_REQUESTED"}]
-    assert gate.reason(PR)
+    evidence["pulls"] = [
+        {
+            "state": "CHANGES_REQUESTED",
+            "commit_id": HEAD,
+            "user": {"login": "alice"},
+            "submitted_at": "2026-01-02T00:00:00Z",
+            "body": "Fix the missing check",
+        }
+    ]
+    assert gate.reason(PR) == "Review needs reconciliation"
+
+
+def test_wrapped_rabbit_verdict() -> None:
+    wrapper = (
+        "<!-- coderabbit-ai-generated:v1 -->\n{}\n"
+        "<!-- This is an auto-generated comment by CodeRabbit for review status -->"
+    )
+    verdict = "No actionable comments were generated."
+    review = {"user": {"login": gate.RABBIT}, "body": wrapper.format(verdict)}
+    assert gate._clean_comment(review, PR)
+    review["body"] = wrapper.format(verdict + "\nPre-merge warning")
+    assert not gate._clean_comment(review, PR)
+
+
+def test_signal_routes_change_requests_and_skips_ordinary_comments() -> None:
+    root = Path(__file__).parents[1] / ".github/workflows"
+    signal = yaml.load((root / "review-signal.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    publisher = yaml.load((root / "review-readiness.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert "github.event.review.state == 'changes_requested'" in signal["run-name"]
+    assert "|| 'Ordinary review activity'" in signal["run-name"]
+    assert "display_title == 'Refresh review evidence'" in publisher["jobs"]["inventory"]["if"]
 
 
 def test_draft_never_publishes_success(evidence: gate.Row) -> None:

@@ -23,6 +23,7 @@ jobs:
     if: >-
       github.repository == 'jscraik/skills-sdk' &&
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.display_title == 'Refresh review evidence') &&
       (github.event_name != 'issue_comment' ||
         (github.event.issue.pull_request &&
          (github.event.comment.user.id == 199175422 || github.event.comment.user.id == 136622811))) &&
