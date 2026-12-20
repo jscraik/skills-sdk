@@ -234,34 +234,31 @@ def _provider_comment(review: Row, pr: Candidate, login: str) -> bool:
     return login in (CODEX, RABBIT) and review["commit_id"] == pr.head and review["state"] == "COMMENTED"
 
 
-def _reconcile(blockers: dict[str, str], review: Row, pr: Candidate, login: str) -> None:
+def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str, findings: list[str]) -> None:
     if review["state"] == "CHANGES_REQUESTED":
-        blockers[login] = ""
+        blockers.add(login)
     elif review["state"] == "APPROVED" and review["commit_id"] == pr.head:
-        blockers.pop(login, None)
+        blockers.discard(login)
     elif _provider_comment(review, pr, login):
-        _record_comment(blockers, login, review.get("submitted_at"))
+        findings.append(_comment_time(review))
 
 
-def _record_comment(blockers: dict[str, str], login: str, submitted: str | None) -> None:
-    if blockers.get(login) == "":
-        return
-    if not submitted or not _fresh(submitted, ""):
-        blockers[login] = ""
-        return
-    blockers[login] = max(submitted, blockers.get(login, ""))
+def _comment_time(review: Row) -> str:
+    submitted = review["submitted_at"]
+    if not _fresh(submitted, ""):
+        raise ValueError("invalid review timestamp")
+    return str(submitted)
 
 
 def _outstanding(pr: Candidate, findings: list[str]) -> bool:
     # The reviews endpoint returns reviews in chronological order.
-    blockers: dict[str, str] = {}
+    blockers: set[str] = set()
     for review in _pages(f"pulls/{pr.number}/reviews?per_page=100"):
         login = (review.get("user") or {}).get("login")
         if not login:
             return True
-        _reconcile(blockers, review, pr, login)
-    findings.extend(blockers.values())
-    return "" in blockers.values()
+        _reconcile(blockers, review, pr, login, findings)
+    return bool(blockers)
 
 
 def reason(pr: Candidate) -> str:

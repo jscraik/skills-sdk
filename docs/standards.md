@@ -131,7 +131,8 @@ the **commit status** on the candidate.
 * An unresolved thread, requested changes, ambiguous evidence or a provider
   error blocks clearance. Repair the issue and obtain a fresh review.
   Only a later approval by the same reviewer on this head clears their
-  change request. A bot comment cannot clear a change request.
+  change request. A bot comment cannot clear a change request. Approval
+  leaves the time of the latest finding intact for both freshness checks.
 * After a formal provider comment or thread reply, resolve the finding
   and request fresh reviews from both providers. Check that CodeRabbit
   started and Codex updated its clean report after the latest comment.

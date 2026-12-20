@@ -247,7 +247,7 @@ def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch) -> 
     assert publish.call_args.args[1] == "error"
 
 
-@pytest.mark.parametrize("source,state", [("alice", "CHANGES_REQUESTED"), (gate.RABBIT, "COMMENTED")])
+@pytest.mark.parametrize("source,state", [("alice", "CHANGES_REQUESTED"), (gate.RABBIT, "CHANGES_REQUESTED")])
 def test_superseded_review(evidence: gate.Row, source: str, state: str) -> None:
     original = {"state": state, "user": {"login": source}, "commit_id": HEAD}
     approval = dict(original, state="APPROVED")
@@ -285,3 +285,19 @@ def test_comment_needs_fresh_reviews_without_formal_approval(evidence: gate.Row,
     assert gate._decision(PR)[0] == "success"
     evidence["pulls"].insert(0, dict(review, state="CHANGES_REQUESTED"))
     assert gate.reason(PR) == "Review needs reconciliation"
+
+
+@pytest.mark.parametrize("login", [gate.CODEX, gate.RABBIT])
+@pytest.mark.parametrize("requested", [True, False])
+def test_approval_keeps_comment_freshness(evidence: gate.Row, login: str, requested: bool) -> None:
+    review = {"commit_id": HEAD, "user": {"login": login}, "state": "COMMENTED", "submitted_at": "2026-01-02T00:00:00Z"}
+    if requested:
+        evidence["pulls"].append(dict(review, state="CHANGES_REQUESTED"))
+    evidence["pulls"].extend([review, dict(review, state="APPROVED", submitted_at="2026-01-03T00:00:00Z")])
+    evidence["issues"][0]["updated_at"] = "2026-01-01T00:00:00Z"
+    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
+    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
+    evidence["commits"][0]["started_at"] = "2026-01-04T00:00:00Z"
+    assert gate.reason(PR) == "Waiting for clean Codex code review"
+    evidence["issues"][0]["updated_at"] = "2026-01-04T00:00:00Z"
+    assert not gate.reason(PR)
