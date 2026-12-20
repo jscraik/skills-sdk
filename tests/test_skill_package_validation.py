@@ -162,6 +162,18 @@ def test_limit_findings_do_not_mask_other_findings(tmp_path: Path) -> None:
     assert {item.code for item in result.findings} >= {"name_mismatch", "description_too_long"}
 
 
+def test_undeclared_name_does_not_report_the_directory_length(tmp_path: Path) -> None:
+    root = tmp_path / ("a" * 65)
+    root.mkdir()
+    (root / "SKILL.md").write_text("---\ndescription: Valid.\n---\n\n# Fixture\n", encoding="utf-8")
+
+    result = validate_skill_package(root, source_revision=REVISION)
+
+    codes = {item.code for item in result.findings}
+    assert "missing_name" in codes
+    assert "name_too_long" not in codes
+
+
 def test_unknown_frontmatter_identifiers_are_escaped_and_redacted(tmp_path: Path) -> None:
     extra = "\n".join(f"{json.dumps(identifier)}: ignored" for identifier in _IDENTIFIERS)
     root = _write_skill(tmp_path / "fixture-skill", extra_frontmatter=extra)

@@ -224,7 +224,7 @@ def _length_findings(ir: SkillIR) -> list[SkillPackageFinding]:
     findings = [
         _finding(code, f"skill {field} has {len(value)} characters; the portable limit is {limit}", "SKILL.md")
         for code, field, value, limit in (
-            ("name_too_long", "name", ir.name, _MAX_SKILL_NAME_CHARS),
+            ("name_too_long", "name", ir.name if ir.name_declared else "", _MAX_SKILL_NAME_CHARS),
             ("description_too_long", "description", ir.description, _MAX_SKILL_DESCRIPTION_CHARS),
         )
         if len(value) > limit
