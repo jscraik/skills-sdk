@@ -149,8 +149,11 @@ the **commit status** on the candidate.
 GitHub shares commit statuses across PRs with the same head. A new PR
 can briefly show another PR's success. PR events publish pending before
 evaluation. Scheduled runs leave the previous status visible until the
-new decision. The evaluator rejects duplicate open heads targeting
-`main` before publishing success.
+new decision. Evidence collection has a two-minute API budget. If it
+expires, the evaluator attempts to publish an error using a separate
+request timeout. If GitHub cannot accept that update, pause merges until
+the current result is verified. The evaluator rejects duplicate open
+heads targeting `main` before publishing success.
 
 For the first deployment only, verify that the publisher is absent from
 protected `main` and that this PR adds it. Require the local evaluator to
@@ -169,6 +172,8 @@ again. Stop if the command fails or the status names another PR or base.
   flags false. A security summary alone cannot satisfy this requirement.
 * CodeRabbit must cover this head and complete the associated review check
   successfully. A skipped review or a green check alone is insufficient.
+  Read the coverage record from the authenticated CodeRabbit PR summary
+  comment. The inline review body need not contain it.
 * An unresolved thread, requested changes, ambiguous evidence or a provider
   error blocks clearance. Repair the issue and obtain a fresh review.
   Only a later approval by the same reviewer on this head clears their

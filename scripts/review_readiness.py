@@ -6,8 +6,10 @@ import os
 import re
 import subprocess
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
+from time import monotonic
 from typing import Any
 
 Row = dict[str, Any]
@@ -15,6 +17,9 @@ REPO = "jscraik/skills-sdk"
 CONTEXT = "review-readiness"
 CODEX = "chatgpt-codex-connector[bot]"
 RABBIT = "coderabbitai[bot]"
+API_TIMEOUT = 12
+EVALUATION_BUDGET = 120
+_deadline: ContextVar[float | None] = ContextVar("evaluation_deadline", default=None)
 COVERAGE = re.compile(r"^<!-- final_review_risk_coverage:([^\n]+) -->$", re.M)
 THREADS = """query($number:Int!, $cursor:String) {
   repository(owner:"jscraik", name:"skills-sdk") {
@@ -62,9 +67,12 @@ def _sha(ref: Row) -> str:
 
 
 def _api(*arguments: str) -> Any:
-    result = subprocess.run(
-        ["gh", "api", "--hostname", "github.com", *arguments], check=True, capture_output=True, timeout=12
-    )
+    command = ["gh", "api", "--hostname", "github.com", *arguments]
+    deadline = _deadline.get()
+    timeout = API_TIMEOUT if deadline is None else min(API_TIMEOUT, deadline - monotonic())
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired(command, EVALUATION_BUDGET)
+    result = subprocess.run(command, check=True, capture_output=True, timeout=timeout)
     return json.loads(result.stdout)
 
 
@@ -439,10 +447,13 @@ def _decision(pr: Candidate) -> tuple[str, str]:
 
 
 def _evaluate(pr: Candidate, publish: bool) -> bool:
+    token = _deadline.set(monotonic() + EVALUATION_BUDGET)
     try:
         state, message = _decision(pr)
     except (KeyError, IndexError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         state, message = "error", "Review evidence unavailable or malformed"
+    finally:
+        _deadline.reset(token)
     print(f"{pr.number} {pr.head} {message}")
     if publish:
         _publish(pr, state, message)

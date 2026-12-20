@@ -243,6 +243,22 @@ def test_new_review_blocks(evidence: gate.Row) -> None:
     assert gate.reason(PR) == "Review needs reconciliation"
 
 
+def test_evaluation_timeout_preserves_time_to_publish(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="{}"))
+    monkeypatch.setattr(gate, "monotonic", Mock(side_effect=[0, 119, 120]))
+    monkeypatch.setattr(gate.subprocess, "run", request)
+
+    def slow_decision(pr: gate.Candidate) -> tuple[str, str]:
+        gate._api("first")
+        gate._api("past-deadline")
+        raise AssertionError("Expired evidence collection should have stopped")
+
+    monkeypatch.setattr(gate, "_decision", slow_decision)
+    assert not gate._evaluate(PR, True)
+    assert [call.kwargs["timeout"] for call in request.call_args_list] == [1, 12, 12]
+    assert "state=error" in request.call_args.args[0]
+
+
 def test_wrapped_rabbit_verdict() -> None:
     wrapper = (
         "<!-- coderabbit-ai-generated:v1 -->\n{}\n"
@@ -255,13 +271,16 @@ def test_wrapped_rabbit_verdict() -> None:
     assert not gate._clean_comment(review, PR)
 
 
-def test_signal_routes_change_requests_and_skips_ordinary_comments() -> None:
+def test_review_triggers_filter_ordinary_activity() -> None:
     root = Path(__file__).parents[1] / ".github/workflows"
     signal = yaml.load((root / "review-signal.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     publisher = yaml.load((root / "review-readiness.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     assert "github.event.review.state == 'changes_requested'" in signal["run-name"]
     assert "|| 'Ordinary review activity'" in signal["run-name"]
-    assert "display_title == 'Refresh review evidence'" in publisher["jobs"]["inventory"]["if"]
+    condition = publisher["jobs"]["inventory"]["if"]
+    assert "display_title == 'Refresh review evidence'" in condition
+    assert {"edited", "converted_to_draft", "ready_for_review"} <= set(publisher["on"]["pull_request_target"]["types"])
+    assert "github.event.action != 'edited' || github.event.changes.base" in condition
 
 
 def test_draft_never_publishes_success(evidence: gate.Row) -> None:
