@@ -126,6 +126,13 @@ command with the same package contents and revision to compare
 package directory, the CLI returns exit 2 and a usage error on stderr before
 producing a receipt.
 
+Read `status` even when two builds return the same `receipt_id`. For
+example, adding `--require-file absent.md` to a successful build of the
+same candidate keeps the ID. If the file is missing, the build exits
+with code 2 and reports `blocker.code: required_file_missing`. Both
+`manifest` and `package_digest` are null. Keep the policy options with
+each result so you can tell which requirements the build checked.
+
 ### Whole-plugin quality composition
 
 For a local update, add `--baseline-root PRIOR_PLUGIN` to the command below.
