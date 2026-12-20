@@ -145,6 +145,13 @@ def test_authoring_skill_findings_match_sop_03(sop_heading: str, skill_heading: 
     assert _list_items(skill, skill_heading) == _list_items(sop, sop_heading)
 
 
+def test_authoring_skill_keeps_row_11_open_until_the_size_review_is_recorded() -> None:
+    """SOP-03 row 11 needs a recorded review of stated sizes, which the script cannot establish."""
+    skill = " ".join((AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "each stated size is roughly right" in skill
+    assert "row 11 has not passed until that review is recorded" in skill
+
+
 def test_authoring_skill_names_every_checklist_row() -> None:
     sop = (LIBRARY / "author" / "check-package.md").read_text(encoding="utf-8")
     skill = (AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8")
@@ -160,24 +167,24 @@ def test_findings_comparison_keeps_the_whole_item() -> None:
 
 
 EXPLICIT_ONLY = re.compile(r"explicit-only|explicit invocation", re.I)
-MANAGED_LIMIT = "check-package.md#managed-plugin-checklist"
-STALE_BOTH_FILES = "in both `SKILL.md` and `agents/openai.yaml`"
+INVOCATION_FIELD = "metadata.invocation"
+STALE_WORDING = ("Blocked at row 10", "in both `SKILL.md` and `agents/openai.yaml`")
 
 
 def _invocation_guidance_gaps(text: str) -> list[str]:
-    """A page on explicit-only invocation must name the managed limit and not require both files."""
+    """A page on explicit-only invocation must name the single field and not the retired blocker."""
     if not EXPLICIT_ONLY.search(text):
         return []
-    gaps = [] if MANAGED_LIMIT in text else ["no link to the managed plugin checklist"]
-    return gaps + (["tells authors to record the choice in both files"] if STALE_BOTH_FILES in text else [])
+    gaps = [] if INVOCATION_FIELD in text else ["does not name metadata.invocation"]
+    return gaps + [f"keeps the retired wording: {phrase}" for phrase in STALE_WORDING if phrase in text]
 
 
 @pytest.mark.parametrize("name", ["draft-skill.md", "create-plugin.md"])
-def test_invocation_guidance_names_the_managed_limit(name: str) -> None:
+def test_invocation_guidance_names_the_single_field(name: str) -> None:
     assert _invocation_guidance_gaps((LIBRARY / "author" / name).read_text(encoding="utf-8")) == []
 
 
 def test_invocation_guidance_check_fails_on_the_old_wording() -> None:
-    old = f"Record the explicit-only choice {STALE_BOTH_FILES}."
-    assert len(_invocation_guidance_gaps(old)) == 2
+    old = f"Record the explicit-only choice {STALE_WORDING[1]}. It is {STALE_WORDING[0]}."
+    assert len(_invocation_guidance_gaps(old)) == 3
     assert _invocation_guidance_gaps("Nothing about invocation here.") == []

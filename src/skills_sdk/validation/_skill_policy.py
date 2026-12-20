@@ -18,8 +18,22 @@ from skills_sdk.validation.diagnostics import render_untrusted_identifiers
 from skills_sdk.validation.skill_ir import SkillIR, UnclosedFrontmatterError, build_skill_ir
 
 _ALLOWED_FRONTMATTER: Final[frozenset[str]] = frozenset(
-    {"name", "description", "version", "license", "compatibility", "allowed-tools", "metadata", "triggers"}
+    {
+        "name",
+        "description",
+        "version",
+        "license",
+        "compatibility",
+        "allowed-tools",
+        "metadata",
+        "triggers",
+        "disable-model-invocation",
+    }
 )
+# Portable Agent Skills format limits (agentskills.io/specification, retrieved 20 December 2026):
+# `name` is 1-64 characters and `description` is 1-1024 characters. Counted as Python code points.
+_MAX_SKILL_NAME_CHARS: Final[int] = 64
+_MAX_SKILL_DESCRIPTION_CHARS: Final[int] = 1024
 _MAX_REFERENCE_TEXT_BYTES: Final[int] = 8_388_608
 _MAX_YAML_COLLECTION_DEPTH: Final[int] = 128
 _MAX_YAML_EVENTS: Final[int] = 100_000
@@ -161,6 +175,10 @@ def _frontmatter_type_findings(frontmatter: dict[str, object]) -> list[SkillPack
                 "invalid_frontmatter_value", "frontmatter metadata must map string keys to string values", "SKILL.md"
             )
         )
+    if "disable-model-invocation" in frontmatter and not isinstance(frontmatter["disable-model-invocation"], bool):
+        findings.append(
+            _finding("invalid_frontmatter_value", "frontmatter disable-model-invocation must be a boolean", "SKILL.md")
+        )
     return findings
 
 
@@ -198,6 +216,25 @@ def _identity_field_findings(package_root: Path, ir: SkillIR) -> list[SkillPacka
         findings.append(_finding("missing_name", "SKILL.md frontmatter requires a non-empty name", "SKILL.md"))
     elif ir.name != package_root.name:
         findings.append(_finding("name_mismatch", "skill name must match the package directory", "SKILL.md"))
+    findings.extend(_length_findings(ir))
+    return findings
+
+
+def _declared_description(ir: SkillIR) -> str:
+    """Return the parsed description unstripped, as the reference validator counts it."""
+    value = ir.frontmatter.get("description")
+    return value if isinstance(value, str) and ir.description else ""
+
+
+def _length_findings(ir: SkillIR) -> list[SkillPackageFinding]:
+    findings = [
+        _finding(code, f"skill {field} has {len(value)} characters; the portable limit is {limit}", "SKILL.md")
+        for code, field, value, limit in (
+            ("name_too_long", "name", ir.name if ir.name_declared else "", _MAX_SKILL_NAME_CHARS),
+            ("description_too_long", "description", _declared_description(ir), _MAX_SKILL_DESCRIPTION_CHARS),
+        )
+        if len(value) > limit
+    ]
     if not ir.description:
         findings.append(_finding("missing_description", "SKILL.md frontmatter requires a description", "SKILL.md"))
     return findings

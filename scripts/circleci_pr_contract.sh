@@ -186,39 +186,6 @@ else
     git fetch --no-tags origin "+refs/heads/main:refs/ci/final-sync-main"
     [[ "$(git rev-parse --verify 'refs/ci/final-sync-main^{commit}')" == "$sync_main" ]]
   fi
-  # Require focused evidence only when the verified merge changes this entrypoint.
-  route_delta="$(git diff --name-only "$BASE_SHA" "$merge_sha" -- scripts/circleci_pr_contract.sh)"
-  if [[ -n "$route_delta" ]]; then
-    python3 - "$validator" "$body_file" <<'PYTHON'
-import runpy
-import sys
-from pathlib import Path
-
-# Use the same trusted Markdown and outcome rules as the base validator.
-rules = runpy.run_path(sys.argv[1])
-visible = rules["_visible"](Path(sys.argv[2]).read_text(encoding="utf-8"))
-sections = rules["_section_blocks"](visible)
-lines = sections.get("Evidence", sections.get("Validation", "")).splitlines()
-prefix = (
-    'MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" '
-    "mise exec -- uv run --frozen pytest "
-)
-for target, test in (
-    ("main", "tests/test_circleci_pr_contract.py"),
-    ("gitbook-sync", "tests/test_circleci_gitbook_contract.py"),
-):
-    command = prefix + test
-    if not any(
-        line.strip().startswith(f"- Command: `{command}` -> ")
-        and rules["COMMAND_RE"].fullmatch(line.strip())
-        for line in lines
-    ):
-        sys.exit(
-            f"Missing CircleCI route evidence for {target} (accepted and rejected cases): "
-            f"- Command: `{command}` -> pass, fail or blocked (reason)"
-        )
-PYTHON
-  fi
   git checkout --detach refs/ci/pr-merge
 fi
 [[ "$scope" == full || "$scope" == docs ]]

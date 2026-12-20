@@ -31,7 +31,7 @@ Run from the SDK checkout, with `ROOT` as the plugin root and `SHA` as its full 
 | Row | Check | Command |
 | --- | ----- | ------- |
 | 1 | Manifest declares `$schema` and validates | `skills-sdk validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` |
-| 2, 8, 9, 10 | One listing manifest, no maintenance files shipped, a licence, matching Claude and Codex invocation settings | `python scripts/check_managed_plugin.py ROOT --json` |
+| 2, 8, 9, 10, 11 | One listing manifest, no maintenance files shipped, a licence, matching invocation settings, a reading note on every reference | `python scripts/check_managed_plugin.py ROOT --json` |
 | 3 | Plugin developer metadata | `skills-sdk check-developer-metadata ROOT --format openai-plugin --author NAME --email EMAIL --url URL --category CATEGORY` |
 | 4 | Each skill's metadata | the same command with `--format skill` on each skill folder |
 | 5 | Approved icon | `skills-sdk check-plugin-presentation`, with a request file |
@@ -43,7 +43,7 @@ Take the expected category from the task or the owner, never from the manifest y
 
 Exit `0` is pass and exit `2` is blocked. If a command or its request file is missing, record the row as not run and name what is missing.
 
-The script covers only the mechanical part of row 8: it finds known maintenance names. Row 8 also needs every other shipped file mapped to its source, the [archive closure checks](https://github.com/jscraik/skills-sdk/blob/main/gitbook/skills-sdk-sop-library/reference/validation-details.md#candidate-and-archive-closure-checks) run, and the shipped README read and recorded as describing the current version only, with no release history. Record row 8 as not run until all three are done, even when the script exits `0`. Once they are, record the README outcome: a README with release history is a row 8 fail, not a row left not run. If no README ships, record its absence; the README step then does not apply and does not fail the row, which resolves on its other two steps.
+The script covers only the mechanical part of row 8: it finds known maintenance names. Row 8 also needs every other shipped file mapped to its source, the [archive closure checks](https://github.com/jscraik/skills-sdk/blob/main/gitbook/skills-sdk-sop-library/reference/validation-details.md#candidate-and-archive-closure-checks) run, and the shipped README read and recorded as describing the current version only, with no release history. Record row 8 as not run until all three are done, even when the script exits `0`. Once they are, record the README outcome: a README with release history is a row 8 fail, not a row left not run. If no README ships, record its absence; the README step then does not apply and does not fail the row, which resolves on its other two steps. Row 11 also needs a reviewer to check that each stated size is roughly right and to record the outcome. The script cannot establish this, so row 11 has not passed until that review is recorded.
 
 ## Report the status
 

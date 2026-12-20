@@ -60,6 +60,21 @@ def test_validation_builds_portable_identity_and_deterministic_manifest(tmp_path
     SchemaRegistry().validate("package-receipt.v2", first.model_dump(mode="json"))
 
 
+def test_same_candidate_can_share_receipt_id_across_policy_outcomes(tmp_path: Path) -> None:
+    root = _write_skill(tmp_path / "fixture-skill")
+    policy = SkillValidationPolicy(required_files=("absent.md",))
+    built = build_skill_package(root, source_revision=REVISION, clock=_clock)
+    blocked = build_skill_package(root, source_revision=REVISION, policy=policy, clock=_clock)
+
+    assert built.status == "built"
+    assert built.manifest is not None and built.package_digest is not None
+    assert built.candidate is not None and blocked.candidate == built.candidate
+    assert blocked.receipt_id == built.receipt_id
+    assert blocked.status == "blocked"
+    assert blocked.blocker is not None and blocked.blocker.code == "required_file_missing"
+    assert blocked.manifest is None and blocked.package_digest is None
+
+
 def _skill_with_reference(path: Path) -> Path:
     root = _write_skill(path / "fixture-skill")
     (root / "README.md").write_text("# Fixture\n", encoding="utf-8")
@@ -94,6 +109,96 @@ def test_frontmatter_failures_are_typed(tmp_path: Path, frontmatter: str, expect
 
     assert result.status == "blocked"
     assert expected_code in {item.code for item in result.findings}
+
+
+def _write_limit_skill(tmp_path: Path, *, name: str, description: str) -> Path:
+    root = tmp_path / name
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        f'---\nname: {name}\ndescription: "{description}"\n---\n\n# Fixture\n', encoding="utf-8"
+    )
+    return root
+
+
+def test_portable_name_and_description_limits_accept_the_boundary(tmp_path: Path) -> None:
+    root = _write_limit_skill(tmp_path, name="a" * 64, description="x" * 1024)
+
+    result = validate_skill_package(root, source_revision=REVISION)
+
+    assert result.status == "pass"
+    assert result.findings == ()
+
+
+def test_name_over_the_portable_limit_is_blocked_and_repair_passes(tmp_path: Path) -> None:
+    too_long = _write_limit_skill(tmp_path, name="a" * 65, description="Valid.")
+    repaired = _write_limit_skill(tmp_path, name="a" * 64, description="Valid.")
+
+    blocked = validate_skill_package(too_long, source_revision=REVISION)
+    passed = validate_skill_package(repaired, source_revision=REVISION)
+
+    assert blocked.status == "blocked"
+    finding = next(item for item in blocked.findings if item.code == "name_too_long")
+    assert "65 characters" in finding.message and "limit is 64" in finding.message
+    assert "a" * 65 not in finding.message
+    assert passed.status == "pass"
+
+
+def test_description_over_the_portable_limit_is_blocked_and_repair_passes(tmp_path: Path) -> None:
+    too_long = _write_limit_skill(tmp_path, name="fixture-skill", description="x" * 1025)
+
+    blocked = validate_skill_package(too_long, source_revision=REVISION)
+    (too_long / "SKILL.md").write_text(
+        f'---\nname: fixture-skill\ndescription: "{"x" * 1024}"\n---\n\n# Fixture\n', encoding="utf-8"
+    )
+    passed = validate_skill_package(too_long, source_revision=REVISION)
+
+    assert blocked.status == "blocked"
+    finding = next(item for item in blocked.findings if item.code == "description_too_long")
+    assert "1025 characters" in finding.message and "limit is 1024" in finding.message
+    assert passed.status == "pass"
+
+
+def test_limits_count_characters_not_bytes(tmp_path: Path) -> None:
+    multibyte = _write_limit_skill(tmp_path, name="fixture-skill", description="é" * 1024)
+
+    assert validate_skill_package(multibyte, source_revision=REVISION).status == "pass"
+
+
+def test_description_limit_counts_the_parsed_value_including_trailing_whitespace(tmp_path: Path) -> None:
+    root = tmp_path / "fixture-skill"
+    root.mkdir()
+    block = "x" * 1024
+    (root / "SKILL.md").write_text(
+        f"---\nname: fixture-skill\ndescription: |\n  {block}\nlicense: MIT\n---\n\n# Fixture\n", encoding="utf-8"
+    )
+
+    result = validate_skill_package(root, source_revision=REVISION)
+
+    assert result.status == "blocked"
+    assert "description_too_long" in {item.code for item in result.findings}
+
+
+def test_limit_findings_do_not_mask_other_findings(tmp_path: Path) -> None:
+    root = _write_limit_skill(tmp_path, name="fixture-skill", description="x" * 1025)
+    (root / "SKILL.md").write_text(
+        f'---\nname: wrong-name\ndescription: "{"x" * 1025}"\n---\n\n# Fixture\n', encoding="utf-8"
+    )
+
+    result = validate_skill_package(root, source_revision=REVISION)
+
+    assert {item.code for item in result.findings} >= {"name_mismatch", "description_too_long"}
+
+
+def test_undeclared_name_does_not_report_the_directory_length(tmp_path: Path) -> None:
+    root = tmp_path / ("a" * 65)
+    root.mkdir()
+    (root / "SKILL.md").write_text("---\ndescription: Valid.\n---\n\n# Fixture\n", encoding="utf-8")
+
+    result = validate_skill_package(root, source_revision=REVISION)
+
+    codes = {item.code for item in result.findings}
+    assert "missing_name" in codes
+    assert "name_too_long" not in codes
 
 
 def test_unknown_frontmatter_identifiers_are_escaped_and_redacted(tmp_path: Path) -> None:

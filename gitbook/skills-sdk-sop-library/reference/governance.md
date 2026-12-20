@@ -28,6 +28,8 @@ Add or strengthen SOP guidance through maintainer adoption as described below, o
 
 The maintainer may also adopt a rule without an observed failure, when the aim is the best version of the plugins and skills rather than a repair. Record it in the changelog as adopted by the maintainer and untested, name the source that suggested it, and list it as unenforced where nothing checks it. A later observed failure can then confirm, tighten or remove it.
 
+The maintainer may also adopt a rule without an observed failure, when the aim is the best version of the plugins and skills rather than a repair. Record it in the changelog as adopted by the maintainer and untested, name the source that suggested it, and list it as unenforced where nothing checks it. A later observed failure can then confirm, tighten or remove it.
+
 Before adding the change, check the [out-of-scope record](out-of-scope.md). An idea already rejected there needs new evidence, not a new argument.
 
 ### Fix the failure at the strongest level <a href="#fix-the-failure-at-the-strongest-level" id="fix-the-failure-at-the-strongest-level"></a>

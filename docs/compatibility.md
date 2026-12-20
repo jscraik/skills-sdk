@@ -494,6 +494,20 @@ parent observation does not restart it. Child invocation and failed-metadata
 completion timestamps preserve timeout classification even when packets are
 already queued. Timely startup and short callbacks remain valid.
 
+## Skill invocation field
+
+Additive. `metadata.invocation` is read only by `prepare-invocation` and
+managed checklist row 10; `validate` and `build` do not interpret it, so every
+string metadata value accepted before stays valid. Validation now allows the
+frontmatter key `disable-model-invocation` and requires a boolean; a skill that
+carried it was previously blocked as `unknown_frontmatter`. No schema, receipt
+or JSON result changed. Row 10 finding codes `invocation_claude_disagrees`,
+`invocation_codex_disagrees`, `invocation_field_invalid` and
+`invocation_claude_invalid` are new; `invocation_settings_disagree` is retired.
+`invocation_settings_invalid` and `skill_frontmatter_invalid` already existed and
+keep their meaning.
+This is local file agreement, not proof of host behaviour.
+
 ## Local quality composition v2
 
 `local-check-request/v2` and `local-check/v2` are additive closed contracts;
@@ -1164,3 +1178,17 @@ dispatch, rejecting aliases through multiple wrappers or a bare delegate.
 Wrapper subclasses are rejected by calibration admission rather than invoking
 overridable ownership code before safety checks. Custom independent adapters
 continue through the existing guarded protocol.
+
+## Skill name and description limits
+
+Behaviour tightening, not an additive field. `validate_skill_package` (and the
+paths that call it, including `build`) now returns the blocker findings
+`name_too_long` when a skill `name` exceeds 64 characters and
+`description_too_long` when the parsed `description` exceeds 1,024 characters,
+the limits stated by the portable Agent Skills specification. A package that
+previously passed with a longer value is now blocked and must be shortened.
+Lengths count Python code points, and the description is counted as parsed, so a YAML block scalar's trailing newline counts, as in the reference `skills-ref` validator. Packages within both limits are unaffected.
+No schema, receipt field or status value changed, and the existing finding
+codes keep their meaning. Reserved words and XML-tag rules from Anthropic's
+skill-authoring guide are not part of the portable specification and are not
+checked. Removing the check restores the earlier, more permissive behaviour.

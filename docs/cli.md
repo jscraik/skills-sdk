@@ -23,24 +23,27 @@ after a local check.
 
 ## Command reference
 
-The CLI exposes these routes. Existing-copy maintenance is the only route
-below that permits a host/runtime write, and requires explicit `--apply`.
+The CLI exposes these routes. Existing-copy maintenance and
+`prepare-invocation` are the only routes below that permit a write to an
+existing file, and each requires explicit `--apply`.
 `normalize-plugin` is a separate create-only operation: it writes a new plugin
 candidate at the caller's destination and refuses to replace an existing path.
-Apart from those two documented write operations, the other routes are
-read-only. The routes do not by themselves implement the complete SDK create,
-update, external-intake, registry delivery, or host installation workflow:
+The other routes below are read-only. The complete workflow for creation,
+updates, external intake, registry delivery and host installation is still
+in development.
 
 ```text
-inventory   intake   check-local   check-quality   validate   build   review-content   eval   package   project   verify
-tessl prepare   tessl verify
-compare-copy   maintain-entrypoint   validate-plugin   normalize-plugin   check-plugin-presentation   check-plugin-quality
-check-developer-metadata
+inventory   intake   check-local   check-quality   validate   build
+review-content   eval   package   project   verify   tessl   advise-fm
+compare-copy   maintain-entrypoint   prepare-invocation
+validate-plugin   normalize-plugin   check-plugin-presentation
+check-plugin-quality   check-developer-metadata
 ```
 
 A missing command, including `skills-sdk tessl` without a subcommand, is a
 usage error: exit `2` with a diagnostic on stderr. Help requests still exit `0`.
-Named discovery-only routes use exit `3` with their explicit diagnostic.
+The discovery-only routes `inventory`, `package`, `project`, `tessl prepare`
+and `tessl verify` print a diagnostic and exit `3`.
 
 Standalone `validate` and `build` limit capture to 16 MiB per file, 64 MiB
 in total and 2,048 filesystem resources, including directories. When capture
@@ -124,6 +127,13 @@ command with the same package contents and revision to compare
 `package_digest`. Receipt timestamps can differ. If you omit the required
 package directory, the CLI returns exit 2 and a usage error on stderr before
 producing a receipt.
+
+Read `status` even when two builds return the same `receipt_id`. For
+example, adding `--require-file absent.md` to a successful build of the
+same candidate keeps the ID. If the file is missing, the build exits
+with code 2 and reports `blocker.code: required_file_missing`. Both
+`manifest` and `package_digest` are null. Keep the policy options with
+each result so you can tell which requirements the build checked.
 
 ### Whole-plugin quality composition
 
@@ -509,9 +519,9 @@ a valid `references/README.md` beside a `SKILL.md` without frontmatter still
 returns exit `2` with `invalid_frontmatter`. A pass does not establish semantic
 accuracy, review execution, publication or release clearance.
 
-The CLI is non-interactive. Except for the explicit destination creation of
-`normalize-plugin` and `maintain-entrypoint --apply`, the listed operations are
-non-mutating. For an invocation that reaches a service, exit `0` means intake
+The CLI is non-interactive. See the [command reference](#command-reference)
+for the operations that create or change files. For an invocation that reaches
+a service, exit `0` means intake
 normalized with an `admit` decision,
 validation passed, a receipt was built, or a scenario/scorer assessment
 passed. Exit `2` means a structured blocker, blocked receipt, or
@@ -769,6 +779,53 @@ The explicit `compare-copy` and `maintain-entrypoint` routes are documented in
 [Runtime copy integration](runtime-copy-integration.md). Comparison is read-only.
 Entrypoint maintenance requires `--apply` for a digest-bound change to an
 existing host file; it is not the reserved `project` package-installation route.
+
+## Invocation preparation
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fa06413e44b584ddc6698746f6a3ad148a0092fa5b883f25805d089941808afd -->
+
+A skill declares how it is invoked once, as `metadata.invocation` in `SKILL.md`:
+`implicit` (the default when the field is absent) or `explicit`. Metadata values
+are strings. `skills-sdk prepare-invocation SKILL_ROOT` reports the files it
+would change and exits `0`; with `--apply` it writes the Claude setting
+(`disable-model-invocation: true` in `SKILL.md` frontmatter, absent for
+`implicit`) and the Codex setting (`policy.allow_implicit_invocation` in
+`agents/openai.yaml`). Other policy fields and the rest of `SKILL.md` are kept;
+YAML comments in `agents/openai.yaml` are not. It never creates
+`agents/openai.yaml` for an implicit skill that has none.
+
+Every blocker exits `2` with a located code. These are the codes a caller can
+receive, each naming the file it concerns:
+
+- `invocation_field_invalid`: `metadata.invocation` is not `implicit` or
+  `explicit`, or `metadata` is not a mapping. An absent field is `implicit`.
+- `skill_frontmatter_invalid`: `SKILL.md` cannot be read or its frontmatter is
+  unreadable or not closed.
+- `skill_frontmatter_unsupported`: the frontmatter has a shape the edit cannot
+  make without changing another field.
+- `invocation_claude_invalid`: `disable-model-invocation` is not a boolean.
+- `invocation_settings_invalid`: `agents/openai.yaml` is unreadable, malformed,
+  has duplicate keys or YAML aliases, or its policy is not a mapping or its
+  setting not a boolean.
+- `invocation_path_unsafe`: a symbolic link or a wrong kind of file at a path it
+  would write. This and the codes above block before any write.
+- `invocation_source_changed`: `SKILL.md` or a file it would replace changed
+  after planning. No file is written when the change is seen before the first
+  write.
+- `invocation_write_failed`: a write failed before any file was replaced.
+- `invocation_write_partial`: a change was seen, or a write failed, after the
+  first file was replaced. The output lists the files already written.
+
+A very small window between the final check and the replacement remains,
+because the operating system offers no conditional replace. `validate`
+and `build` never call this command.
+Managed checklist row 10 (`scripts/check_managed_plugin.py`) compares each host
+setting with the field. Agreement of the files is not evidence that Claude or
+Codex honours them.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## PR-sweep verification
 

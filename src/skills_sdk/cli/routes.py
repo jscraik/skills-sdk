@@ -26,6 +26,11 @@ COMMAND_HELP: Final[dict[str, str]] = {
     "verify": "verify candidate-bound evidence",
 }
 
+_TESSL_DISCOVERY_HELP: Final[dict[str, str]] = {
+    "prepare": "prepare a candidate-bound Tessl payload",
+    "verify": "verify a prepared Tessl payload",
+}
+
 
 class RouteCapability(StrEnum):
     """What invoking a parsed route does."""
@@ -48,8 +53,7 @@ ROUTE_CAPABILITIES: Final[dict[str, RouteCapability]] = {
     "inventory": RouteCapability.DISCOVERY_ONLY,
     "package": RouteCapability.DISCOVERY_ONLY,
     "project": RouteCapability.DISCOVERY_ONLY,
-    "tessl:prepare": RouteCapability.DISCOVERY_ONLY,
-    "tessl:verify": RouteCapability.DISCOVERY_ONLY,
+    **{f"tessl:{name}": RouteCapability.DISCOVERY_ONLY for name in _TESSL_DISCOVERY_HELP},
     "intake": RouteCapability.IMPLEMENTED,
     "validate": RouteCapability.IMPLEMENTED,
     "build": RouteCapability.IMPLEMENTED,
@@ -78,6 +82,7 @@ ROUTE_CAPABILITIES: Final[dict[str, RouteCapability]] = {
     "eval:matched-local": RouteCapability.IMPLEMENTED,
     "eval:matched-regression": RouteCapability.IMPLEMENTED,
     "maintain-entrypoint": RouteCapability.WRITE_GATED,
+    "prepare-invocation": RouteCapability.WRITE_GATED,
 }
 
 DISCOVERY_ONLY_EXIT: Final[int] = 3
@@ -131,9 +136,6 @@ def _print_discovery_status(command: str, subcommand: str | None) -> None:
     )
 
 
-_ACTIVE_HELP = frozenset({"intake", "check-local", "validate", "build", "eval", "verify"})
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI parser in discovery order."""
     parser = _base_cli_parser()
@@ -165,11 +167,12 @@ def _add_service_commands(commands: argparse._SubParsersAction[argparse.Argument
     _add_content_review_parser(commands)
     _add_quality_parser(commands)
     add_plugin_parsers(commands)
-    for name, help_text in COMMAND_HELP.items():
-        if name not in _ACTIVE_HELP:
-            commands.add_parser(name, help=help_text, description=help_text)
+    for name in COMMAND_HELP:
+        if capability_for(name) is RouteCapability.DISCOVERY_ONLY:
+            _command_with_description(commands, name)
     _add_compare_copy(commands)
     _add_entrypoint_maintenance(commands)
+    _add_invocation_preparation(commands)
 
 
 def _add_compare_copy(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -194,6 +197,15 @@ def _add_entrypoint_maintenance(commands: argparse._SubParsersAction[argparse.Ar
     )
     command.add_argument("--apply", action="store_true", help="apply the separately authorized repair")
     _add_json(command)
+
+
+def _add_invocation_preparation(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "prepare-invocation",
+        help="write the Claude and Codex invocation settings a skill's metadata.invocation implies",
+    )
+    command.add_argument("skill_root", type=Path)
+    command.add_argument("--apply", action="store_true", help="write the settings; without it, only report them")
 
 
 def _command_with_description(
@@ -314,10 +326,7 @@ def _add_tessl_commands(commands: argparse._SubParsersAction[argparse.ArgumentPa
     summary = "prepare or verify a Tessl candidate without publishing"
     tessl = commands.add_parser("tessl", help=summary, description=summary)
     subcommands = tessl.add_subparsers(dest="tessl_command", title="tessl commands", required=True)
-    for name, description in (
-        ("prepare", "prepare a candidate-bound Tessl payload"),
-        ("verify", "verify a prepared Tessl payload"),
-    ):
+    for name, description in _TESSL_DISCOVERY_HELP.items():
         subcommands.add_parser(name, help=description, description=description)
 
 
