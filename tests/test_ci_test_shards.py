@@ -280,6 +280,13 @@ def _timing_fixture(root: Path) -> dict[str, str]:
     return {**environment, "PATH": f"{root}{os.pathsep}{environment['PATH']}"}
 
 
+def test_a_missing_shard_record_names_the_rerun_cause(tmp_path: Path) -> None:
+    _evidence(tmp_path)
+    (tmp_path / "shard-1.json").unlink()
+    with pytest.raises(ValueError, match=r"shard 1 left no record.*start a new pipeline"):
+        verify(tmp_path, "candidate")
+
+
 def test_timing_selection_requires_agreement_and_fresh_success(tmp_path: Path) -> None:
     environment = _timing_fixture(tmp_path)
     for index in range(2):
@@ -290,7 +297,7 @@ def test_timing_selection_requires_agreement_and_fresh_success(tmp_path: Path) -
     path = output / "shard-1.json"
     receipt = json.loads(path.read_text())
     path.write_text(json.dumps({**receipt, "first_files": ["test_fixture.py"]}))
-    with pytest.raises(ValueError, match="disagree"):
+    with pytest.raises(ValueError, match=r"disagree.*start a new pipeline"):
         verify(output, receipt["revision"])
     (tmp_path / "circleci").write_text("#!/bin/sh\nexit 3\n")
     assert _run_shard_command(tmp_path, environment, "run", "--timings", "--index", "1").returncode
