@@ -250,6 +250,15 @@ def _report(findings: list[Finding], as_json: bool) -> None:
         print(f"row {finding.row}: {finding.code}: {finding.path}")
 
 
+def _verdict(findings: list[Finding], description: str) -> str:
+    """Name the rows checked, so a run from an older checkout that skips some rows is not read as a pass."""
+    rows = description.removeprefix("Check managed plugin checklist rows ").rstrip(".")
+    if any(finding.code == "manifest_unreadable" for finding in findings):
+        rows = rows.removeprefix("2, ")
+    status = "blocked" if findings else "pass"
+    return f"check-managed-plugin: {status} (checked rows {rows}; this script does not validate any other row)"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check managed plugin checklist rows 2, 8, 9, 10 and 11.")
     parser.add_argument("plugin_root", type=Path)
@@ -257,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     findings = check(arguments.plugin_root)
     _report(findings, arguments.json)
-    print(f"check-managed-plugin: {'blocked' if findings else 'pass'}", file=sys.stderr)
+    print(_verdict(findings, parser.description or ""), file=sys.stderr)
     return 2 if findings else 0
 
 
