@@ -11,6 +11,12 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Block a skill `name` over 64 characters and a `description` over 1,024
+  characters in `validate` and `build`, as `name_too_long` and
+  `description_too_long`, matching the portable Agent Skills specification. A
+  package that passed with a longer value is now blocked and must be shortened.
+  No schema, receipt field or status value changed.
+
 - Declare a skill's invocation route once with `metadata.invocation`
   (`implicit` by default, or `explicit`). The new `prepare-invocation` route
   writes the matching Claude `disable-model-invocation` frontmatter key and
@@ -53,6 +59,9 @@ breaking contract change cannot remain compatible.
   [#200](https://github.com/jscraik/skills-sdk/pull/200)
 
 ### For maintainers
+
+- Register reserved CLI commands from their capability and help metadata.
+  Check the documented command inventory against the parser.
 
 - Trial dynamic test batches on two CircleCI nodes with full revision checks.
 

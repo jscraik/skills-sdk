@@ -28,20 +28,22 @@ The CLI exposes these routes. Existing-copy maintenance and
 existing file, and each requires explicit `--apply`.
 `normalize-plugin` is a separate create-only operation: it writes a new plugin
 candidate at the caller's destination and refuses to replace an existing path.
-Apart from those two documented write operations, the other routes are
-read-only. The routes do not by themselves implement the complete SDK create,
-update, external-intake, registry delivery, or host installation workflow:
+The other routes below are read-only. The complete workflow for creation,
+updates, external intake, registry delivery and host installation is still
+in development.
 
 ```text
-inventory   intake   check-local   check-quality   validate   build   review-content   eval   package   project   verify
-tessl prepare   tessl verify
-compare-copy   maintain-entrypoint   prepare-invocation   validate-plugin   normalize-plugin   check-plugin-presentation   check-plugin-quality
-check-developer-metadata
+inventory   intake   check-local   check-quality   validate   build
+review-content   eval   package   project   verify   tessl   advise-fm
+compare-copy   maintain-entrypoint   prepare-invocation
+validate-plugin   normalize-plugin   check-plugin-presentation
+check-plugin-quality   check-developer-metadata
 ```
 
 A missing command, including `skills-sdk tessl` without a subcommand, is a
 usage error: exit `2` with a diagnostic on stderr. Help requests still exit `0`.
-Named discovery-only routes use exit `3` with their explicit diagnostic.
+The discovery-only routes `inventory`, `package`, `project`, `tessl prepare`
+and `tessl verify` print a diagnostic and exit `3`.
 
 Standalone `validate` and `build` limit capture to 16 MiB per file, 64 MiB
 in total and 2,048 filesystem resources, including directories. When capture
@@ -517,9 +519,9 @@ a valid `references/README.md` beside a `SKILL.md` without frontmatter still
 returns exit `2` with `invalid_frontmatter`. A pass does not establish semantic
 accuracy, review execution, publication or release clearance.
 
-The CLI is non-interactive. Except for the explicit destination creation of
-`normalize-plugin` and `maintain-entrypoint --apply`, the listed operations are
-non-mutating. For an invocation that reaches a service, exit `0` means intake
+The CLI is non-interactive. See the [command reference](#command-reference)
+for the operations that create or change files. For an invocation that reaches
+a service, exit `0` means intake
 normalized with an `admit` decision,
 validation passed, a receipt was built, or a scenario/scorer assessment
 passed. Exit `2` means a structured blocker, blocked receipt, or
