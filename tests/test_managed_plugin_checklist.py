@@ -268,7 +268,11 @@ def test_unreadable_manifest_is_a_located_finding(tmp_path: Path, capsys: pytest
     root = _licensed_copy(tmp_path)
     (root / "plugin.json").write_text("[]", encoding="utf-8")
     assert check_managed_plugin.main([str(root), "--json"]) == 2
-    assert json.loads(capsys.readouterr().out) == [{"row": 1, "code": "manifest_unreadable", "path": "plugin.json"}]
+    report = capsys.readouterr()
+    assert json.loads(report.out) == [{"row": 1, "code": "manifest_unreadable", "path": "plugin.json"}]
+    assert report.err.strip() == (
+        "check-managed-plugin: blocked (checked rows 8, 9, 10 and 11; this script does not validate any other row)"
+    )
 
 
 def test_active_fallback_manifest_is_not_a_duplicate(tmp_path: Path) -> None:

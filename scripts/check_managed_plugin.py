@@ -253,6 +253,8 @@ def _report(findings: list[Finding], as_json: bool) -> None:
 def _verdict(findings: list[Finding], description: str) -> str:
     """Name the rows checked, so a run from an older checkout that skips some rows is not read as a pass."""
     rows = description.removeprefix("Check managed plugin checklist rows ").rstrip(".")
+    if any(finding.code == "manifest_unreadable" for finding in findings):
+        rows = rows.removeprefix("2, ")
     status = "blocked" if findings else "pass"
     return f"check-managed-plugin: {status} (checked rows {rows}; this script does not validate any other row)"
 
