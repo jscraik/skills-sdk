@@ -133,6 +133,55 @@ def test_gitbook_rejects_a_partial_copy_of_the_main_controls(tmp_path: Path) -> 
     _assert_rejected_checkout(fixture)
 
 
+# The head matches main, but the merge keeps a control from the base that main does not have.
+def test_gitbook_rejects_a_merge_that_keeps_a_base_control_differing_from_main(tmp_path: Path) -> None:
+    fixture = _merge_keeping_a_base_only_control(tmp_path)
+    result = _run_circleci_contract(fixture)
+    assert "GitBook validation controls must match accepted main" in result.stderr
+    _assert_rejected_checkout(fixture)
+
+
+def _commit_file(root: Path, relative: str, text: str) -> str:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    _git(root, "add", relative)
+    _git(root, "-c", "commit.gpgsign=false", "commit", "-m", f"fixture {relative}")
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _merge_keeping_a_base_only_control(tmp_path: Path) -> _CircleCIFixture:
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _repository(root)
+    ancestor = _trusted_base(root)
+    main = _commit_file(root, "scripts/circleci_pr_contract.sh", "# Control A on main\n")
+    _git(root, "checkout", "-b", "fixture-head", ancestor)
+    _commit_file(root, "scripts/circleci_pr_contract.sh", "# Control A on main\n")
+    head = _commit_file(root, "gitbook/skills-sdk-sop-library/fixture.md", "# Fixture change\n")
+    _git(root, "checkout", "-b", "fixture-base", ancestor)
+    _commit_file(root, "scripts/circleci_pr_contract.sh", "# Control A on main\n")
+    base = _commit_file(root, "AGENTS.md", "# Control B that main does not have\n")
+    return _publish_fixture(tmp_path, root, (base, head, main))
+
+
+def _publish_fixture(tmp_path: Path, root: Path, revisions: tuple[str, str, str]) -> _CircleCIFixture:
+    base, head, main = revisions
+    _git(root, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", head)
+    merge = _git(root, "rev-parse", "HEAD")
+    for ref, sha in ((_MERGE_REF, merge), ("refs/heads/gitbook-sync", base), (_MAIN_REF, main)):
+        _git(root, "update-ref", ref, sha)
+    _git(root, "checkout", "--detach", head)
+    _git(root, "remote", "add", "origin", str(root))
+    _write_mock_commands(tmp_path / "bin")
+    fixture = _CircleCIFixture(_Checkout(root, base, head, merge), _circleci_environment(tmp_path, head))
+    _configure_gitbook_metadata(fixture, base)
+    metadata = fixture.main_metadata.with_name("sync-main.json")
+    _write_main_metadata(metadata, main)
+    fixture.environment["CI_SYNC_MAIN_METADATA"] = str(metadata)
+    return fixture
+
+
 def _configure_sync_main(fixture: _CircleCIFixture, matches_main: bool) -> None:
     checkout = fixture.checkout
     root = checkout.root

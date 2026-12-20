@@ -93,12 +93,22 @@ else
     for control in "${sync_controls[@]}"; do
       outside_scope+=(":(top,exclude,literal)$control")
     done
+    # A PR that changes any control must leave the whole set matching main on both revisions,
+    # even when its test merge only keeps a control from the base.
+    controls_changed=false
+    if ! git diff --no-renames --quiet "$BASE_SHA" "$HEAD_SHA" -- "${sync_controls[@]}"; then
+      controls_changed=true
+    fi
     for revision in "$HEAD_SHA" "$merge_sha"; do
+      differs=false
       if ! git diff --no-renames --quiet "$BASE_SHA" "$revision" -- . "$sop_markdown"; then
+        differs=true
         if ! git diff --no-renames --quiet "$BASE_SHA" "$revision" -- "${outside_scope[@]}"; then
           echo "GitBook SOP publication changes paths outside its Markdown scope" >&2
           exit 1
         fi
+      fi
+      if [[ "$differs" == true || "$controls_changed" == true ]]; then
         if [[ -z "${sync_main:-}" ]]; then
           ref_metadata main > "$metadata/sync-main.json"
           sync_main="$(ref_sha "$metadata/sync-main.json" main)"
