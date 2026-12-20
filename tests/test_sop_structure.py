@@ -145,6 +145,13 @@ def test_authoring_skill_findings_match_sop_03(sop_heading: str, skill_heading: 
     assert _list_items(skill, skill_heading) == _list_items(sop, sop_heading)
 
 
+def test_authoring_skill_keeps_row_11_open_until_the_size_review_is_recorded() -> None:
+    """SOP-03 row 11 needs a recorded review of stated sizes, which the script cannot establish."""
+    skill = " ".join((AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "each stated size is roughly right" in skill
+    assert "row 11 has not passed until that review is recorded" in skill
+
+
 def test_authoring_skill_names_every_checklist_row() -> None:
     sop = (LIBRARY / "author" / "check-package.md").read_text(encoding="utf-8")
     skill = (AUTHORING_SKILL / "SKILL.md").read_text(encoding="utf-8")
