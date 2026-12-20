@@ -28,7 +28,15 @@ def _run(work: Path, expected: int) -> dict[str, Any]:
     return report
 
 
+def _check_admission_imports() -> None:
+    from skills_sdk.host.managed_admission import admit_managed_plugin
+    from skills_sdk.host.skillspector import SkillSpector
+
+    assert callable(admit_managed_plugin) and callable(SkillSpector)
+
+
 def main() -> None:
+    _check_admission_imports()
     with TemporaryDirectory() as directory:
         work = Path(directory).resolve()
         root = shutil.copytree(SOURCE, work / "candidate")
