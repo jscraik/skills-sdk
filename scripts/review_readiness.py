@@ -249,6 +249,7 @@ def _clean_comment(review: Row, pr: Candidate) -> bool:
 def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str, findings: list[str]) -> None:
     if review["state"] == "CHANGES_REQUESTED":
         blockers.add(login)
+        findings.append(_comment_time(review))
     elif review["state"] == "APPROVED" and review["commit_id"] == pr.head:
         blockers.discard(login)
     elif _provider_comment(review, pr, login):

@@ -140,7 +140,9 @@ def test_empty_check_association_only_for_bound_fork(evidence: gate.Row) -> None
 
 def test_review_arriving_during_evaluation(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
     def changed(pr: gate.Candidate) -> bool:
-        evidence["pulls"].append({"state": "CHANGES_REQUESTED", "user": {"login": "alice"}})
+        evidence["pulls"].append(
+            {"state": "CHANGES_REQUESTED", "user": {"login": "alice"}, "submitted_at": "2026-01-01T00:00:00Z"}
+        )
         return True
 
     monkeypatch.setattr(gate, "_current", changed)
@@ -269,16 +271,31 @@ def test_inventory_drift_invalidates_status(monkeypatch: pytest.MonkeyPatch) -> 
     assert publish.call_args.args[1] == "error"
 
 
-@pytest.mark.parametrize("source,state", [("alice", "CHANGES_REQUESTED"), (gate.RABBIT, "CHANGES_REQUESTED")])
-def test_superseded_review(evidence: gate.Row, source: str, state: str) -> None:
-    original = {"state": state, "user": {"login": source}, "commit_id": HEAD}
-    approval = dict(original, state="APPROVED")
+@pytest.mark.parametrize("source", ["alice", gate.RABBIT])
+def test_superseded_review(evidence: gate.Row, source: str) -> None:
+    original = {
+        "state": "CHANGES_REQUESTED",
+        "user": {"login": source},
+        "commit_id": HEAD,
+        "submitted_at": "2026-01-02T00:00:00Z",
+    }
+    approval = dict(original, state="APPROVED", submitted_at="2026-01-03T00:00:00Z")
     evidence["pulls"] = [original, dict(approval, user={"login": "bob"})]
     assert gate.reason(PR)
     evidence["pulls"].append(approval)
-    assert not gate.reason(PR)
+    _assert_freshness_required(evidence)
     evidence["pulls"].append(original)
     assert gate.reason(PR)
+
+
+def _assert_freshness_required(evidence: gate.Row) -> None:
+    evidence["issues"][0]["updated_at"] = "2026-01-01T00:00:00Z"
+    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
+    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
+    evidence["commits"][0]["started_at"] = "2026-01-04T00:00:00Z"
+    assert gate.reason(PR) == "Waiting for clean Codex code review"
+    evidence["issues"][0]["updated_at"] = "2026-01-04T00:00:00Z"
+    assert not gate.reason(PR)
 
 
 def test_late_finding_needs_fresh_evidence(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -316,10 +333,4 @@ def test_approval_keeps_comment_freshness(evidence: gate.Row, login: str, reques
     if requested:
         evidence["pulls"].append(dict(review, state="CHANGES_REQUESTED"))
     evidence["pulls"].extend([review, dict(review, state="APPROVED", submitted_at="2026-01-03T00:00:00Z")])
-    evidence["issues"][0]["updated_at"] = "2026-01-01T00:00:00Z"
-    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
-    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
-    evidence["commits"][0]["started_at"] = "2026-01-04T00:00:00Z"
-    assert gate.reason(PR) == "Waiting for clean Codex code review"
-    evidence["issues"][0]["updated_at"] = "2026-01-04T00:00:00Z"
-    assert not gate.reason(PR)
+    _assert_freshness_required(evidence)
