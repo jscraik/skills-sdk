@@ -163,7 +163,9 @@ again. Stop if the command fails or the status names another PR or base.
   leaves the time of the latest finding intact for both freshness checks.
 * An empty formal review or explicit clean verdict adds no finding time.
   Both reports and all thread checks are still required. Treat unknown
-  provider text as a finding. After a finding or thread reply, resolve it
+  provider text as a finding. Edits to findings and earlier thread comments
+  count toward the latest finding time. Incomplete history blocks clearance.
+  After a finding or thread reply, resolve it
   and request fresh reviews from both providers. Check that CodeRabbit
   started and Codex completed its code review after the latest comment.
   Use the Code Review row for this head. Ignore summary edit times and

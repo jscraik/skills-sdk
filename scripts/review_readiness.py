@@ -21,7 +21,10 @@ THREADS = """query($number:Int!, $cursor:String) {
     pullRequest(number:$number) {
       headRefOid baseRefOid isDraft state reviewDecision
       reviewThreads(first:100, after:$cursor) {
-        nodes { isResolved comments(last:1) { nodes { createdAt } } }
+        nodes { isResolved comments(first:100) {
+          nodes { createdAt lastEditedAt }
+          pageInfo { hasNextPage }
+        } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -107,8 +110,26 @@ def _clear(pr: Candidate, row: Row) -> bool:
     return _matches(pr, row) and all(t["isResolved"] is True for t in row["reviewThreads"]["nodes"])
 
 
+def _changed(row: Row, original: str) -> str:
+    timestamp = row[original]
+    edited = row["lastEditedAt"]
+    if not _fresh(timestamp, ""):
+        raise ValueError("invalid finding timestamp")
+    if edited is None:
+        return str(timestamp)
+    if not _fresh(edited, ""):
+        raise ValueError("invalid edit timestamp")
+    return str(max(timestamp, edited))
+
+
 def _timestamps(threads: Row) -> list[str]:
-    return [t["comments"]["nodes"][0]["createdAt"] for t in threads["nodes"]]
+    times: list[str] = []
+    for thread in threads["nodes"]:
+        comments = thread["comments"]
+        if not comments["nodes"] or comments["pageInfo"]["hasNextPage"] is not False:
+            raise ValueError("incomplete comment history")
+        times.extend(_changed(c, "createdAt") for c in comments["nodes"])
+    return times
 
 
 def _threads_clear(pr: Candidate, findings: list[str]) -> bool:
@@ -295,10 +316,14 @@ def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str, findi
 
 
 def _comment_time(review: Row) -> str:
-    submitted = review["submitted_at"]
-    if not _fresh(submitted, ""):
-        raise ValueError("invalid review timestamp")
-    return str(submitted)
+    query = """query($id:ID!) { node(id:$id) { ... on PullRequestReview {
+      submittedAt lastEditedAt body
+    } } }"""
+    result = _api("graphql", "-f", f"query={query}", "-f", f"id={review['node_id']}")
+    node = result["data"]["node"]
+    if result.get("errors") or node["body"] != review["body"] or node["submittedAt"] != review["submitted_at"]:
+        raise ValueError("review changed during evaluation")
+    return _changed(node, "submittedAt")
 
 
 def _dismissed_reviews(pr: Candidate) -> list[Row]:
@@ -387,7 +412,7 @@ def _decision(pr: Candidate) -> tuple[str, str]:
     message = reason(pr)
     if message:
         return _blocked_state(message), message
-    if not _current(pr) or reason(pr):
+    if not _current(pr) or reason(pr) or not _current(pr):
         return "failure", "Candidate changed during evaluation"
     return "success", "Both reviews passed"
 

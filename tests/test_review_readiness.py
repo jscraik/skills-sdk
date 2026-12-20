@@ -82,6 +82,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> gate.Row:
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: _threads())
     monkeypatch.setattr(gate, "_current", lambda pr: True)
     monkeypatch.setattr(gate, "_editor_matches", lambda comment, identity: True)
+    monkeypatch.setattr(gate, "_comment_time", lambda review: review["submitted_at"])
     return data
 
 
@@ -329,8 +330,9 @@ def _assert_freshness_required(evidence: gate.Row) -> None:
 
 def test_late_finding_needs_fresh_evidence(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
     row = _threads()
-    comment = {"createdAt": "2026-01-02T00:00:00Z"}
-    row["reviewThreads"]["nodes"] = [{"isResolved": True, "comments": {"nodes": [comment]}}]
+    comment: gate.Row = {"createdAt": "2026-01-02T00:00:00Z", "lastEditedAt": None}
+    comments = {"nodes": [comment], "pageInfo": {"hasNextPage": False}}
+    row["reviewThreads"]["nodes"] = [{"isResolved": True, "comments": comments}]
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: row)
     evidence["issues"][0] = _completed(comment["createdAt"])
     evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
@@ -384,3 +386,29 @@ def test_dismissal_preserves_change_request(evidence: gate.Row) -> None:
     assert gate.reason(PR) == "Review needs reconciliation"
     event["review_id"] = 8
     assert not gate._evaluate(PR, False)
+
+
+def test_earlier_comment_edit_sets_cutoff() -> None:
+    first = {"createdAt": "2026-01-01T00:00:00Z", "lastEditedAt": "2026-01-04T00:00:00Z"}
+    second = {"createdAt": "2026-01-02T00:00:00Z", "lastEditedAt": None}
+    comments: gate.Row = {"nodes": [first, second], "pageInfo": {"hasNextPage": False}}
+    threads = {"nodes": [{"comments": comments}]}
+    assert max(gate._timestamps(threads)) == first["lastEditedAt"]
+    comments["pageInfo"]["hasNextPage"] = True
+    with pytest.raises(ValueError):
+        gate._timestamps(threads)
+
+
+def test_review_edit_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = {"body": "finding", "submittedAt": "2026-01-01T00:00:00Z", "lastEditedAt": "2026-01-04T00:00:00Z"}
+    monkeypatch.setattr(gate, "_api", Mock(return_value={"data": {"node": node}}))
+    review = {"node_id": "review", "submitted_at": node["submittedAt"], "body": "finding"}
+    assert gate._comment_time(review) == node["lastEditedAt"]
+    node["body"] = "changed"
+    with pytest.raises(ValueError):
+        gate._comment_time(review)
+
+
+def test_duplicate_head_during_final_pass(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "_current", Mock(side_effect=[True, False]))
+    assert gate._decision(PR) == ("failure", "Candidate changed during evaluation")
