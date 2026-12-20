@@ -23,7 +23,9 @@ jobs:
     if: >-
       github.repository == 'jscraik/skills-sdk' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
+      (github.event_name != 'issue_comment' ||
+        (github.event.issue.pull_request &&
+         (github.event.comment.user.id == 199175422 || github.event.comment.user.id == 136622811))) &&
       (github.event_name != 'check_run' || github.event.check_run.app.id == 347564)
     runs-on: ubuntu-latest
     timeout-minutes: 3

@@ -123,6 +123,24 @@ def test_review_signal_only_wakes_trusted_publisher() -> None:
     assert signal["jobs"]["signal"]["steps"] == [{"run": 'echo "Review activity received"'}]
     assert publisher["on"]["workflow_run"] == {"workflows": [signal["name"]], "types": ["requested"]}
     assert "github.ref == 'refs/heads/main'" in publisher["jobs"]["inventory"]["if"]
+    condition = publisher["jobs"]["inventory"]["if"]
+    for identity in (199175422, 136622811):
+        assert f"github.event.comment.user.id == {identity}" in condition
+
+
+@pytest.mark.parametrize(
+    "login,body",
+    [
+        (gate.CODEX, "<!-- codex-review-receipt:v1 -->\nHere are some automated review suggestions"),
+        (gate.RABBIT, "<!-- coderabbit-ai-generated:v1 -->\nPre-merge checks: Governance Parity warning"),
+    ],
+)
+def test_provider_wrapper_does_not_clear_findings(evidence: gate.Row, login: str, body: str) -> None:
+    review = {"user": {"login": login}, "commit_id": HEAD, "state": "COMMENTED", "body": body}
+    review["submitted_at"] = "2026-01-02T00:00:00Z"
+    evidence["pulls"] = [review]
+    evidence["commits"][0]["started_at"] = "2026-01-01T00:00:00Z"
+    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
 
 
 def test_empty_check_association_only_for_bound_fork(evidence: gate.Row) -> None:
