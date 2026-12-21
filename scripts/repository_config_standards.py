@@ -150,6 +150,15 @@ CIRCLECI_CONTRACT_FRAGMENTS = (
     "+refs/heads/$BASE_BRANCH:refs/ci/final-base",
     ".[0].base.ref == $branch",
     "main|gitbook-sync) ;;",
+    'verify_stack "$metadata/pr.json" initial',
+    'verify_stack "$metadata/final.json" final',
+    'cmp "$metadata/initial-chain.json" "$metadata/final-chain.json"',
+    'git merge-base --is-ancestor "$previous" "$layer"',
+    'git fetch --no-tags origin "+refs/pull/$number/merge:$ref"',
+    '[[ "$(git show -s --format=%P "$ref")" == "$prior $tip" ]]',
+    '[[ "$merge_base" == "$prior" ]]',
+    'git show "$trusted_main:.github/scripts/validate_pr_template_body.py"',
+    'git show "$trusted_main:.github/PULL_REQUEST_TEMPLATE.md"',
     'git diff --no-renames --quiet "$sync_main" "$revision" -- "${sync_controls[@]}"',
 )
 
@@ -175,10 +184,12 @@ def _circleci_contract_findings(config: dict[str, Any], enforced: bool) -> Itera
 
 
 def _circleci_contract_bound(root: Path) -> bool:
+    """Check source wiring. The stack integration tests establish execution."""
     path = root / "scripts/circleci_pr_contract.sh"
     if not path.is_file():
         return False
-    contract = path.read_text(encoding="utf-8")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    contract = "".join(line for line in lines if not line.lstrip().startswith("#"))
     return all(fragment in contract for fragment in CIRCLECI_CONTRACT_FRAGMENTS)
 
 

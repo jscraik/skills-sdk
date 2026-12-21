@@ -6,11 +6,15 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Validate managed plugin CLI reports against their packaged version 1 schema.
 - Require fresh OSV lockfile evidence in CircleCI alongside pip-audit.
 - Check all SDK source, scripts and tests with mypy alongside ty.
 
 ### For SDK callers
 
+- Run `skills-sdk check-managed-plugin` to check a plugin and its skills
+  together and optionally compare a delivered copy. Staging still requires
+  the remaining checks and independent reviews.
 - Block a skill `name` over 64 characters and a `description` over 1,024
   characters in `validate` and `build`, as `name_too_long` and
   `description_too_long`, matching the portable Agent Skills specification. A

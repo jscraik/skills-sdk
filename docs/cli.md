@@ -11,6 +11,7 @@ choose a command and find its inputs and expected results.
 | Check a standalone skill or build its receipt | [`validate` and `build` commands](#existing-local-routes) |
 | Understand a validation error or choose a source revision | [Exit codes](#distinguishing-usage-errors-from-typed-blockers) and [revision metadata](#revision-metadata-and-captured-content) |
 | Inspect a plugin or compare it with saved validation evidence | [`validate-plugin`](#portable-plugin-inspection) |
+| Check a managed plugin and its skills together | [`check-managed-plugin`](#check-managed-plugin) |
 | Check a managed skill or plugin against a developer profile | [`check-developer-metadata`](#check-developer-metadata) |
 | Prepare a standalone skill as a new plugin | [`normalize-plugin`](#explicit-standalone-skill-plugin-preparation) |
 | Check quality with supplied evidence | [Local quality](#explicit-local-quality-workflow) or [whole-plugin quality](#whole-plugin-quality-composition) |
@@ -37,7 +38,7 @@ inventory   intake   check-local   check-quality   validate   build
 review-content   eval   package   project   verify   tessl   advise-fm
 compare-copy   maintain-entrypoint   prepare-invocation
 validate-plugin   normalize-plugin   check-plugin-presentation
-check-plugin-quality   check-developer-metadata
+check-plugin-quality   check-developer-metadata   check-managed-plugin
 ```
 
 A missing command, including `skills-sdk tessl` without a subcommand, is a
@@ -193,6 +194,38 @@ independent rights/visual review, installation or display clearance. Existing
 `validate-plugin` and standalone commands retain their meanings.
 
 See the [stale approval and renewal example](#worked-example-matching-request-stale-approval-and-renewal).
+
+### Check managed plugin
+
+Use the installed command when the plugin and every child skill share one
+approved developer profile and category. Supply the full lowercase source
+revision for the candidate. The command records the revision you supply.
+It does not verify the source history.
+
+```bash
+skills-sdk check-managed-plugin ./my-plugin --source-revision "$SOURCE_REVISION" \
+  --author "Example Publisher" --email "team@example.com" \
+  --url "https://example.com" --category "Developer Tools" --json --robot
+```
+
+The command prints one JSON report by default. Exit 0 means the mechanical
+checks passed. Exit 2 means a blocked check or a usage error. Require a
+complete report validated against `managed-plugin-report.v1` before crediting
+any check. Compare the candidate and mode digest with the expected source.
+The command checks a temporary
+snapshot and rejects source drift. It never executes the candidate.
+
+Read `mechanical` for rows 1–4 and 8–11 of the
+[managed checklist](../gitbook/skills-sdk-sop-library/author/check-package.md#managed-plugin-checklist).
+Missing rows remain unassessed. Use `reference_words` to review the stated
+sizes. For different categories use the individual metadata checks below.
+The `outstanding` items still need evidence, including icon approval, quality,
+disclosure, archive closure, rights and reading notes. The report always
+leaves `staging_ready` false.
+
+Add `--delivered-root ./copy` to compare files and permissions in a supplied
+directory. Missing, unexpected or changed files block the report. A match
+does not establish installation, discovery or activation.
 
 ### Check developer metadata
 

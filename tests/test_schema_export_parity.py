@@ -31,7 +31,7 @@ STANDALONE = {
     "codex-native-judge-parameters.v1",
 }
 STRUCTURAL = {"package-inventory.v1", "package-inventory-set.v1"} | (MANUAL - {"pr-sweep-validation.v1"})
-MODULE_ONLY = {"local-check.v1", "plugin-build.v1", "plugin-hardening.v1"}
+MODULE_ONLY = {"local-check.v1", "managed-plugin-report.v1", "plugin-build.v1", "plugin-hardening.v1"}
 
 
 def test_schema_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
