@@ -18,6 +18,7 @@ breaking contract change cannot remain compatible.
 - Route complete SkillSpector reports with findings to independent review.
 - Restore managed admission worker capacity when a process forks.
 - Detect directory permission changes in delivered managed plugin copies.
+- Pass remaining I/O deadlines to managed approval and permission verifiers.
 
 - Run `skills-sdk check-managed-plugin` to check a plugin and its skills
   together and optionally compare a delivered copy. Staging still requires

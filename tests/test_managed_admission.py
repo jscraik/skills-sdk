@@ -60,11 +60,13 @@ class _Authority(_BudgetVerifier):
     missing: set[str] = field(default_factory=set)
     reviews: list[Review] = field(default_factory=list)
 
-    def verified(self, review: Review) -> frozenset[str]:
+    def verified(self, review: Review, *, timeout_seconds: float) -> frozenset[str]:
+        assert 0 < timeout_seconds <= 30
         self.reviews.append(review)
         return frozenset(review.obligations) - self.missing
 
-    def permissions(self, proof: PluginPackageValidation) -> frozenset[str]:
+    def permissions(self, proof: PluginPackageValidation, *, timeout_seconds: float) -> frozenset[str]:
+        assert 0 < timeout_seconds <= 30
         assert proof.candidate
         if proof.candidate.source_revision == "c" * 40:
             return frozenset()
@@ -152,7 +154,8 @@ def test_approval_cannot_survive_late_mode_change(tmp_path: Path, monkeypatch: p
     verifier = _Authority()
     policy = _fixture_policy(monkeypatch, verifier)
 
-    def approve(review: Review) -> frozenset[str]:
+    def approve(review: Review, *, timeout_seconds: float) -> frozenset[str]:
+        assert 0 < timeout_seconds <= 30
         if review.scans:
             manifest = request.root / "plugin.json"
             manifest.chmod(manifest.stat().st_mode ^ 0o100)
@@ -179,14 +182,33 @@ def test_abandoned_callbacks_keep_capacity_until_exit() -> None:
 
 
 async def _exercise_capacity(block: Callable[[int, Event], bool], started: list[Event]) -> None:
-    first = asyncio.create_task(service._bounded(lambda stop: block(0, stop), 2))
+    first = asyncio.create_task(service._bounded(lambda budget: block(0, budget.stop), 2))
     assert await asyncio.to_thread(started[0].wait, 1)
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first
-    second = asyncio.create_task(service._bounded(lambda stop: block(1, stop), 2))
+    second = asyncio.create_task(service._bounded(lambda budget: block(1, budget.stop), 2))
     assert await asyncio.to_thread(started[1].wait, 1)
     with pytest.raises(TimeoutError):
         await second
     with pytest.raises(ValueError, match="capacity"):
         await service._bounded(lambda _: True, 1)
+
+
+def test_verification_uses_remaining_stage_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "monotonic", iter([10.0, 10.5, 10.75]).__next__)
+    assert service._verify(float, service._Budget(11.0), 5.0) == 0.5
+
+
+def test_verification_discards_late_approval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "monotonic", iter([10.0, 10.0, 11.0]).__next__)
+    with pytest.raises(TimeoutError, match="verification deadline expired"):
+        service._verify(lambda _: frozenset({"approval"}), service._Budget(60.0), 1.0)
+
+
+def test_abandoned_stage_starts_no_verifier_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "monotonic", lambda: 10.0)
+    budget = service._Budget(30.0)
+    budget.stop.set()
+    with pytest.raises(TimeoutError, match="verification deadline expired"):
+        service._verify(lambda _: pytest.fail("verification started after cancellation"), budget, 2.0)

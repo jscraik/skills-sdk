@@ -11,6 +11,7 @@ from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from threading import BoundedSemaphore, Event
+from time import monotonic
 from typing import Literal, Protocol
 
 from skills_sdk.evaluation.plugin_quality import check_plugin_quality
@@ -42,12 +43,12 @@ class Review:
 class ManagedVerifier(StageOneDeadlineVerifier, Protocol):
     """Trusted authority. Resolve each obligation from independently verified records."""
 
-    def permissions(self, proof: PluginPackageValidation) -> frozenset[str] | None:
-        """Authenticate the complete scoped permissions of this exact capture, or return None."""
+    def permissions(self, proof: PluginPackageValidation, *, timeout_seconds: float) -> frozenset[str] | None:
+        """Authenticate scoped permissions within the supplied I/O budget, or return None."""
         ...
 
-    def verified(self, review: Review) -> frozenset[str]:
-        """Return only current, applicable approvals bound to this exact review."""
+    def verified(self, review: Review, *, timeout_seconds: float) -> frozenset[str]:
+        """Return current applicable approvals within the supplied I/O budget."""
         ...
 
 
@@ -99,21 +100,27 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_workers_after_fork)
 
 
-async def _bounded[T](work: Callable[[Event], T], timeout: float) -> T:
+@dataclass(frozen=True, slots=True)
+class _Budget:
+    deadline: float
+    stop: Event = field(default_factory=Event)
+
+
+async def _bounded[T](work: Callable[[_Budget], T], timeout: float) -> T:
     """Keep abandoned work charged until the worker actually exits."""
     if not _WORK_STATE.slots.acquire(blocking=False):
         raise ValueError("admission capacity exceeded")
-    stop = Event()
+    budget = _Budget(monotonic() + timeout)
     try:
-        future = _WORK_STATE.executor.submit(copy_context().run, work, stop)
+        future = _WORK_STATE.executor.submit(copy_context().run, work, budget)
     except RuntimeError:
         _WORK_STATE.slots.release()
         raise
     future.add_done_callback(lambda _: _WORK_STATE.slots.release())
     try:
-        return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
+        return await asyncio.wait_for(asyncio.wrap_future(future), max(0, budget.deadline - monotonic()))
     finally:
-        stop.set()
+        budget.stop.set()
 
 
 async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | Decision:
@@ -133,8 +140,21 @@ def _mechanical(handoff: StageOnePluginHandoff, profile: Expectations) -> bool:
     )
 
 
-def _missing(review: Review, verifier: ManagedVerifier) -> tuple[str, ...]:
-    verified = verifier.verified(review)
+def _verify[T](read: Callable[[float], T], budget: _Budget, limit: float) -> T:
+    deadline = min(budget.deadline, monotonic() + limit)
+    remaining = deadline - monotonic()
+    if remaining <= 0 or budget.stop.is_set():
+        raise TimeoutError("verification deadline expired")
+    observed = read(remaining)
+    if monotonic() >= deadline or budget.stop.is_set():
+        raise TimeoutError("verification deadline expired")
+    return observed
+
+
+def _missing(review: Review, policy: ManagedPolicy, budget: _Budget) -> tuple[str, ...]:
+    verified = _verify(
+        lambda remaining: policy.verifier.verified(review, timeout_seconds=remaining), budget, policy.intake_timeout
+    )
     if type(verified) is not frozenset or not verified.issubset(review.obligations):
         return review.obligations
     return tuple(item for item in review.obligations if item not in verified)
@@ -158,7 +178,7 @@ async def _quality(identity: StageOneReady, handoff: StageOnePluginHandoff, poli
         return Decision("02", result.blocker.code if result.blocker else "quality_incomplete")
     assert result.final_capture is not None
     review = Review(identity, result, _quality_checks(result.final_capture))
-    if missing := await _bounded(lambda _: _missing(review, policy.verifier), policy.intake_timeout):
+    if missing := await _bounded(lambda budget: _missing(review, policy, budget), policy.intake_timeout):
         return Decision("02", "review_required", missing, review)
     return review
 
@@ -208,10 +228,10 @@ def _security_review(
     return Review(review.identity, review.quality, review.obligations + required, changes, safety, scans, profile)
 
 
-def _permissions(proof: PluginPackageValidation, policy: ManagedPolicy, stop: Event) -> frozenset[str]:
-    if stop.is_set():
-        raise InterruptedError
-    values = policy.verifier.permissions(proof)
+def _permissions(proof: PluginPackageValidation, policy: ManagedPolicy, budget: _Budget) -> frozenset[str]:
+    values = _verify(
+        lambda remaining: policy.verifier.permissions(proof, timeout_seconds=remaining), budget, policy.intake_timeout
+    )
     if type(values) is not frozenset or len(values) > 1024:
         raise ValueError("unknown permissions")
     if not all(map(_valid_permission, values)):
@@ -223,16 +243,16 @@ def _valid_permission(value: str) -> bool:
     return type(value) is str and bool(value) and value.strip() == value and len(value) <= 256
 
 
-def _delta(review: Review, policy: ManagedPolicy, stop: Event) -> Review:
+def _delta(review: Review, policy: ManagedPolicy, budget: _Budget) -> Review:
     result = review.quality
     if result.final_capture is None:
         raise ValueError("missing capture")
-    current = _permissions(result.final_capture, policy, stop)
+    current = _permissions(result.final_capture, policy, budget)
     if not isinstance(result, PluginQualityResultV4):
         return review
     if result.baseline_final_capture is None:
         raise ValueError("missing prior permissions")
-    expanded = current - _permissions(result.baseline_final_capture, policy, stop)
+    expanded = current - _permissions(result.baseline_final_capture, policy, budget)
     if not expanded:
         return review
     checks = (*review.obligations, "renewed_permission_approval")
@@ -249,7 +269,7 @@ def _baseline_matches(result: PluginQualityResult, handoff: StageOnePluginHandof
     return validate_plugin_package(handoff.baseline_root, source_revision=revision, policy=POLICY) == baseline
 
 
-def _security(review: Review, safety: object, policy: ManagedPolicy, stop: Event) -> Decision:
+def _security(review: Review, safety: object, policy: ManagedPolicy, budget: _Budget) -> Decision:
     root = review.identity.handoff.root
     if blocker := assess_plugin_pre_execution_safety(root, safety, policy=POLICY):
         return Decision("03", blocker.code)
@@ -257,17 +277,14 @@ def _security(review: Review, safety: object, policy: ManagedPolicy, stop: Event
     if parsed.validation != review.quality.final_capture:
         return Decision("03", "safety_capture_mismatch")
     try:
-        complete = _security_review(review, parsed, policy.scanner, stop)
+        complete = _security_review(review, parsed, policy.scanner, budget.stop)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
         return Decision("03", "skillspector_incomplete")
-    checked = _delta(complete, policy, stop)
-    if stop.is_set():
-        raise InterruptedError
-    return _finish(checked, policy)
+    return _finish(_delta(complete, policy, budget), policy, budget)
 
 
-def _finish(review: Review, policy: ManagedPolicy) -> Decision:
-    if missing := _missing(review, policy.verifier):
+def _finish(review: Review, policy: ManagedPolicy, budget: _Budget) -> Decision:
+    if missing := _missing(review, policy, budget):
         return Decision("03", "review_required", missing, review)
     handoff = review.identity.handoff
     if not isinstance(handoff, StageOnePluginHandoff):
@@ -303,6 +320,6 @@ async def admit_managed_plugin(request: object, safety: object, policy: ManagedP
 
 async def _screen(quality: Review, safety: object, policy: ManagedPolicy) -> Decision:
     try:
-        return await _bounded(lambda stop: _security(quality, safety, policy, stop), 3600)
+        return await _bounded(lambda budget: _security(quality, safety, policy, budget), 3600)
     except (OSError, TypeError, ValueError, RecursionError):
         return Decision("03", "security_evidence_unavailable")

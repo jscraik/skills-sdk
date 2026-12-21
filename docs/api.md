@@ -1799,6 +1799,13 @@ Recheck the ownership version, reviewer authority, expiry, findings and
 scanner provenance. Never echo requested obligations as approvals.
 Keep the review object private. It can include local paths and raw evidence.
 
+Both callbacks take a keyword-only `timeout_seconds` argument. Set each
+adapter's I/O deadline from this remaining budget and raise `TimeoutError`
+when the deadline expires. `ManagedPolicy.intake_timeout` caps each callback,
+and the service also applies the remaining stage deadline. It discards late
+responses and keeps the worker slot occupied until the adapter returns, so
+implementations must enforce the budget in their own I/O.
+
 Use a trusted local Docker image ID pinned by SHA-256 with
 [NVIDIA SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0)
 and verified [offline OSV data](https://github.com/NVIDIA/SkillSpector#offline-osv-snapshots)
