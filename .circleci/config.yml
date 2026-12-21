@@ -172,8 +172,6 @@ jobs:
             touch /tmp/sdk-ci/wheel.sha256
             git bundle create /tmp/sdk-ci/source.bundle HEAD
             git rev-parse HEAD > /tmp/sdk-ci/revision
-            printf '%s\n' "$CIRCLE_WORKFLOW_ID" > /tmp/sdk-ci/test-results/rerun-probe-workflow
-            printf 'Controlled probe prepared revision %s\n' "$(cat /tmp/sdk-ci/revision)"
             printf '%s\n' "$CIRCLE_WORKFLOW_JOB_ID" > /tmp/sdk-ci/prepare-job
             printf '%s\n' "$SDK_CI_SCOPE" > /tmp/sdk-ci/scope
             if [[ "$SDK_CI_SCOPE" != docs ]]; then
@@ -215,7 +213,6 @@ jobs:
             git fetch /tmp/sdk-ci/source.bundle HEAD
             git checkout --detach FETCH_HEAD
             test "$(git rev-parse HEAD)" = "$(cat /tmp/sdk-ci/revision)"
-            printf 'Controlled probe restored revision %s\n' "$(git rev-parse HEAD)"
             scope="$(cat /tmp/sdk-ci/scope)"
             [[ "$scope" == full || "$scope" == docs ]]
             printf 'export SDK_CI_SCOPE=%q\n' "$scope" >> "$BASH_ENV"
