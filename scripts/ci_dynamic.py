@@ -8,6 +8,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from uuid import UUID
 
 from scripts import ci_test_shards as shards
 
@@ -88,11 +89,17 @@ def _preserve_reports(directory: Path, output: Path) -> None:
     ET.ElementTree(combined).write(output, encoding="utf-8")
 
 
+def _result_directory() -> Path:
+    root = Path("test-results")
+    workflow = os.environ.get("CIRCLE_WORKFLOW_ID")
+    return root / str(UUID(workflow)) if workflow else root
+
+
 def _run() -> None:
     index = int(os.environ["CIRCLE_NODE_INDEX"])
     if index not in (0, 1) or os.environ["CIRCLE_NODE_TOTAL"] != "2":
         raise ValueError("expected two nodes")
-    files = shards._ShardFiles(Path("test-results"), index)
+    files = shards._ShardFiles(_result_directory(), index)
     files.receipt.unlink(missing_ok=True)
     files.junit.parent.mkdir(parents=True, exist_ok=True)
     ids = shards._verified_collection(_catalog())

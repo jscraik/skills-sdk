@@ -167,6 +167,14 @@ with the collected selection. A skipped case, an expected failure reported
 as skipped, or a missing result fails validation. An idle node can return
 an empty report only when its assignment is empty. Both nodes must agree
 on the allocation and together cover every collected test.
+CircleCI keeps shard files under each workflow attempt ID. A failed-only rerun
+can use earlier uploaded results from the same pipeline and the same
+preparation job. That job owns the source bundle and full collection catalog.
+The gate checks the catalog against the restored Git revision and requires a
+successful result for every collected test. A newer report for a file replaces
+its earlier results. If evidence is missing, ambiguous, or unavailable through
+the CircleCI API, start a fresh pipeline.
+
 If the runner lacks a required
 platform capability, rerun on a compatible host. Keep the failed result.
 
