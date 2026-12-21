@@ -76,8 +76,25 @@ def test_failed_file_only_rerun_covers_exact_prepared_revision(
 ) -> None:
     ci_rerun.verify(tmp_path, _CURRENT)
     log = capsys.readouterr().out
-    assert f"Combined CircleCI test results from jobs [100, 101] using preparation {_PREPARE}." in log
+    assert f"Verified CircleCI test results from jobs [100, 101] using preparation {_PREPARE}." in log
     assert f"Test results cover the complete prepared revision {_REVISION}." in log
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_reused_successful_job_requires_full_coverage(
+    tmp_path: Path, evidence: dict[str, Any], capsys: pytest.CaptureFixture[str], complete: bool
+) -> None:
+    job = _job(100, "success")
+    evidence[f"workflow/{_FIRST}/job"]["items"] = [job]
+    evidence[f"workflow/{_CURRENT}/job"]["items"] = [job]
+    cases = _CATALOG if complete else _CATALOG[:-1]
+    evidence[f"project/{_PROJECT}/100/tests"] = {"items": [_result(case) for case in cases]}
+    if not complete:
+        with pytest.raises(ValueError, match="do not prove 1 prepared test files"):
+            ci_rerun.verify(tmp_path, _CURRENT)
+        return
+    ci_rerun.verify(tmp_path, _CURRENT)
+    assert f"Verified CircleCI test results from jobs [100] using preparation {_PREPARE}." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("workflow", [_FIRST, _CURRENT])

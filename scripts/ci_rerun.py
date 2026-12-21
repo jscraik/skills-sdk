@@ -73,7 +73,7 @@ def _historical_jobs(current: dict[str, Any], prepare: str, number: int) -> list
     eligible = set()
     for workflow in _earlier_workflows(current):
         job = _tests_job(workflow, current["project_slug"], prepare)
-        if job is None or job["job_number"] >= number:
+        if job is None or job["job_number"] > number:
             continue
         if job["status"] not in {"failed", "success"}:
             raise ValueError("earlier tests job has no completed result")
@@ -144,8 +144,9 @@ def _verify_rerun(workflow: str, prepare: str, catalog: list[str]) -> None:
     previous = _historical_jobs(current, prepare, number)
     if not previous:
         raise ValueError("no earlier test attempt used the attached preparation")
-    _verify_results(project, [*previous, number], catalog)
-    print(f"Combined CircleCI test results from jobs {[*previous, number]} using preparation {prepare}.")
+    jobs = sorted({*previous, number})
+    _verify_results(project, jobs, catalog)
+    print(f"Verified CircleCI test results from jobs {jobs} using preparation {prepare}.")
 
 
 def verify(workspace: Path, workflow: str) -> None:
