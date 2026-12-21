@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from time import monotonic
 from typing import Any
 
@@ -243,7 +243,8 @@ def _completed_after(body: str, head: str, after: str) -> bool:
     if not match or not head.startswith(match[2]):
         return False
     completed = datetime.fromisoformat(match[1])
-    return completed > datetime.fromisoformat(after)
+    # A finding reported to the second can occur anywhere within that second.
+    return completed >= datetime.fromisoformat(after) + timedelta(seconds=1)
 
 
 def _codex_passed(pr: Candidate, comments: list[Row], after: str) -> bool:

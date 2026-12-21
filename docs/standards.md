@@ -190,9 +190,9 @@ again. Stop if the command fails or the status names another PR or base.
   and request fresh reviews from both providers. Check that CodeRabbit
   started and Codex completed its code review after the latest comment.
   Use the Code Review row for this head. Ignore summary edit times and
-  security review times. Preserve Codex's fractional completion time when
-  comparing it with GitHub's recorded finding time. Equal reported times
-  do not establish freshness. Verify the latest editor of each edited summary
+  security review times. Preserve Codex's fractional completion time and
+  require it to fall after the full second in which GitHub recorded the
+  finding. Verify the latest editor of each edited summary
   is the provider bot and the body still matches GitHub's current copy.
   This also applies to a resolved CodeRabbit thread created during its
   own run. Request a full review if the original check predates the thread.
