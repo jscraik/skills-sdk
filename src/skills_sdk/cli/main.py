@@ -277,6 +277,7 @@ def _print_developer_metadata(result: DeveloperMetadataCheck) -> None:
 
 def _managed_plugin(args: argparse.Namespace) -> int:
     from skills_sdk.host.managed_report import PENDING, Expectations, inspect
+    from skills_sdk.models.managed_plugin_report import encode_managed_plugin_report
     from skills_sdk.validation.developer_metadata import DeveloperProfile
 
     try:
@@ -286,7 +287,7 @@ def _managed_plugin(args: argparse.Namespace) -> int:
     except (OSError, ValueError, RecursionError):
         result = {"status": "blocked", "error": "invalid_profile_or_unsafe_capture", "mechanical": {}}
     report = {**result, "format_version": 1, "staging_ready": False, "outstanding": PENDING}
-    print(json.dumps(report, sort_keys=True))
+    print(encode_managed_plugin_report(report))
     return 0 if result["status"] == "pass" else 2
 
 

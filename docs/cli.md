@@ -210,8 +210,9 @@ skills-sdk check-managed-plugin ./my-plugin --source-revision "$SOURCE_REVISION"
 
 The command prints one JSON report by default. Exit 0 means the mechanical
 checks passed. Exit 2 means a blocked check or a usage error. Require a
-complete version 1 report before crediting any check. Compare the candidate
-and mode digest with the expected source. The command checks a temporary
+complete report validated against `managed-plugin-report.v1` before crediting
+any check. Compare the candidate and mode digest with the expected source.
+The command checks a temporary
 snapshot and rejects source drift. It never executes the candidate.
 
 Read `mechanical` for rows 1–4 and 8–11 of the
