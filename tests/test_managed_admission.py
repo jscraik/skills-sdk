@@ -1,6 +1,9 @@
 """Stage handoffs reject unverified evidence before using the next capability."""
 
 import asyncio
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -23,6 +26,33 @@ from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.risk import SecurityScreeningResult
 from skills_sdk.validation.plugin_package import validate_plugin_package
 from skills_sdk.validation.security_screening import screen_plugin_security
+
+_FORK_SCRIPT = """
+import asyncio
+import os
+from skills_sdk.host import managed_admission as service
+
+async def check_workers():
+    assert await service._bounded(lambda _: True, 2)
+    result = await service._WORK_STATE.intake.run({}, verifier=object(), timeout_seconds=2)
+    assert result.code == 'stage_one_invalid_request'
+
+asyncio.run(check_workers())
+pid = os.fork()
+if pid == 0:
+    asyncio.run(check_workers())
+    os._exit(0)
+assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+asyncio.run(check_workers())
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX fork boundary")
+def test_warmed_admission_workers_recover_after_fork() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _FORK_SCRIPT], capture_output=True, text=True, timeout=12, check=False
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @dataclass
@@ -154,8 +184,9 @@ async def _exercise_capacity(block: Callable[[int, Event], bool], started: list[
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first
+    second = asyncio.create_task(service._bounded(lambda stop: block(1, stop), 2))
+    assert await asyncio.to_thread(started[1].wait, 1)
     with pytest.raises(TimeoutError):
-        await service._bounded(lambda stop: block(1, stop), 0.2)
-    assert started[1].is_set()
+        await second
     with pytest.raises(ValueError, match="capacity"):
         await service._bounded(lambda _: True, 1)

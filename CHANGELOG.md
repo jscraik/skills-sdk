@@ -16,6 +16,7 @@ breaking contract change cannot remain compatible.
   SkillSpector checks before asking the operator's verifier to authenticate
   independent approvals for evaluation preparation.
 - Route complete SkillSpector reports with findings to independent review.
+- Restore managed admission worker capacity when a process forks.
 
 - Run `skills-sdk check-managed-plugin` to check a plugin and its skills
   together and optionally compare a delivered copy. Staging still requires

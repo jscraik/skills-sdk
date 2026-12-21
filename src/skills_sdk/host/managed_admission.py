@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from threading import BoundedSemaphore, Event
 from typing import Literal, Protocol
@@ -74,22 +75,41 @@ class Decision:
         return self.reason == "evaluation_preparation" and self.stage == "03"
 
 
-_INTAKE = StageOneCaller()
-_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="admission")
-_SLOTS = BoundedSemaphore(2)
+@dataclass
+class _WorkerState:
+    intake: StageOneCaller = field(default_factory=StageOneCaller)
+    executor: ThreadPoolExecutor = field(
+        default_factory=lambda: ThreadPoolExecutor(max_workers=2, thread_name_prefix="admission")
+    )
+    slots: BoundedSemaphore = field(default_factory=lambda: BoundedSemaphore(2))
+
+
+_WORK_STATE = _WorkerState()
+
+
+def _reset_workers_after_fork() -> None:
+    """Start with fresh intake and admission capacity in the child process."""
+    fresh = _WorkerState()
+    _WORK_STATE.intake = fresh.intake
+    _WORK_STATE.executor = fresh.executor
+    _WORK_STATE.slots = fresh.slots
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_workers_after_fork)
 
 
 async def _bounded[T](work: Callable[[Event], T], timeout: float) -> T:
     """Keep abandoned work charged until the worker actually exits."""
-    if not _SLOTS.acquire(blocking=False):
+    if not _WORK_STATE.slots.acquire(blocking=False):
         raise ValueError("admission capacity exceeded")
     stop = Event()
     try:
-        future = _WORKERS.submit(copy_context().run, work, stop)
+        future = _WORK_STATE.executor.submit(copy_context().run, work, stop)
     except RuntimeError:
-        _SLOTS.release()
+        _WORK_STATE.slots.release()
         raise
-    future.add_done_callback(lambda _: _SLOTS.release())
+    future.add_done_callback(lambda _: _WORK_STATE.slots.release())
     try:
         return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
     finally:
@@ -97,7 +117,7 @@ async def _bounded[T](work: Callable[[Event], T], timeout: float) -> T:
 
 
 async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | Decision:
-    result = await _INTAKE.run(request, verifier=policy.verifier, timeout_seconds=policy.intake_timeout)
+    result = await _WORK_STATE.intake.run(request, verifier=policy.verifier, timeout_seconds=policy.intake_timeout)
     if not isinstance(result, StageOneReady):
         return Decision("01", getattr(result, "code", result.status))
     return result
