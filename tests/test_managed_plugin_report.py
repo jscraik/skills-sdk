@@ -129,6 +129,19 @@ def test_delivery_includes_empty_directories(tmp_path: Path) -> None:
     assert managed_report.inspect(AUTHORING, REVISION, EXPECTED, delivered)["status"] == "pass"
 
 
+def test_delivery_detects_directory_mode_drift(tmp_path: Path) -> None:
+    delivered = shutil.copytree(AUTHORING, tmp_path / "delivered")
+    path = "skills/author-managed-plugin"
+    directory = delivered / path
+    original = directory.stat().st_mode & 0o777
+    directory.chmod(original ^ 0o040)
+    observed = managed_report.inspect(AUTHORING, REVISION, EXPECTED, delivered)
+    assert observed["status"] == "blocked"
+    assert observed["delivery"] == {"matches": False, "missing": [], "unexpected": [], "changed": [path]}
+    directory.chmod(original)
+    assert managed_report.inspect(AUTHORING, REVISION, EXPECTED, delivered)["status"] == "pass"
+
+
 def test_delivered_copy_detects_incomplete_and_stale_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     copy = shutil.copytree(AUTHORING, tmp_path / "installed")
     args = [str(AUTHORING), *ARGS, "--delivered-root", str(copy)]

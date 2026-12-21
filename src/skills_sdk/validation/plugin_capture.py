@@ -181,7 +181,7 @@ def _plugin_resource_path(prefix: str, name: str) -> str:
 
 
 def _capture_plugin_descriptor(
-    descriptor: int, *, exclude_root_git: bool = False
+    descriptor: int, *, exclude_root_git: bool = False, directory_modes: dict[str, int] | None = None
 ) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]:
     """Capture the directory retained by the caller using bounded, no-follow reads."""
     if not getattr(os, "O_NONBLOCK", 0):
@@ -189,6 +189,8 @@ def _capture_plugin_descriptor(
     capture = _PluginCapture()
     capture._visit(descriptor, "", 0, exclude_git=exclude_root_git)
     _recheck_entries(descriptor, capture.entries)
+    if directory_modes is not None:
+        directory_modes.update((path, stat.S_IMODE(capture.entries[path][2])) for path in capture.directories)
     records = tuple(sorted(capture.records, key=attrgetter("path")))
     return records, capture.payloads, tuple(sorted(capture.directories))
 

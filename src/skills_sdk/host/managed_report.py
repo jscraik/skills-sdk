@@ -121,26 +121,29 @@ def _restore(root: Path, files: tuple[PluginCapturedFile, ...], data: dict[str, 
         target.chmod(item.permission_mode)
 
 
-def _capture_checkout(root: Path) -> tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]:
+type _Inventory = tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]
+type _CheckoutInventory = tuple[_Inventory, dict[str, int]]
+
+
+def _capture_checkout(root: Path) -> _CheckoutInventory:
     """Capture managed payload without opening repository metadata at its root."""
     descriptor = _open_directory_tree(root)
+    directory_modes: dict[str, int] = {}
     try:
-        return _capture_plugin_descriptor(descriptor, exclude_root_git=True)
+        payload = _capture_plugin_descriptor(descriptor, exclude_root_git=True, directory_modes=directory_modes)
+        return payload, directory_modes
     finally:
         os.close(descriptor)
 
 
-type _Inventory = tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]
-
-
-def _entries(source: _Inventory) -> dict[str, PluginCapturedFile | None]:
-    files, _, directories = source
-    entries: dict[str, PluginCapturedFile | None] = {item.path: item for item in files}
-    entries.update(dict.fromkeys(directories))
+def _entries(source: _CheckoutInventory) -> dict[str, PluginCapturedFile | int]:
+    inventory, directory_modes = source
+    entries: dict[str, PluginCapturedFile | int] = dict(directory_modes)
+    entries.update((item.path, item) for item in inventory[0])
     return entries
 
 
-def _delivery(source: _Inventory, delivered: Path) -> dict[str, object]:
+def _delivery(source: _CheckoutInventory, delivered: Path) -> dict[str, object]:
     """Compare the supplied copy, including modes. This cannot establish host activation."""
     expected = _entries(source)
     observed = _entries(_capture_checkout(delivered))
@@ -158,8 +161,8 @@ def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | 
     source = _capture_checkout(root)
     with TemporaryDirectory() as directory:
         snapshot = Path(directory).resolve(strict=True)
-        _restore(snapshot, *source)
-        if capture_plugin_source(snapshot) != source:
+        _restore(snapshot, *source[0])
+        if capture_plugin_source(snapshot) != source[0]:
             raise ValueError("snapshot differs")
         result = _report(snapshot, revision, profile)
     if delivered is not None:
@@ -169,7 +172,7 @@ def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | 
     return result
 
 
-def _compare(result: dict[str, object], source: _Inventory, delivered: Path) -> None:
+def _compare(result: dict[str, object], source: _CheckoutInventory, delivered: Path) -> None:
     try:
         comparison = _delivery(source, delivered)
     except (OSError, ValueError):
