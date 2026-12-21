@@ -44,10 +44,11 @@ _FIXTURE_GIT_COMMANDS = (
 
 
 def _fixture_environment() -> dict[str, str]:
+    excluded = {"CIRCLE_WORKFLOW_ID", "PYTEST_ADDOPTS", "BASH_ENV"}
     return {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith("GIT_") and name not in {"PYTEST_ADDOPTS", "BASH_ENV"}
+        if not name.startswith("GIT_") and name not in excluded
     }
 
 
