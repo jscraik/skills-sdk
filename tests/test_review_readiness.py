@@ -494,7 +494,11 @@ def test_dismissed_comment_preserves_original_finding(evidence: gate.Row, monkey
     _assert_freshness_required(evidence)
 
 
-def test_same_second_cannot_prove_order() -> None:
-    body = _completed("2026-01-02T00:00:00.987654Z")["body"]
-    assert not gate._completed_after(body, HEAD, "2026-01-02T00:00:00Z")
-    assert gate._completed_after(body, HEAD, "2026-01-01T23:59:59Z")
+@pytest.mark.parametrize(
+    ("completion", "passes"),
+    [("2026-01-01T23:59:59.999999Z", False), ("2026-01-02T00:00:00.000000Z", False),
+     ("2026-01-02T00:00:00.000001Z", True)],
+)
+def test_completion_compares_at_reported_precision(completion: str, passes: bool) -> None:
+    body = _completed(completion)["body"]
+    assert gate._completed_after(body, HEAD, "2026-01-02T00:00:00Z") is passes

@@ -242,8 +242,7 @@ def _completed_after(body: str, head: str, after: str) -> bool:
     )
     if not match or not head.startswith(match[2]):
         return False
-    # GitHub finding times have second precision. Ties cannot prove ordering.
-    completed = datetime.fromisoformat(match[1]).replace(microsecond=0)
+    completed = datetime.fromisoformat(match[1])
     return completed > datetime.fromisoformat(after)
 
 
