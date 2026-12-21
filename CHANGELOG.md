@@ -12,8 +12,10 @@ breaking contract change cannot remain compatible.
 ### For SDK callers
 
 - Check repository plugin updates against their complete prior capture.
-  The managed admission API joins identity, quality, independent review and
-  offline NVIDIA SkillSpector checks before evaluation preparation.
+  The managed admission API joins identity, quality and offline NVIDIA
+  SkillSpector checks before asking the operator's verifier to authenticate
+  independent approvals for evaluation preparation.
+- Route complete SkillSpector reports with findings to independent review.
 
 - Run `skills-sdk check-managed-plugin` to check a plugin and its skills
   together and optionally compare a delivered copy. Staging still requires

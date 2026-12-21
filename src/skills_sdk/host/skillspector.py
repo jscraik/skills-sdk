@@ -121,7 +121,17 @@ _ISOLATION = (
     "--ulimit",
     f"fsize={_MAX_REPORT}",
 )
-_OPTIONS = ("scan", "/scan", "--no-llm", "--fail-on-incomplete", "--format", "json", "--output", "/reports/scan.json")
+_OPTIONS = (
+    "scan",
+    "/scan",
+    "--no-llm",
+    "--fail-on-incomplete",
+    "--fail-on-findings",
+    "--format",
+    "json",
+    "--output",
+    "/reports/scan.json",
+)
 
 
 def _command(profile: SkillSpector, source: Path, output: Path) -> list[str]:
@@ -145,18 +155,19 @@ def _read(path: Path) -> bytes:
         return stream.read(_MAX_REPORT + 1)
 
 
-def _wait(client: subprocess.Popen[bytes], stop: Event) -> None:
+def _wait(client: subprocess.Popen[bytes], stop: Event) -> int:
     deadline = monotonic() + 60
-    while client.poll() is None:
+    while (exit_code := client.poll()) is None:
         if stop.wait(0.1):
             raise InterruptedError
         if monotonic() >= deadline:
             raise TimeoutError
-    if client.returncode != 0:
-        raise subprocess.CalledProcessError(client.returncode, "docker")
+    if exit_code not in (0, 1):
+        raise subprocess.CalledProcessError(exit_code, "docker")
+    return exit_code
 
 
-def _execute(command: list[str], stop: Event) -> None:
+def _execute(command: list[str], stop: Event) -> int:
     name = f"sdk-scan-{uuid4().hex}"
     command[2:2] = ["--name", name]
     if stop.is_set():
@@ -164,7 +175,7 @@ def _execute(command: list[str], stop: Event) -> None:
     null = subprocess.DEVNULL
     with subprocess.Popen(command, stdin=null, stdout=null, stderr=null) as client:
         try:
-            _wait(client, stop)
+            return _wait(client, stop)
         except (InterruptedError, TimeoutError):
             _remove(client, name)
             raise
@@ -184,8 +195,11 @@ def _scan(profile: SkillSpector, root: Path, child: str, stop: Event) -> Scan:
     with TemporaryDirectory() as directory:
         output = Path(directory).resolve()
         started = datetime.now(UTC)
-        _execute(_command(profile, root / child, output), stop)
-        return _report(_read(output / "scan.json"), child, started)
+        exit_code = _execute(_command(profile, root / child, output), stop)
+        scan = _report(_read(output / "scan.json"), child, started)
+        if exit_code == 1 and not scan.issues and scan.score <= 50:
+            raise ValueError("scanner failure without findings")
+        return scan
 
 
 def _verified_snapshot(snapshot: Path, proof: PluginPackageValidation) -> None:

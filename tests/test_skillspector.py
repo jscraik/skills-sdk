@@ -33,7 +33,7 @@ def _payload(name: str) -> dict[str, Any]:
     }
 
 
-def _docker(command: list[str], stop: Event) -> None:
+def _docker(command: list[str], stop: Event) -> int:
     assert {"--network=none", "--pull=never", "--read-only", "--no-llm", "--fail-on-incomplete"} <= set(command)
     assert "SKILLSPECTOR_OSV_DB_PATH=/opt/osv-db" in command
     assert not stop.is_set()
@@ -41,6 +41,7 @@ def _docker(command: list[str], stop: Event) -> None:
     child, output = map(Path, mounts)
     assert (child / "SKILL.md").is_file() and AUTHORING not in child.parents
     (output / "scan.json").write_text(json.dumps(_payload(child.name)))
+    return 0
 
 
 def test_authoring_inventory_uses_isolated_static_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -50,6 +51,36 @@ def test_authoring_inventory_uses_isolated_static_profile(monkeypatch: pytest.Mo
     assert scans
     assert [item.child for item in scans] == [item.path for item in proof.skills]
     assert all(item.issues == 0 and len(item.report_sha256) == 64 for item in scans)
+
+
+@pytest.mark.parametrize("state", ["findings", "incomplete", "clean"])
+def test_exit_one_requires_a_complete_report_with_findings(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    def execute(command: list[str], stop: Event) -> int:
+        _docker(command, stop)
+        report = _output_report(command)
+        data = json.loads(report.read_text())
+        data["issues"] = [{"severity": "critical"}] if state == "findings" else []
+        data["analysis_completeness"]["is_complete"] = state != "incomplete"
+        report.write_text(json.dumps(data))
+        return 1
+
+    monkeypatch.setattr(skillspector, "_execute", execute)
+    _assert_exit_one_result(state)
+
+
+def _output_report(command: list[str]) -> Path:
+    mount = next(item for item in command if item.endswith(",dst=/reports"))
+    return Path(mount.split(",")[1][4:]) / "scan.json"
+
+
+def _assert_exit_one_result(state: str) -> None:
+    proof = validate_plugin_package(AUTHORING, source_revision=REVISION, policy=POLICY)
+    if state == "findings":
+        assert all(scan.issues == 1 for scan in scan_children(AUTHORING, proof, _profile()))
+        return
+    message = "incomplete inspection" if state == "incomplete" else "scanner failure without findings"
+    with pytest.raises(ValueError, match=message):
+        scan_children(AUTHORING, proof, _profile())
 
 
 @pytest.mark.parametrize("field", ["skill", "analysis_completeness", "execution_successful", "metadata", "suppressed"])
