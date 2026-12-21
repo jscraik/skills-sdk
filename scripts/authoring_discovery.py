@@ -7,6 +7,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 from skills_sdk.host.invocation import read_host_settings
 from skills_sdk.validation.skill_ir import build_skill_ir
@@ -66,10 +67,16 @@ def _fit(lines: list[str], budget: int) -> list[str]:
     return lines
 
 
-def classify(case: str, visible: list[str], selected: str) -> str:
+def _target_visible(visible: list[str], prompt: str) -> bool:
+    if prompt.startswith(f"${TARGET} "):
+        return True
+    return any(entry.partition(" (")[0] == TARGET for entry in visible)
+
+
+def classify(case: str, visible: list[str], selected: str, *, prompt: str = "") -> str:
     """Classify an observed selector, skip or clarification independently from task execution."""
     expected = CASES[case][1]
-    if expected == TARGET and TARGET not in visible:
+    if expected == TARGET and not _target_visible(visible, prompt):
         return "not_visible"
     if selected == expected:
         return "correct"
@@ -78,7 +85,15 @@ def classify(case: str, visible: list[str], selected: str) -> str:
     return "wrong_route"
 
 
-def prepare(case: str, mode: str, entries: list[Entry], budget: int) -> dict[str, object]:
+class PreparedPrompt(TypedDict):
+    """Prompt and catalogue sent to one offline routing probe."""
+
+    prompt: str
+    catalogue: list[str]
+    characters: int
+
+
+def prepare(case: str, mode: str, entries: list[Entry], budget: int) -> PreparedPrompt:
     prompt, expected = CASES[case]
     if mode == "explicit" and expected != TARGET:
         raise ValueError("explicit mode needs a positive case")

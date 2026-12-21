@@ -122,8 +122,9 @@ descend from the preceding commit, starting from current `main`. Refresh the
 stack if the trunk or parent moves. A branch name or a link in the PR body
 cannot establish membership.
 
-Stacked changes always run full validation. The template and validator come
-from verified `main`. The changelog check compares the immediate parent with
+Stack layers targeting a feature branch run full validation. Layers targeting
+`main` use the normal scope classifier. The template and validator come from
+verified `main`. The changelog check compares the immediate parent with
 GitHub's verified test merge. For each open layer, the only test merge parents
 are the preceding test merge (or current `main` for the first open layer) and
 the layer head. The merge tree must match the layer head. Preparation checks
@@ -420,9 +421,10 @@ unclassified.
 
 ### GitBook SOP publication lane
 
-CircleCI `prepare` accepts pull requests targeting `main` or `gitbook-sync`.
-It rejects other targets. Review SOP changes on `main` first, then carry only
-the approved SOP changes into a pull request targeting `gitbook-sync`.
+The GitBook publication lane accepts pull requests targeting `gitbook-sync`.
+Review SOP changes on `main` first, then carry only the approved changes into
+a pull request targeting `gitbook-sync`. The stack validation route applies
+to feature-branch targets in an open stack rooted at `main`.
 
 On that branch, both the PR head and GitHub's test merge may change only
 regular Markdown under `gitbook/skills-sdk-sop-library/` or the validation
