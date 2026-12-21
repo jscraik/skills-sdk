@@ -40,6 +40,20 @@ def test_collision_visibility_and_context_limit() -> None:
     assert discovery.classify("update", [other.selector, TARGET], other.selector) == "wrong_route"
 
 
+@pytest.mark.parametrize(
+    ("mode", "budget", "expected"),
+    [
+        ("names", 8000, "correct"),
+        ("descriptions", 8000, "correct"),
+        ("names", 0, "not_visible"),
+        ("explicit", 0, "correct"),
+    ],
+)
+def test_classify_prepared_catalogue_and_prompt(mode: str, budget: int, expected: str) -> None:
+    sample = discovery.prepare("check", mode, [discovery.authoring_entry()], budget)
+    assert discovery.classify("check", sample["catalogue"], TARGET, prompt=sample["prompt"]) == expected
+
+
 @pytest.mark.parametrize("case", discovery.CASES)
 def test_classify_offline_routes(case: str) -> None:
     expected = TARGET if case in {"create", "update", "check"} else "skip"
