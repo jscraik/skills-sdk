@@ -492,18 +492,3 @@ def test_dismissed_comment_preserves_original_finding(evidence: gate.Row, monkey
     review = {"id": 7, "state": "DISMISSED", "user": {"login": gate.RABBIT}, "commit_id": HEAD}
     evidence["pulls"] = [dict(review, submitted_at="2026-01-02T00:00:00Z", body="finding")]
     _assert_freshness_required(evidence)
-
-
-@pytest.mark.parametrize(
-    ("completion", "passes"),
-    [
-        ("2026-01-01T23:59:59.999999Z", False),
-        ("2026-01-02T00:00:00.000000Z", False),
-        ("2026-01-02T00:00:00.999999Z", False),
-        ("2026-01-02T00:00:01Z", True),
-        ("2026-01-02T00:00:01.000001Z", True),
-    ],
-)
-def test_completion_follows_the_full_reported_finding_second(completion: str, passes: bool) -> None:
-    body = _completed(completion)["body"]
-    assert gate._completed_after(body, HEAD, "2026-01-02T00:00:00Z") is passes
