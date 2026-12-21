@@ -346,7 +346,6 @@ def test_nonreturning_worker_is_bounded_and_reaped(
         context.setattr(review_module, "_REVIEW_STARTUP_TIMEOUT_SECONDS", 5)
         result = _run_review(root, adapter)
         finished = time.monotonic()
-
     _assert_nonreturning_timeout(result, started, finished, adapter)
     assert _active_worker_pids() == existing
     _assert_recovery(root)
