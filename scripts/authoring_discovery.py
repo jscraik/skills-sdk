@@ -70,7 +70,7 @@ def _fit(lines: list[str], budget: int) -> list[str]:
 def _target_visible(visible: list[str], prompt: str) -> bool:
     if prompt.startswith(f"${TARGET} "):
         return True
-    return any(entry.partition(" (")[0] == TARGET for entry in visible)
+    return any(entry == TARGET or entry.partition(" (")[0] == TARGET for entry in visible)
 
 
 def classify(case: str, visible: list[str], selected: str, *, prompt: str = "") -> str:
