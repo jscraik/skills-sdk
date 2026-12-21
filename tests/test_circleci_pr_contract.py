@@ -342,9 +342,10 @@ def _configure_case(fixture: _CircleCIFixture, case: str) -> None:
     fixture.metadata.write_text(json.dumps(data))
 
 
-def _run_circleci_contract(fixture: _CircleCIFixture) -> subprocess.CompletedProcess[str]:
+def _run_circleci_contract(fixture: _CircleCIFixture, *, trace: bool = False) -> subprocess.CompletedProcess[str]:
+    options = ["-x"] if trace else []
     return subprocess.run(
-        ["bash", str(ROOT / "scripts/circleci_pr_contract.sh")],
+        ["bash", *options, str(ROOT / "scripts/circleci_pr_contract.sh")],
         cwd=fixture.checkout.root,
         env=fixture.environment,
         capture_output=True,

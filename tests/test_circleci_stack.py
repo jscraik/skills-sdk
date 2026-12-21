@@ -92,15 +92,36 @@ def test_stack_rejects_replaced_parent_merge(tmp_path: Path, merged_bottom: bool
 @pytest.mark.parametrize("merged_bottom", [False, True])
 def test_stack_uses_main_controls_and_full_parent_delta(tmp_path: Path, merged_bottom: bool) -> None:
     fixture = _stack(tmp_path, merged_bottom=merged_bottom)
-    result = _run_circleci_contract(fixture)
+    result = _run_circleci_contract(fixture, trace=True)
     assert result.returncode == 0, result.stderr
+    _assert_stack_execution(result.stderr, fixture.checkout)
     assert _git(fixture.checkout.root, "rev-parse", "HEAD") == fixture.checkout.merge
     expected = f"export SDK_CI_SCOPE=full\nexport SDK_CI_BASE_SHA={fixture.checkout.base}\n"
     assert Path(fixture.environment["BASH_ENV"]).read_text() == expected
 
 
+def _assert_stack_execution(trace: str, checkout: _Checkout) -> None:
+    initial, final = _commands(trace, "verify_stack ")
+    assert initial.endswith("/pr.json initial")
+    assert final.endswith("/final.json final")
+    trunk = _git(checkout.root, "rev-parse", "refs/ci/initial-main")
+    assert _commands(trace, "git merge-base --is-ancestor ") == [
+        f"git merge-base --is-ancestor {trunk} {checkout.base}",
+        f"git merge-base --is-ancestor {checkout.base} {checkout.head}",
+    ]
+    (comparison,) = _commands(trace, "cmp ")
+    assert "/initial-chain.json " in comparison
+    assert comparison.endswith("/final-chain.json")
+    commands = _commands(trace)
+    assert commands.index(final) < commands.index(comparison) < commands.index("git checkout --detach refs/ci/pr-merge")
+
+
+def _commands(trace: str, prefix: str = "") -> list[str]:
+    return [line.removeprefix("+ ") for line in trace.splitlines() if line.startswith(f"+ {prefix}")]
+
+
 @pytest.mark.parametrize(
-    "case", ["closed", "fork", "drift", "missing", "diverged", "wrong-parent", "wrong-trunk", "invalid-body"]
+    "case", ["closed", "fork", "missing", "diverged", "wrong-parent", "wrong-trunk", "invalid-body"]
 )
 def test_stack_rejects_untrusted_or_changed_chain(tmp_path: Path, case: str) -> None:
     fixture = _stack(tmp_path, diverged=case == "diverged")
@@ -110,12 +131,23 @@ def test_stack_rejects_untrusted_or_changed_chain(tmp_path: Path, case: str) -> 
     if case == "missing":
         stack["pull_requests"].pop()
     path.write_text(json.dumps(stack))
-    if case == "drift":
-        stack["pull_requests"][0]["number"] = 50
-        fixture.environment["CI_STACK_NEXT"] = json.dumps(stack)
     if case == "invalid-body":
         fixture.metadata.write_text(json.dumps({**json.loads(fixture.metadata.read_text()), "body": ""}))
     assert _run_circleci_contract(fixture).returncode != 0
+    _assert_rejected_checkout(fixture)
+
+
+def test_stack_rejects_a_changed_chain_at_the_final_comparison(tmp_path: Path) -> None:
+    fixture = _stack(tmp_path)
+    stack = json.loads(Path(fixture.environment["CI_STACK"]).read_text())
+    root = fixture.checkout.root
+    _git(root, "update-ref", "refs/pull/50/merge", _git(root, "rev-parse", "refs/pull/51/merge"))
+    stack["pull_requests"][0]["number"] = 50
+    fixture.environment["CI_STACK_NEXT"] = json.dumps(stack)
+    result = _run_circleci_contract(fixture, trace=True)
+    assert result.returncode == 1
+    (comparison,) = _commands(result.stderr, "cmp ")
+    assert comparison.endswith("/final-chain.json")
     _assert_rejected_checkout(fixture)
 
 

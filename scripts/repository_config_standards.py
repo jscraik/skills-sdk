@@ -184,10 +184,12 @@ def _circleci_contract_findings(config: dict[str, Any], enforced: bool) -> Itera
 
 
 def _circleci_contract_bound(root: Path) -> bool:
+    """Check source wiring. The stack integration tests establish execution."""
     path = root / "scripts/circleci_pr_contract.sh"
     if not path.is_file():
         return False
-    contract = path.read_text(encoding="utf-8")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    contract = "".join(line for line in lines if not line.lstrip().startswith("#"))
     return all(fragment in contract for fragment in CIRCLECI_CONTRACT_FRAGMENTS)
 
 
