@@ -1,23 +1,33 @@
 """Versioned results of the read-only managed plugin checklist."""
 
 import json
-from typing import Annotated, Literal
+from itertools import chain
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, RootModel
+from pydantic import AfterValidator, ConfigDict, Field, RootModel, model_validator
 
+from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.inventory import PortablePath, Sha256, _ContractModel
 from skills_sdk.models.package import PackageCandidateIdentity
-from skills_sdk.models.validation import SkillPackageFinding
+from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
+
+
+def _portable_location(value: str) -> str:
+    require_portable_relative_path(value)
+    return value
+
+
+_ReportPath = Annotated[PortablePath, AfterValidator(_portable_location)]
 
 
 class _ChecklistFinding(_ContractModel):
     row: Literal[1, 2, 8, 9, 10, 11]
     code: str
-    path: str
+    path: _ReportPath
 
 
 class _MetadataFinding(_ContractModel):
-    file: str
+    file: _ReportPath
     field: str
     code: str
 
@@ -45,7 +55,28 @@ class _MechanicalRows(_ContractModel):
 
 
 class _PassedStructure(_Structure):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "allOf": [
+                {
+                    "properties": {
+                        "findings": {"items": {"properties": {"severity": {"const": "warning"}}}},
+                        "children": {
+                            "additionalProperties": {"items": {"properties": {"severity": {"const": "warning"}}}}
+                        },
+                    }
+                }
+            ]
+        }
+    )
     status: Literal["pass"]
+
+    @model_validator(mode="after")
+    def _no_blocked_findings(self) -> Self:
+        findings = chain(self.findings, chain.from_iterable(self.children.values()))
+        if any(item.severity is ValidationSeverity.BLOCKER for item in findings):
+            raise ValueError("passed structure contains a blocker")
+        return self
 
 
 class _PassedRows(_MechanicalRows):
@@ -69,10 +100,21 @@ class _DeliveryMatch(_ContractModel):
 
 
 class _DeliveryMismatch(_ContractModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "anyOf": [{"properties": {field: {"minItems": 1}}} for field in ("missing", "unexpected", "changed")]
+        }
+    )
     matches: Literal[False]
     missing: list[PortablePath]
     unexpected: list[PortablePath]
     changed: list[PortablePath]
+
+    @model_validator(mode="after")
+    def _has_differences(self) -> Self:
+        if not (self.missing or self.unexpected or self.changed):
+            raise ValueError("delivery mismatch requires at least one difference")
+        return self
 
 
 class _DeliveryError(_ContractModel):
