@@ -9,7 +9,7 @@ for the contributor steps.
 | When | Required evidence |
 | --- | --- |
 | Before committing or opening a PR | Focused proof for the change, applicable schema and compatibility checks, codestyle, and diff hygiene. Record the command outcomes. |
-| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, qualifying independent review, zero unresolved findings, and an update readiness receipt. |
+| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, [both independent reviews](#verify-both-independent-reviews), zero unresolved findings, and an update readiness receipt. |
 | After a change lands on `main` | Full CI validation. |
 
 The OSV job verifies the lockfile audit stored by `prepare` against the PR
@@ -96,7 +96,7 @@ subject to its create receipt and explicit remote/CI authority. An unsatisfied
 publication gate still blocks that action; this document does not waive it.
 
 Before merge, require every applicable hosted phase to pass for the current
-candidate or verified base/head merge result, qualifying independent review,
+candidate or verified base/head merge result, current Codex and CodeRabbit reviews,
 zero unresolved findings and the normal readiness receipt. The CI scope rules
 below still determine full versus ordinary-prose validation. Local proof does
 not replace hosted proof, and opening a PR is not stage or product acceptance.
@@ -107,6 +107,133 @@ changes invalidate affected evidence. Do not repeat an unchanged successful
 local aggregate merely to publish a PR. Preserve failed and interrupted runs;
 focused passes cannot relabel them successful. Required full hosted gates are
 not removed to reduce latency, and no numeric speed improvement is assumed.
+
+## Verify both independent reviews
+
+Both Codex and CodeRabbit must pass on the current head before merge.
+Together they satisfy the independent review requirement for Skills SDK.
+This is an explicit exception to the advisory CodeRabbit baseline.
+The Skills SDK maintainer required both reviewers for
+[PR #244](https://github.com/jscraik/skills-sdk/pull/244) after
+[PR #234](https://github.com/jscraik/skills-sdk/pull/234) merged with
+both reviews outstanding. The evaluator checks the bot account and app
+IDs for `chatgpt-codex-connector[bot]` and `coderabbitai[bot]` in
+[`review_readiness.py`](../scripts/review_readiness.py).
+Approval to implement the check leaves activation as a separate decision.
+
+For PRs targeting `main`, run
+`python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
+authenticated for this repository. Exit 0 means the observed head has both
+review signals. A nonzero result blocks the local decision. Continue to
+require the [PR receipts](../CONTRIBUTING.md#pull-request-receipts), current
+CI and an independent assessment of findings. Recheck after any push.
+
+The [review workflow](../.github/workflows/review-readiness.yml) reads the
+protected default branch only. It publishes `review-readiness` on each
+open PR head targeting `main`. It uses the same evaluator locally and on
+GitHub. PR events, bot comments and base pushes trigger evaluation. A
+[signal workflow](../.github/workflows/review-signal.yml) has no token
+permissions. Its run name requests a refresh for change requests and
+dismissals from any reviewer. The PR branch can affect this signal, so
+missing signals carry no readiness meaning. Verify live review state
+before merging. Ordinary external comments wait for the next sweep. Maintainer
+and provider activity can trigger immediate refreshes. The default
+branch publisher reads GitHub again without loading PR code or artifacts.
+An hourly sweep covers delayed checks and missed events to limit API use.
+Keep GitHub's required conversation resolution enabled. Resolving or
+reopening a thread alone may leave the published status stale. Run
+`gh workflow run review-readiness.yml --ref main` after a thread change
+when authorised, or wait for the scheduled refresh. Verify the current
+threads and status before merging. The workflow job
+can succeed when it successfully publishes a blocking decision. Require
+the **commit status** on the candidate.
+
+GitHub shares commit statuses across PRs with the same head. A new PR
+can briefly show another PR's success. PR events publish pending before
+evaluation. Scheduled runs leave the previous status visible until the
+new decision. Evidence collection has a two-minute API budget. If it
+expires, the evaluator attempts to publish an error using a separate
+request timeout. If GitHub cannot accept that update, pause merges until
+the current result is verified. The evaluator rejects duplicate open
+heads targeting `main` before publishing success.
+
+For the first deployment only, verify that the publisher is absent from
+protected `main` and that this PR adds it. Require the local evaluator to
+pass on the current head. Record both review links, the head and base
+SHAs, resolved discussions, passing CI and required receipts before
+seeking merge approval. Only the unpublished status is unavailable.
+Repeat verification if either revision changes.
+
+For subsequent PRs into `main`, require the published status even before
+branch protection enforces it. Check that its description begins with
+`PR #NUMBER on BASE:` for this PR and the first 12 characters of its
+current base SHA. Run `python3 -I -B scripts/review_readiness.py --pr NUMBER`
+again. Stop if the command fails or the status names another PR or base.
+
+* Codex must report a completed code review on this head with both finding
+  flags false. A security summary alone cannot satisfy this requirement.
+* CodeRabbit must cover this head and complete the associated review check
+  successfully. A skipped review or a green check alone is insufficient.
+  Read the coverage record from the authenticated CodeRabbit PR summary
+  comment. The inline review body need not contain it.
+* An unresolved thread, requested changes, ambiguous evidence or a provider
+  error blocks clearance. Repair the issue and obtain a fresh review.
+  Only a later approval by the same reviewer on this head clears their
+  change request. Dismissal does not clear it. Missing dismissal history
+  blocks the decision. A bot comment cannot clear a change request. Approval
+  leaves the time of the latest finding intact for both freshness checks.
+* An empty formal review or explicit clean verdict adds no finding time.
+  Both reports and all thread checks are still required. Treat unknown
+  provider text as a finding. Edits to findings and earlier thread comments
+  count toward the latest finding time. Incomplete history blocks clearance.
+  After a finding or thread reply, resolve it
+  and request fresh reviews from both providers. Check that CodeRabbit
+  started and Codex completed its code review after the latest comment.
+  Use the Code Review row for this head. Ignore summary edit times and
+  security review times. Preserve Codex's fractional completion time and
+  require it to fall after the full second in which GitHub recorded the
+  finding. Verify the latest editor of each edited summary
+  is the provider bot and the body still matches GitHub's current copy.
+  This also applies to a resolved CodeRabbit thread created during its
+  own run. Request a full review if the original check predates the thread.
+  A summary edit alone cannot prove a fresh run. Verify the review receipt.
+* A push changes the candidate. Discard previous review and CI decisions
+  and issue fresh receipts. The workflow rechecks the PR and discussions
+  before granting success. A base change during the check also blocks it.
+
+### Activate and verify enforcement
+
+This source change alone does not enable a branch rule. A trusted workflow
+must be on the default branch before it can process PR events. Verify its
+publisher from a live run. A GitHub Actions source identifies the integration,
+not an individual workflow. If other workflows can issue the same status,
+use a dedicated trusted App before activation.
+
+1. After trusted deployment, pilot on a disposable PR into `main` with
+   a separate test rule in evaluation mode. Inspect rule insights for
+   expected failures. Evaluation mode cannot demonstrate a merge block.
+   If evaluation mode is unavailable, pause the pilot until a protected
+   test environment is available. Keep CircleCI and thread resolution.
+   Configure the evaluation rule as a required status
+   rule for `review-readiness` bound to the verified publisher, with no
+   bypass actors. Require an up-to-date candidate for base changes.
+2. Use an isolated PR with passing CI. Record the head, rules, status source,
+   review evidence and rule insights for each observation.
+   Test a change request when the review signal does not arrive. If stale
+   success still permits a merge, require a trusted event source or a
+   native merge rule that blocks the change request before activation.
+   Inspect the simulated results while both reviews are missing, while only
+   one has completed and after both pass. An unavailable check must block.
+3. Push a new commit. Verify that the old result cannot clear the new head.
+   Repeat with an unresolved finding. Resolve it and collect both fresh
+   reviews. Never merge the probe into the protected default branch.
+4. With separate authorisation, enforce the rule after the pilot. Read back
+   the rule and repeat steps 2 and 3 on a disposable PR. Verify in the
+   browser and API that GitHub blocks merging until both reviews pass.
+   A local test or draft status alone cannot establish enforcement.
+5. If the publisher fails, pause merges and repair it. If rollback is
+   authorised, remove only the added rule and retain existing protections.
+   Record the resulting gap before reopening merges.
 
 ## Validation scope and phases
 
@@ -425,6 +552,13 @@ The GitBook publication lane accepts pull requests targeting `gitbook-sync`.
 Review SOP changes on `main` first, then carry only the approved changes into
 a pull request targeting `gitbook-sync`. The stack validation route applies
 to feature-branch targets in an open stack rooted at `main`.
+
+The evaluator and publisher target `main` only. For the carry-over PR,
+verify both providers manually against the review criteria above.
+Record both review links and the carry-over head SHA with the PR receipts.
+Check discussions, change requests, review freshness and CI again before
+merge. Stop on missing or ambiguous evidence. A review of the original
+PR cannot clear the carry-over commit. Repeat after every push.
 
 On that branch, both the PR head and GitHub's test merge may change only
 regular Markdown under `gitbook/skills-sdk-sop-library/` or the validation
