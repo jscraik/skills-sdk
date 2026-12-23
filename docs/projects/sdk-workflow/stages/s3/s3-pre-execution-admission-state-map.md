@@ -11,15 +11,18 @@ stateDiagram-v2
     state "Case and evidence supplied" as Supplied
     state "Attempt blocked" as Blocked
     state "Local safety gate passed" as Local
-    state "Managed admission checks" as Managed
+    state "Managed identity and quality checks" as Quality
+    state "Managed safety and security checks" as Managed
     state "Renewed approval required" as Renewal
     state "Evaluation evidence held" as Held
     state "Joined admission passed" as Admitted
     [*] --> Supplied: Submit selected case [implemented]
     Supplied --> Blocked: Reject [implemented, request or safety evidence fails]
-    Supplied --> Local: Admit locally [implemented, safety evidence agrees]
+    Supplied --> Local: Admit locally [local-only route, safety evidence agrees]
     Local --> [*]: Hand off to selected-case checks [local-only route]
-    Local --> Managed: Continue [managed route]
+    Supplied --> Quality: Start managed admission [managed route]
+    Quality --> Blocked: Hold [identity, quality or review evidence fails]
+    Quality --> Managed: Continue [identity and quality evidence agree]
     Managed --> Renewal: Hold [expanded permissions lack approval]
     Managed --> Held: Hold [other required proof fails]
     Managed --> Admitted: Admit [required proof agrees]
@@ -33,7 +36,8 @@ stateDiagram-v2
 | --- | --- |
 | Attempt blocked | Retain the typed blocker and available evidence references. Missing, stale, future-dated, contradictory or wrong-candidate safety evidence blocks before adapter access. Fix the request or renew the evidence for the intended candidate, then start a fresh attempt. |
 | Local safety gate passed | The selected case and request agree. The built package, supplied safety review, completed static screening and applicable checklist outcomes are bound together. The execution route recaptures the source and checks it against the screening evidence. A local pass clears this gate for the selected case. Subsequent adapter and assertion checks still apply. |
-| Managed admission checks | Continue through independent review, scanner coverage and permission approval before managed evaluation preparation. |
+| Managed identity and quality checks | Bind the candidate, run local quality checks and verify the required independent quality review before starting managed safety checks. |
+| Managed safety and security checks | Verify safety evidence, scanner coverage, independent security review and applicable permission approval before managed evaluation preparation. |
 | Renewed approval required | Managed admission compares applicable permissions against the update baseline. Expanded permissions require fresh authority for the changed candidate. Retain the baseline and decision, then submit a new attempt with the applicable approval. |
 | Evaluation evidence held or joined admission passed | Managed admission holds evaluation preparation when independent scanner or reviewer proof is missing, unverifiable or contradictory. A passing decision allows evaluation preparation for the current candidate. Scenario and scorer evidence have their own checks. |
 

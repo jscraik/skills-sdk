@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -337,17 +338,15 @@ def test_row_8_finds_nested_maintenance_folders(tmp_path: Path) -> None:
     assert _hygiene(root) == [(8, "maintenance_file_in_payload", "skills/example-skill/scripts/tests")]
 
 
-def test_row_8_reports_unreadable_payload(tmp_path: Path) -> None:
+def test_row_8_reports_unreadable_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _licensed_copy(tmp_path)
     payload = root / "assets" / "unreadable"
     payload.mkdir(parents=True, exist_ok=True)
-    payload.chmod(0)
-    try:
-        if os.access(payload, os.R_OK):
-            pytest.skip("the runner can read a mode-000 directory")
-        assert _hygiene(root) == [(8, "maintenance_payload_unreadable", "assets/unreadable")]
-    finally:
-        payload.chmod(0o755)
+    scandir = os.scandir
+    denied = Mock(side_effect=PermissionError(13, "Permission denied", str(payload)))
+    monkeypatch.setattr(os, "scandir", lambda path: denied(path) if path == str(payload) else scandir(path))
+    assert _hygiene(root) == [(8, "maintenance_payload_unreadable", "assets/unreadable")]
+    denied.assert_called_once_with(str(payload))
 
 
 def test_row_8_leaves_version_control_to_the_archive_check(tmp_path: Path) -> None:
