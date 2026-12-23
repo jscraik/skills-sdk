@@ -124,7 +124,10 @@ async def _bounded[T](work: Callable[[_Budget], T], timeout: float) -> T:
 
 
 async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | Decision:
-    result = await _WORK_STATE.intake.run(request, verifier=policy.verifier, timeout_seconds=policy.intake_timeout)
+    try:
+        result = await _WORK_STATE.intake.run(request, verifier=policy.verifier, timeout_seconds=policy.intake_timeout)
+    except (OSError, TypeError, ValueError, RecursionError):
+        return Decision("01", "stage_one_evidence_unavailable")
     if not isinstance(result, StageOneReady):
         return Decision("01", getattr(result, "code", result.status))
     return result

@@ -99,6 +99,14 @@ def test_managed_identity_and_mechanical_stops(tmp_path: Path) -> None:
     assert not authority.reviews
 
 
+def test_managed_intake_returns_a_decision_for_an_invalid_deadline() -> None:
+    verifier = _Authority()
+    policy = ManagedPolicy(verifier, EXPECTED, _profile(), intake_timeout=0)
+    decision = asyncio.run(admit_managed_plugin({}, None, policy))
+    assert decision == service.Decision("01", "stage_one_evidence_unavailable")
+    assert not verifier.budgets and not verifier.reviews
+
+
 def _fixture_policy(monkeypatch: pytest.MonkeyPatch, authority: _Authority) -> ManagedPolicy:
     # The quality fixture has synthetic branding. The real authoring profile is tested separately.
     monkeypatch.setattr(service, "_mechanical", lambda handoff, profile: True)
@@ -138,15 +146,17 @@ def test_missing_scanner_stops_before_final_review(tmp_path: Path, monkeypatch: 
     request = _update_request(tmp_path)
     verifier = _Authority()
     policy = _fixture_policy(monkeypatch, verifier)
-    monkeypatch.setattr("skills_sdk.host.skillspector._execute", _unavailable)
+    attempted = Event()
+
+    def unavailable(_command: list[str], _stop: Event, _read_result: object) -> None:
+        attempted.set()
+        raise FileNotFoundError("scanner fixture unavailable")
+
+    monkeypatch.setattr("skills_sdk.host.skillspector._execute", unavailable)
     decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
-    assert not decision.ready
+    assert attempted.is_set() and not decision.ready
     assert decision.reason == "skillspector_incomplete"
     assert len(verifier.reviews) == 1
-
-
-def _unavailable(command: list[str], stop: object) -> None:
-    raise FileNotFoundError("scanner fixture unavailable")
 
 
 def test_approval_cannot_survive_late_mode_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,7 +173,7 @@ def test_approval_cannot_survive_late_mode_change(tmp_path: Path, monkeypatch: p
 
     monkeypatch.setattr(verifier, "verified", approve)
     decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
-    assert not decision.ready and decision.stage == "03"
+    assert (decision.stage, decision.reason) == ("03", "plugin_security_source_changed")
 
 
 def test_abandoned_callbacks_keep_capacity_until_exit() -> None:
