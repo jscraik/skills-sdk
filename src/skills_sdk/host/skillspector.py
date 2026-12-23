@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -167,27 +168,50 @@ def _wait(client: subprocess.Popen[bytes], stop: Event) -> int:
     return exit_code
 
 
-def _execute(command: list[str], stop: Event) -> int:
+def _execute[T](command: list[str], stop: Event, read_result: Callable[[int], T]) -> T:
     name = f"sdk-scan-{uuid4().hex}"
     command[2:2] = ["--name", name]
     if stop.is_set():
         raise InterruptedError
     null = subprocess.DEVNULL
     with subprocess.Popen(command, stdin=null, stdout=null, stderr=null) as client:
+        complete = False
         try:
-            return _wait(client, stop)
-        except (InterruptedError, TimeoutError):
-            _remove(client, name)
-            raise
+            result = read_result(_wait(client, stop))
+            complete = True
+            return result
+        finally:
+            if not complete:
+                _remove(client, name)
 
 
 def _remove(client: subprocess.Popen[bytes], name: str) -> None:
-    null = subprocess.DEVNULL
     try:
         client.kill()
         client.wait(timeout=5)
     finally:
-        subprocess.run(["docker", "rm", "--force", name], check=True, timeout=10, stdin=null, stdout=null, stderr=null)
+        _remove_container(name)
+
+
+def _remove_container(name: str) -> None:
+    result = subprocess.run(
+        ["docker", "rm", "--force", name],
+        check=False,
+        timeout=10,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    missing = f"Error response from daemon: No such container: {name}".encode()
+    if result.stderr.strip() != missing:
+        result.check_returncode()
+
+
+def _scan_result(path: Path, child: str, started: datetime, exit_code: int) -> Scan:
+    scan = _report(_read(path), child, started)
+    if exit_code == 1 and not scan.issues and scan.score <= 50:
+        raise ValueError("scanner failure without findings")
+    return scan
 
 
 def _scan(profile: SkillSpector, root: Path, child: str, stop: Event) -> Scan:
@@ -195,11 +219,11 @@ def _scan(profile: SkillSpector, root: Path, child: str, stop: Event) -> Scan:
     with TemporaryDirectory() as directory:
         output = Path(directory).resolve()
         started = datetime.now(UTC)
-        exit_code = _execute(_command(profile, root / child, output), stop)
-        scan = _report(_read(output / "scan.json"), child, started)
-        if exit_code == 1 and not scan.issues and scan.score <= 50:
-            raise ValueError("scanner failure without findings")
-        return scan
+        return _execute(
+            _command(profile, root / child, output),
+            stop,
+            lambda exit_code: _scan_result(output / "scan.json", child, started, exit_code),
+        )
 
 
 def _verified_snapshot(snapshot: Path, proof: PluginPackageValidation) -> None:
