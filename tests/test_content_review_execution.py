@@ -339,13 +339,13 @@ def test_nonreturning_worker_is_bounded_and_reaped(
 ) -> None:
     root = _review_package(tmp_path)
     existing = _active_worker_pids()
-    monkeypatch.setattr(review_module, "_REVIEW_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(review_module, "_REVIEW_STARTUP_TIMEOUT_SECONDS", 5)
     started = tmp_path / "callback-started"
     adapter = NeverReturningReviewer(started) if adapter_type is NeverReturningReviewer else adapter_type()
-    result = _run_review(root, adapter)
-    finished = time.monotonic()
-
+    with monkeypatch.context() as context:
+        context.setattr(review_module, "_REVIEW_TIMEOUT_SECONDS", 0.2)
+        context.setattr(review_module, "_REVIEW_STARTUP_TIMEOUT_SECONDS", 5)
+        result = _run_review(root, adapter)
+        finished = time.monotonic()
     _assert_nonreturning_timeout(result, started, finished, adapter)
     assert _active_worker_pids() == existing
     _assert_recovery(root)

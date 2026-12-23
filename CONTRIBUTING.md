@@ -104,9 +104,10 @@ and other policy or configuration changes require full hosted validation.
 
 ### Before merge
 
+Both Codex and CodeRabbit must pass on the current head before merge.
+Follow the [independent review rules](docs/standards.md#verify-both-independent-reviews).
 Require passing hosted validation on the exact candidate or verified merge
-result, qualifying independent review, zero unresolved findings, and a
-passing update readiness receipt. The
+result, zero unresolved findings, and a passing update readiness receipt. The
 [scope classifier](docs/standards.md#ordinary-prose-validation) decides
 whether hosted validation uses the full or ordinary-prose route.
 
