@@ -6,6 +6,8 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Require PyYAML 6.0.5 or later and align the external readiness probe with
+  the updated lockfile.
 - Require fresh OSV lockfile evidence in CircleCI alongside pip-audit.
 - Check all SDK source, scripts and tests with mypy alongside ty.
 
