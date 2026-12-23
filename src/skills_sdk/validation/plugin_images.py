@@ -218,18 +218,66 @@ def _check_png(payload: bytes) -> None:
     raise ValueError("incomplete PNG")
 
 
-def _check_webp(payload: bytes) -> None:
+def _check_webp_header(payload: bytes) -> None:
     if payload[8:12] != b"WEBP" or int.from_bytes(payload[4:8], "little") + 8 != len(payload):
         raise ValueError("incomplete WebP")
-    if payload[12:16] == b"VP8X" and int.from_bytes(payload[20:21]) & 2:
-        raise ValueError("animated WebP")
+
+
+def _check_webp_features(features: bytes) -> None:
+    if len(features) != 10 or features[0] & 2:
+        raise ValueError("invalid or animated WebP")
+
+
+def _webp_chunk(payload: bytes, offset: int) -> tuple[bytes, int]:
+    tag = payload[offset : offset + 4]
+    size = int.from_bytes(payload[offset + 4 : offset + 8], "little")
+    end = offset + 8 + size
+    if end > len(payload) or tag in {b"ANIM", b"ANMF"}:
+        raise ValueError("incomplete or animated WebP")
+    if tag == b"VP8X":
+        _check_webp_features(payload[offset + 8 : end])
+    return tag, end + size % 2
+
+
+def _check_webp(payload: bytes) -> None:
+    _check_webp_header(payload)
+    offset, frames = 12, 0
+    while offset + 8 <= len(payload):
+        tag, offset = _webp_chunk(payload, offset)
+        frames += int(tag in {b"VP8 ", b"VP8L"})
+    if offset != len(payload) or frames != 1:
+        raise ValueError("expected one complete WebP frame")
+
+
+def _jpeg_segment_end(payload: bytes, start: int) -> int:
+    size = int.from_bytes(payload[start : start + 2], "big")
+    if size < 2 or start + size > len(payload):
+        raise ValueError("invalid JPEG segment length")
+    return start + size
+
+
+def _check_jpeg(payload: bytes) -> None:
+    # Skip length-delimited metadata (including embedded thumbnails), stuffed
+    # entropy bytes and restart markers. Only padding may follow the first EOI.
+    marker = re.compile(rb"\xff([^\x00\xff\xd0-\xd7])")
+    offset = 2
+    while match := marker.search(payload, offset):
+        if match[1] == b"\xd9":
+            if payload[match.end() :].strip(b"\x00 \r\n\t"):
+                raise ValueError("unexpected data after JPEG")
+            return
+        if match[1] == b"\xd8":
+            raise ValueError("nested JPEG stream")
+        offset = _jpeg_segment_end(payload, match.end())
+    raise ValueError("incomplete JPEG")
 
 
 def _raster_format(payload: bytes) -> str:
     if payload.startswith(b"\x89PNG\r\n\x1a\n"):
         _check_png(payload)
         return "png"
-    if payload.startswith(b"\xff\xd8\xff") and payload.endswith(b"\xff\xd9"):
+    if payload.startswith(b"\xff\xd8\xff"):
+        _check_jpeg(payload)
         return "jpeg"
     if payload.startswith(b"RIFF"):
         _check_webp(payload)
@@ -249,6 +297,16 @@ def _decode_static(image: pyvips.Image, kind: Literal["icon", "screenshot"]) -> 
     return float(width), float(height)
 
 
+def _load_raster(payload: bytes, image_format: str) -> pyvips.Image:
+    import pyvips
+
+    # Explicit buffer loaders prevent fallback to unrelated formats or filenames.
+    loader = getattr(pyvips.Image, image_format + "load_buffer", None)
+    if loader is None:
+        raise ImportError("native image codec unavailable")
+    return loader(payload, access="sequential", fail_on="warning")
+
+
 def _inspect_raster(payload: bytes, kind: Literal["icon", "screenshot"]) -> tuple[str, float, float]:
     try:
         import pyvips
@@ -257,9 +315,7 @@ def _inspect_raster(payload: bytes, kind: Literal["icon", "screenshot"]) -> tupl
 
     try:
         image_format = _raster_format(payload)
-        # Explicit buffer loaders prevent fallback to unrelated formats or filenames.
-        loader = getattr(pyvips.Image, image_format + "load_buffer")
-        image = loader(payload, access="sequential", fail_on="warning")
+        image = _load_raster(payload, image_format)
         return image_format, *_decode_static(image, kind)
     except (pyvips.Error, ValueError, Warning):
         raise ValueError("raster must satisfy complete static image decoding requirements") from None

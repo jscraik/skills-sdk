@@ -82,6 +82,42 @@ def test_missing_final_byte_is_rejected(image_format: str) -> None:
         inspect_plugin_image("icon." + image_format.lower(), payload[:-1])
 
 
+def test_complete_jpeg_accepts_padding_only_after_terminator() -> None:
+    payload = _raster("JPEG")
+    padding = b"\x00 \r\n\t"
+    assert inspect_plugin_image("icon.jpg", payload + padding) == ("jpeg", 48.0, 48.0)
+    with pytest.raises(ValueError):
+        inspect_plugin_image("icon.jpg", payload[:-2] + padding)
+
+
+def test_jpeg_ignores_embedded_thumbnail_but_rejects_second_stream() -> None:
+    payload = _raster("JPEG")
+    metadata = b"\xff\xef" + struct.pack(">H", len(payload) + 2) + payload
+    assert inspect_plugin_image("icon.jpg", payload[:2] + metadata + payload[2:]) == ("jpeg", 48.0, 48.0)
+    for suffix in (payload, b"extra\xff\xd9"):
+        with pytest.raises(ValueError):
+            inspect_plugin_image("icon.jpg", payload + suffix)
+
+
+def test_webp_rejects_extra_frame_or_incomplete_chunk() -> None:
+    payload = _raster("WEBP")
+    for suffix in (payload[12:], b"ANMF\x00\x00\x00\x00", b"EXIF\x02\x00\x00\x00x"):
+        combined = b"RIFF" + struct.pack("<I", len(payload) + len(suffix) - 8) + payload[8:] + suffix
+        with pytest.raises(ValueError):
+            inspect_plugin_image("icon.webp", combined)
+
+
+def test_missing_webp_loader_is_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pyvips
+
+    payload = _raster("WEBP")
+    with monkeypatch.context() as settings:
+        settings.setattr(pyvips.Image, "webpload_buffer", None)
+        with pytest.raises(ImportError):
+            inspect_plugin_image("icon.webp", payload)
+    assert inspect_plugin_image("icon.webp", payload) == ("webp", 48.0, 48.0)
+
+
 def test_png_checksum_is_required() -> None:
     payload = _raster("PNG")
     with pytest.raises(ValueError):
