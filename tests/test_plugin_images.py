@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import builtins
-import io
-import os
+import struct
 import warnings
+import zlib
 from collections.abc import Mapping, Sequence
-from typing import IO, Literal
 
 import pytest
 from installed_observed_calibration_smoke import _invoke_untyped_fixture
@@ -16,12 +15,9 @@ from skills_sdk.validation.plugin_images import inspect_plugin_image
 
 
 def _raster(image_format: str, size: tuple[int, int] = (48, 48)) -> bytes:
-    from PIL import Image
+    import pyvips
 
-    buffer = io.BytesIO()
-    with Image.new("RGB", size, color="white") as image:
-        image.save(buffer, format=image_format)
-    return buffer.getvalue()
+    return pyvips.Image.black(*size, bands=3).write_to_buffer("." + image_format.lower())
 
 
 def _svg(
@@ -58,18 +54,38 @@ def test_raster_extension_and_byte_limits() -> None:
             inspect_plugin_image(path, payload)
 
 
-def test_animation_is_unsupported() -> None:
-    from PIL import Image
+def _chunk(tag: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
-    buffer = io.BytesIO()
-    first, second = Image.new("RGB", (48, 48), "white"), Image.new("RGB", (48, 48), "black")
-    try:
-        first.save(buffer, format="PNG", save_all=True, append_images=[second], duration=10)
-    finally:
-        first.close()
-        second.close()
+
+def test_animation_is_unsupported() -> None:
+    import pyvips
+
+    header = _chunk(b"IHDR", struct.pack(">IIBBBBB", 48, 48, 8, 0, 0, 0, 0))
+    frames = _chunk(b"acTL", struct.pack(">II", 2, 0))
+    for index in range(2):
+        frames += _chunk(b"fcTL", struct.pack(">IIIIIHHBB", index, 48, 48, 0, 0, 1, 10, 0, 0))
+        pixels = zlib.compress((bytes(1) + bytes([index * 255]) * 48) * 48)
+        frames += _chunk(b"IDAT", pixels) if not index else _chunk(b"fdAT", struct.pack(">I", 2) + pixels)
+    png = b"\x89PNG\r\n\x1a\n" + header + frames + _chunk(b"IEND", b"")
+    first = pyvips.Image.black(48, 48, bands=3)
+    webp = first.join(first.invert(), "vertical").write_to_buffer(".webp", page_height=48)
+    for path, payload in [("icon.png", png), ("icon.webp", webp)]:
+        with pytest.raises(ValueError):
+            inspect_plugin_image(path, payload)
+
+
+@pytest.mark.parametrize("image_format", ["PNG", "JPEG", "WEBP"])
+def test_missing_final_byte_is_rejected(image_format: str) -> None:
+    payload = _raster(image_format)
     with pytest.raises(ValueError):
-        inspect_plugin_image("icon.png", buffer.getvalue())
+        inspect_plugin_image("icon." + image_format.lower(), payload[:-1])
+
+
+def test_png_checksum_is_required() -> None:
+    payload = _raster("PNG")
+    with pytest.raises(ValueError):
+        inspect_plugin_image("icon.png", payload[:-1] + bytes([payload[-1] ^ 1]))
 
 
 def _without_decoder(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,7 +98,7 @@ def _without_decoder(monkeypatch: pytest.MonkeyPatch) -> None:
         fromlist: Sequence[str] = (),
         level: int = 0,
     ) -> object:
-        if name == "PIL":
+        if name == "pyvips":
             raise ImportError("optional image decoder unavailable")
         return original(name, globals, locals, fromlist, level)
 
@@ -96,41 +112,32 @@ def test_missing_optional_decoder_is_import_error(monkeypatch: pytest.MonkeyPatc
     assert inspect_plugin_image("icon.svg", _svg()) == ("svg", 48.0, 48.0)
 
 
-def test_permissive_decoder_globals_block_without_mutation(monkeypatch: pytest.MonkeyPatch) -> None:
-    from PIL import ImageFile
+def test_decode_forces_pixels_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pyvips
 
     payload = _raster("JPEG")
+
+    def failed_decode(image: pyvips.Image) -> bytes:
+        raise pyvips.Error("incomplete pixel data")
+
     with monkeypatch.context() as settings:
-        settings.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", True)
+        settings.setattr(pyvips.Image, "write_to_memory", failed_decode)
         with pytest.raises(ValueError):
             inspect_plugin_image("icon.jpg", payload)
-        assert ImageFile.LOAD_TRUNCATED_IMAGES is True
     assert inspect_plugin_image("icon.jpg", payload) == ("jpeg", 48.0, 48.0)
 
 
-def _warn_on_image_open(monkeypatch: pytest.MonkeyPatch) -> None:
-    from PIL import Image
-
-    original = Image.open
-
-    def warned(
-        fp: str | bytes | os.PathLike[str] | os.PathLike[bytes] | IO[bytes],
-        mode: Literal["r"] = "r",
-        formats: list[str] | tuple[str, ...] | None = None,
-    ) -> object:
-        warnings.warn("synthetic caller warning", Image.DecompressionBombWarning, stacklevel=1)
-        return original(fp, mode, formats)
-
-    monkeypatch.setattr(Image, "open", warned)
-
-
 def test_caller_warning_as_error_is_typed_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
-    from PIL import Image
+    import pyvips
+
+    def warned(image: pyvips.Image) -> bytes:
+        warnings.warn("synthetic caller warning", RuntimeWarning, stacklevel=1)
+        return b""
 
     payload = _raster("PNG")
-    _warn_on_image_open(monkeypatch)
-    _assert_decode_warning_blocks(payload, Image.DecompressionBombWarning)
-    monkeypatch.undo()
+    with monkeypatch.context() as settings:
+        settings.setattr(pyvips.Image, "write_to_memory", warned)
+        _assert_decode_warning_blocks(payload, RuntimeWarning)
     assert inspect_plugin_image("icon.png", payload) == ("png", 48.0, 48.0)
 
 

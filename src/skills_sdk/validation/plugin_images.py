@@ -13,13 +13,14 @@ import io
 import math
 import re
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
 
 from skills_sdk.models.plugin_presentation import PresentationFormat
 
 if TYPE_CHECKING:
-    from PIL import Image
+    import pyvips
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 _NAMESPACE = "http://www.w3.org/2000/svg"
@@ -193,32 +194,75 @@ def _inspect_svg(payload: bytes) -> tuple[Literal["svg"], float, float]:
         raise ValueError("SVG must satisfy bounded static image requirements") from None
 
 
-_RASTER_FORMATS = ["PNG", "JPEG", "WEBP"]
+def _png_chunk(payload: bytes, offset: int) -> tuple[bytes, int]:
+    size = int.from_bytes(payload[offset : offset + 4], "big")
+    tag = payload[offset + 4 : offset + 8]
+    end = offset + 8 + size
+    if end + 4 > len(payload) or tag in {b"acTL", b"fcTL", b"fdAT"}:
+        raise ValueError("incomplete or animated PNG")
+    if zlib.crc32(payload[offset + 4 : end]) != int.from_bytes(payload[end : end + 4], "big"):
+        raise ValueError("invalid PNG checksum")
+    return tag, end + 4
+
+
+def _check_png(payload: bytes) -> None:
+    # The native decoder can stop after the last row without consuming IEND.
+    offset = 8
+    while offset + 12 <= len(payload):
+        tag, following = _png_chunk(payload, offset)
+        if tag == b"IEND":
+            if following == offset + 12 == len(payload):
+                return
+            break
+        offset = following
+    raise ValueError("incomplete PNG")
+
+
+def _check_webp(payload: bytes) -> None:
+    if payload[8:12] != b"WEBP" or int.from_bytes(payload[4:8], "little") + 8 != len(payload):
+        raise ValueError("incomplete WebP")
+    if payload[12:16] == b"VP8X" and int.from_bytes(payload[20:21]) & 2:
+        raise ValueError("animated WebP")
+
+
+def _raster_format(payload: bytes) -> str:
+    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        _check_png(payload)
+        return "png"
+    if payload.startswith(b"\xff\xd8\xff") and payload.endswith(b"\xff\xd9"):
+        return "jpeg"
+    if payload.startswith(b"RIFF"):
+        _check_webp(payload)
+        return "webp"
+    raise ValueError("unsupported raster format")
+
+
+def _decode_static(image: pyvips.Image, kind: Literal["icon", "screenshot"]) -> tuple[float, float]:
+    width, height = image.width, image.height
+    _validate_raster_dimensions(width, height, kind)
+    if image.get_typeof("n-pages") and image.get("n-pages") != 1:
+        raise ValueError("animated images are unsupported")
+    # libvips is lazy. Force all pixels only after checking the dimensions.
+    image.write_to_memory()
+    if (image.width, image.height) != (width, height):
+        raise ValueError("raster decoding changed its identity")
+    return float(width), float(height)
 
 
 def _inspect_raster(payload: bytes, kind: Literal["icon", "screenshot"]) -> tuple[str, float, float]:
-    from PIL import Image, ImageFile
+    try:
+        import pyvips
+    except OSError as exc:
+        raise ImportError("native image decoder unavailable") from exc
 
     try:
-        if ImageFile.LOAD_TRUNCATED_IMAGES is not False:
-            raise ValueError("complete decoding cannot use permissive truncation settings")
-        with Image.open(io.BytesIO(payload), formats=_RASTER_FORMATS) as image:
-            image_format, width, height = _verify_raster(image, kind)
-        with Image.open(io.BytesIO(payload), formats=_RASTER_FORMATS) as decoded:
-            _verify_decoded_identity(decoded, image_format, (width, height))
-        return image_format, float(width), float(height)
-    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        image_format = _raster_format(payload)
+        # Explicit buffer loaders prevent fallback to unrelated formats or filenames.
+        loader = getattr(pyvips.Image, image_format + "load_buffer")
+        image = loader(payload, access="sequential", fail_on="warning")
+        return image_format, *_decode_static(image, kind)
+    except (pyvips.Error, ValueError, Warning):
         raise ValueError("raster must satisfy complete static image decoding requirements") from None
-
-
-def _verify_raster(image: Image.Image, kind: Literal["icon", "screenshot"]) -> tuple[str, int, int]:
-    image_format = str(image.format).lower()
-    width, height = image.size
-    _validate_raster_dimensions(width, height, kind)
-    if getattr(image, "is_animated", False) or getattr(image, "n_frames", 1) != 1:
-        raise ValueError("animated images are unsupported")
-    image.verify()
-    return image_format, width, height
 
 
 def _validate_raster_dimensions(width: int, height: int, kind: Literal["icon", "screenshot"]) -> None:
@@ -228,12 +272,6 @@ def _validate_raster_dimensions(width: int, height: int, kind: Literal["icon", "
             raise ValueError("raster dimensions exceed 4096")
     elif not (1 <= width <= 4096 and 1 <= height <= 4096):
         raise ValueError("screenshot dimensions require one through 4096 pixels")
-
-
-def _verify_decoded_identity(image: Image.Image, image_format: str, dimensions: tuple[int, int]) -> None:
-    image.load()
-    if image.size != dimensions or str(image.format).lower() != image_format:
-        raise ValueError("raster decoding changed its identity")
 
 
 def _expected_format(path: str, kind: Literal["icon", "screenshot"]) -> PresentationFormat:
