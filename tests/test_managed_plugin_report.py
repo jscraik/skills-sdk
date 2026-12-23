@@ -87,6 +87,24 @@ def test_authoring_report(capsys: pytest.CaptureFixture[str]) -> None:
     assert data["reference_words"] == {ref: len((AUTHORING / ref).read_text().split())}
 
 
+def test_inspect_rejects_parent_traversal() -> None:
+    with pytest.raises(ValueError, match="unsafe plugin path"):
+        managed_report.inspect(AUTHORING / ".." / AUTHORING.name, REVISION, EXPECTED)
+
+
+def test_reference_words_stream_across_boundaries(tmp_path: Path) -> None:
+    refs = tmp_path / "skills" / "sample" / "references"
+    refs.mkdir(parents=True)
+    (refs / "empty").write_bytes(b"")
+    (refs / "binary").write_bytes(b"word " * 15000 + b"\xff")
+    (refs / "text").write_text("a" * 131073 + "\u2003two\r\nthree\t" + "aa " * 50000, encoding="utf-8")
+    assert managed_report._reference_sizes(tmp_path) == {
+        "skills/sample/references/empty": 0,
+        "skills/sample/references/binary": None,
+        "skills/sample/references/text": 50003,
+    }
+
+
 def test_bad_manifest_preserves_independent_findings(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = shutil.copytree(AUTHORING, tmp_path / "broken")
     (root / "plugin.json").write_text("[]")

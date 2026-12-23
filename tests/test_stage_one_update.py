@@ -3,10 +3,12 @@
 import asyncio
 from pathlib import Path
 
+import pytest
 from test_plugin_quality_update import _update
 from test_stage_one_intake import _plugin_input, _source_context, _Verifier
 
 from skills_sdk.evaluation.plugin_quality import check_plugin_quality
+from skills_sdk.intake import stage_one
 from skills_sdk.intake.stage_one import stage_one_intake
 from skills_sdk.intake.stage_one_contracts import (
     StageOneBaseline,
@@ -33,6 +35,19 @@ def _update_request(tmp_path: Path) -> StageOneRequest:
     assert quality.baseline.candidate
     baseline = StageOneBaseline(root=prior, candidate=quality.baseline.candidate)
     return request.model_copy(update={"baseline": baseline})
+
+
+def test_unsupported_prior_plugin_stops_before_verification(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = _update_request(tmp_path)
+    assert request.baseline
+    prior = stage_one._prior_capture(request, request.baseline)
+    unsupported = prior.model_copy(update={"skills": ()})
+    monkeypatch.setattr(stage_one, "_prior_capture", lambda request, baseline: unsupported)
+    verifier = _Verifier()
+    result = stage_one_intake(request, verifier=verifier)
+    assert isinstance(result, StageOneBlocked)
+    assert (result.gate, result.code) == ("D", "stage_one_unsupported_profile")
+    assert not verifier.calls
 
 
 def test_update_recaptures_full_baseline_before_quality(tmp_path: Path) -> None:

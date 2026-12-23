@@ -81,8 +81,24 @@ def duplicate_listing(root: Path, manifest: dict[str, object]) -> list[Finding]:
     return []
 
 
-def _skill_dirs(root: Path) -> list[Path]:
-    return sorted(path for path in (root / "skills").glob("*") if (path / "SKILL.md").is_file())
+def _linked_input(path: Path) -> Path | None:
+    inputs = (path, path / "SKILL.md", path / "agents", path / "agents/openai.yaml")
+    return next((item for item in inputs if item.is_symlink()), None)
+
+
+def _skill_dirs(root: Path, row: int, findings: list[Finding]) -> list[Path]:
+    skills = root / "skills"
+    if skills.is_symlink():
+        findings.append(Finding(row, "skill_path_unsafe", "skills"))
+        return []
+    safe = []
+    for path in sorted(skills.glob("*")):
+        link = _linked_input(path)
+        if link is not None:
+            findings.append(Finding(row, "skill_path_unsafe", link.relative_to(root).as_posix()))
+        elif (path / "SKILL.md").is_file():
+            safe.append(path)
+    return safe
 
 
 def _descend(directories: list[str]) -> list[str]:
@@ -138,22 +154,27 @@ def invocation_mismatch(root: Path) -> list[Finding]:
     A mismatch changes who can reach the skill in that host. Malformed input is a located finding.
     """
     found: list[Finding] = []
-    for skill in _skill_dirs(root):
+    for skill in _skill_dirs(root, 10, found):
         location = skill.relative_to(root).as_posix()
         found.extend(Finding(10, item.code, f"{location}/{item.path}") for item in invocation_findings(skill))
     return found
 
 
-def _regular_files(paths: list[Path]) -> list[Path]:
-    return [path for path in paths if not path.is_symlink()]
+def _linked_dirs(folder: str, dirs: list[str]) -> list[Path]:
+    return [Path(folder) / name for name in dirs if (Path(folder) / name).is_symlink()]
 
 
 def _walk_references(references: Path, on_error: Callable[[OSError], None]) -> list[Path]:
     """Regular files under references/, reporting each directory it cannot list through on_error."""
+    if references.is_symlink():
+        return [references]
     if not references.is_dir():
         return []
-    paths = [Path(folder) / name for folder, _, names in os.walk(references, onerror=on_error) for name in names]
-    return sorted(_regular_files(paths))
+    paths: list[Path] = []
+    for folder, dirs, names in os.walk(references, onerror=on_error):
+        paths.extend(Path(folder) / name for name in names)
+        paths.extend(_linked_dirs(folder, dirs))
+    return sorted(paths)
 
 
 def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]]:
@@ -165,7 +186,18 @@ def _reference_files(root: Path, skill: Path) -> tuple[list[Path], list[Finding]
         location = Path(error.filename) if error.filename else references
         errors.append(Finding(11, "reference_dir_unreadable", location.relative_to(root).as_posix()))
 
-    return _walk_references(references, unreadable), errors
+    paths = _walk_references(references, unreadable)
+    return _checked_references(root, paths, errors), errors
+
+
+def _checked_references(root: Path, paths: list[Path], errors: list[Finding]) -> list[Path]:
+    files = []
+    for path in paths:
+        if path.is_symlink():
+            errors.append(Finding(11, "reference_path_unsafe", path.relative_to(root).as_posix()))
+        elif path.is_file():
+            files.append(path)
+    return files
 
 
 def _missing_notes(line: str) -> list[str]:
@@ -179,7 +211,7 @@ def _missing_notes(line: str) -> list[str]:
 
 def _path_pattern(relative: str) -> re.Pattern[str]:
     """Match this exact path, not a longer path that contains it."""
-    return re.compile(rf"(?<![\w-]){re.escape(relative)}(?![\w/-]|\.\w)")
+    return re.compile(rf"(?<![\w./-])(?:\./)?{re.escape(relative)}(?![\w/-]|\.\w)")
 
 
 def _mentions(relative: str, line: str) -> bool:
@@ -220,7 +252,10 @@ def _skill_reference_findings(root: Path, skill: Path) -> list[Finding]:
 
 def reference_notes(root: Path) -> list[Finding]:
     """Every reference file is linked from SKILL.md with a condition, an approximate size and a reading mode."""
-    return [finding for skill in _skill_dirs(root) for finding in _skill_reference_findings(root, skill)]
+    found: list[Finding] = []
+    for skill in _skill_dirs(root, 11, found):
+        found.extend(_skill_reference_findings(root, skill))
+    return found
 
 
 def check_rows(root: Path) -> dict[int, list[Finding]]:

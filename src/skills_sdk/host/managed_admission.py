@@ -69,7 +69,6 @@ class Decision:
     stage: Literal["01", "02", "03"]
     reason: str
     missing: tuple[str, ...] = ()
-    evidence: Review | None = None
 
     @property
     def ready(self) -> bool:
@@ -182,7 +181,7 @@ async def _quality(identity: StageOneReady, handoff: StageOnePluginHandoff, poli
     assert result.final_capture is not None
     review = Review(identity, result, _quality_checks(result.final_capture))
     if missing := await _bounded(lambda budget: _missing(review, policy, budget), policy.intake_timeout):
-        return Decision("02", "review_required", missing, review)
+        return Decision("02", "review_required", missing)
     return review
 
 
@@ -288,7 +287,7 @@ def _security(review: Review, safety: object, policy: ManagedPolicy, budget: _Bu
 
 def _finish(review: Review, policy: ManagedPolicy, budget: _Budget) -> Decision:
     if missing := _missing(review, policy, budget):
-        return Decision("03", "review_required", missing, review)
+        return Decision("03", "review_required", missing)
     handoff = review.identity.handoff
     if not isinstance(handoff, StageOnePluginHandoff):
         return Decision("03", "whole_plugin_required")
@@ -303,7 +302,7 @@ def _fresh_decision(review: Review, handoff: StageOnePluginHandoff, scanner: Ski
         return Decision("03", "scan_expired")
     if blocker := assess_plugin_pre_execution_safety(handoff.root, review.safety, policy=POLICY):
         return Decision("03", blocker.code)
-    return Decision("03", "evaluation_preparation", evidence=review)
+    return Decision("03", "evaluation_preparation")
 
 
 async def admit_managed_plugin(request: object, safety: object, policy: ManagedPolicy) -> Decision:

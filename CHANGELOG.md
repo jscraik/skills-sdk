@@ -11,10 +11,11 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Bound memory use when counting words in managed plugin references.
 - Check repository plugin updates against their complete prior capture.
-  The managed admission API joins identity, quality and offline NVIDIA
-  SkillSpector checks before asking the operator's verifier to authenticate
-  independent approvals for evaluation preparation.
+  The managed admission API combines identity, quality and offline NVIDIA
+  SkillSpector checks with independent approvals authenticated by the
+  operator's verifier.
 - Route complete SkillSpector reports with findings to independent review.
 - Restore managed admission worker capacity when a process forks.
 - Detect directory permission changes in delivered managed plugin copies.

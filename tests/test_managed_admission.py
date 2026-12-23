@@ -95,7 +95,8 @@ def test_managed_identity_and_mechanical_stops(tmp_path: Path) -> None:
     invalid = request.model_copy(update={"children": ()})
     assert asyncio.run(admit_managed_plugin(invalid, None, policy)).stage == "01"
     assert not authority.budgets
-    assert asyncio.run(admit_managed_plugin(request, None, policy)).stage == "02"
+    blocked = asyncio.run(admit_managed_plugin(request, None, policy))
+    assert blocked == service.Decision("02", "mechanical_checks_blocked")
     assert not authority.reviews
 
 
@@ -126,8 +127,9 @@ def test_update_rechecks_review_and_permission_expansion(tmp_path: Path, monkeyp
     assert "plugin.json" in verifier.reviews[-1].changed_paths
     verifier.missing.clear()
     accepted = asyncio.run(admit_managed_plugin(request, evidence, policy))
-    assert accepted.ready and accepted.evidence and accepted.evidence.scans
-    assert not accepted.evidence.quality.execution_authorized
+    assert accepted.ready and verifier.reviews[-1].scans
+    assert not verifier.reviews[-1].quality.execution_authorized
+    assert vars(accepted).keys() == vars(rejected).keys() == {"stage", "reason", "missing"}
 
 
 def test_incomplete_reviews_stop_before_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

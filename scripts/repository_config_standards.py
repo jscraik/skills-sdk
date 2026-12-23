@@ -189,7 +189,7 @@ def _circleci_contract_bound(root: Path) -> bool:
     if not path.is_file():
         return False
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    contract = "".join(line for line in lines if not line.lstrip().startswith("#"))
+    contract = "".join("\n" if line.lstrip().startswith("#") else line for line in lines)
     return all(fragment in contract for fragment in CIRCLECI_CONTRACT_FRAGMENTS)
 
 

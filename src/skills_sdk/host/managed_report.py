@@ -39,13 +39,26 @@ def _profile_findings(root: Path, profile: Expectations, mode: DeveloperMetadata
     return [asdict(item) for item in result.findings]
 
 
+def _reference_word_count(path: Path) -> int:
+    """Count word starts across chunks using the whitespace rules of str.split()."""
+    count = 0
+    in_word = False
+    with path.open(encoding="utf-8") as stream:
+        while chunk := stream.read(64 * 1024):
+            for character in chunk:
+                word_character = not character.isspace()
+                count += word_character and not in_word
+                in_word = word_character
+    return count
+
+
 def _reference_sizes(root: Path) -> dict[str, int | None]:
     sizes: dict[str, int | None] = {}
     for path in sorted(root.glob("skills/*/references/**/*")):
         if not path.is_file():
             continue
         try:
-            sizes[path.relative_to(root).as_posix()] = len(path.read_text(encoding="utf-8").split())
+            sizes[path.relative_to(root).as_posix()] = _reference_word_count(path)
         except UnicodeDecodeError:
             sizes[path.relative_to(root).as_posix()] = None
     return sizes
@@ -127,6 +140,8 @@ type _CheckoutInventory = tuple[_Inventory, dict[str, int]]
 
 def _capture_checkout(root: Path) -> _CheckoutInventory:
     """Capture managed payload without opening repository metadata at its root."""
+    if ".." in root.parts:
+        raise ValueError("unsafe plugin path")
     descriptor = _open_directory_tree(root)
     directory_modes: dict[str, int] = {}
     try:

@@ -37,6 +37,9 @@ GUIDE = "skills/example-skill/references/guide.md"
     ("note", "expected"),
     [
         (GOOD_NOTE, []),
+        (GOOD_NOTE.replace("references/", "./references/"), []),
+        (GOOD_NOTE.replace("references/", "docs/references/"), ["reference_unlinked"]),
+        (GOOD_NOTE.replace("references/", "../references/"), ["reference_unlinked"]),
         (None, ["reference_unlinked"]),
         ("Read `references/guide.md`; about 1,500 words; search by heading.\n", ["reference_condition_missing"]),
         (
@@ -61,6 +64,25 @@ def test_row_11_requires_a_reading_note_on_every_reference(
     tmp_path: Path, note: str | None, expected: list[str]
 ) -> None:
     assert _row_11(_with_reference(tmp_path, note)) == [(code, GUIDE) for code in expected]
+
+
+@pytest.mark.parametrize("relative", ["skills", "skills/example-skill", "skills/example-skill/SKILL.md"])
+def test_rows_reject_linked_skill_inputs(tmp_path: Path, relative: str) -> None:
+    root = _with_reference(tmp_path, GOOD_NOTE)
+    path = root / relative
+    target = path.rename(tmp_path / "outside")
+    path.symlink_to(target)
+    findings = _hygiene(root)
+    for row in (10, 11):
+        assert (row, "skill_path_unsafe", relative) in findings
+
+
+@pytest.mark.parametrize("relative", ["skills/example-skill/references", GUIDE])
+def test_row_11_rejects_linked_references(tmp_path: Path, relative: str) -> None:
+    root = _with_reference(tmp_path, GOOD_NOTE)
+    path = root / relative
+    path.symlink_to(path.rename(tmp_path / "outside"))
+    assert _row_11(root) == [("reference_path_unsafe", relative)]
 
 
 def test_row_11_ignores_a_skill_without_references(tmp_path: Path) -> None:

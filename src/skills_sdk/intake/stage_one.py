@@ -169,8 +169,18 @@ def _capture_baseline(request: StageOneRequest) -> _Capture | StageOneBlocked | 
     actual = _prior_capture(request, baseline)
     if actual.status != "pass":
         return _capture_failure("D", actual, request.candidate)
-    if actual.candidate != baseline.candidate or baseline.candidate.package_id != request.candidate.package_id:
+    if actual.candidate != baseline.candidate:
         return _stop(request, "D", "stage_one_baseline_mismatch")
+    return _check_prior_profile(request, actual, baseline)
+
+
+def _check_prior_profile(
+    request: StageOneRequest, actual: _Capture, baseline: StageOneBaseline
+) -> _Capture | StageOneBlocked:
+    if baseline.candidate.package_id != request.candidate.package_id:
+        return _stop(request, "D", "stage_one_baseline_mismatch")
+    if not _supported_capture(actual):
+        return _stop(request, "D", "stage_one_unsupported_profile")
     return actual
 
 

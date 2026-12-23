@@ -1,6 +1,7 @@
 """Validate the SkillSpector JSON boundary without needing a Docker daemon."""
 
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -41,8 +42,13 @@ def _docker_report(command: list[str], stop: Event) -> None:
     assert required <= set(command)
     assert "SKILLSPECTOR_OSV_DB_PATH=/opt/osv-db" in command
     assert not stop.is_set()
-    mounts = [entry.split(",")[1][4:] for entry in command if entry.startswith("type=bind,")]
-    child, output = map(Path, mounts)
+    required.update({"--rm", "--pids-limit=64", "--memory=1g", "--cpus=1", "--tmpfs=/tmp:rw,noexec,nosuid,size=64m"})
+    assert required <= set(command)
+    assert command[command.index("--ulimit") + 1] == "fsize=2097152"
+    assert command[command.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
+    mounts = [entry for entry in command if entry.startswith("type=bind,")]
+    child, output = (Path(entry.split(",")[1][4:]) for entry in mounts)
+    assert mounts == [f"type=bind,src={child},dst=/scan,readonly", f"type=bind,src={output},dst=/reports"]
     assert (child / "SKILL.md").is_file() and AUTHORING not in child.parents
     (output / "scan.json").write_text(json.dumps(_payload(child.name)))
 

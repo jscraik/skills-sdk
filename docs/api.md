@@ -1167,8 +1167,11 @@ The entry point returns `blocked` with its first stopped gate,
 confirmed evidence version and consumer inputs. For a
 `StageOneSkillHandoff`, pass its `root`, `request`, `baseline_root` and
 `assessment` to `check_local_quality`. For a `StageOnePluginHandoff`, pass
-`root`, `request`, `assessments` and `presentation_request` to
-`check_plugin_quality`. Both consumers retain their own recapture and
+`handoff.root` and `handoff.request` to `check_plugin_quality` with
+`assessments=dict(handoff.assessment_items)`,
+`presentation_request=handoff.presentation_request` and
+`baseline_root=handoff.baseline_root`. Updates require this prior root
+for baseline revalidation. Both consumers retain their own recapture and
 quality gates. Freshness describes the instant the verifier confirms the
 view. The handoff grants no release authority.
 
@@ -1775,6 +1778,9 @@ if decision.ready:
 else:
     print(decision.stage, decision.reason, decision.missing)
 ```
+
+The caller receives the stage, reason and missing obligations. The trusted
+verifier handles the full review evidence, including local paths.
 
 1. Supply a repository `StageOneRequest` with plugin and child pins, supplied
    assessments and presentation evidence. Updates use the version 4 quality
