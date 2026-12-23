@@ -52,6 +52,9 @@ GUIDE = "skills/example-skill/references/guide.md"
             ["reference_condition_missing", "reference_size_missing", "reference_read_mode_missing"],
         ),
         ("Read `references/guide.md` when needed; ~5,000 tokens; read once in full.\n", []),
+        ("See `references/guide.md` when needed; about 30 lines. Read the file in full.\n", []),
+        ("See `references/guide.md` when needed; about 30 lines. Read the full file.\n", []),
+        ("See `references/guide.md` when needed; about 30 lines. Read the file once.\n", []),
     ],
 )
 def test_row_11_requires_a_reading_note_on_every_reference(

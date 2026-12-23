@@ -12,6 +12,16 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Check repository plugin updates against their complete prior capture.
+  The managed admission API joins identity, quality and offline NVIDIA
+  SkillSpector checks before asking the operator's verifier to authenticate
+  independent approvals for evaluation preparation.
+- Route complete SkillSpector reports with findings to independent review.
+- Restore managed admission worker capacity when a process forks.
+- Detect directory permission changes in delivered managed plugin copies.
+- Report unreadable managed payload directories and recognise more reference reading instructions.
+- Pass remaining I/O deadlines to managed approval and permission verifiers.
+
 - Run `skills-sdk check-managed-plugin` to check a plugin and its skills
   together and optionally compare a delivered copy. Staging still requires
   the remaining checks and independent reviews.
