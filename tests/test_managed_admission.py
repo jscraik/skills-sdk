@@ -5,10 +5,10 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event
+from threading import BoundedSemaphore, Event
 from typing import Any
 
 import pytest
@@ -163,6 +163,44 @@ def test_admission_blocks_when_reviewer_exceeds_deadline(
     monkeypatch.setattr(verifier, "verified", review)
     decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
     assert (decision.stage, decision.reason) == (stage, reason)
+
+
+def test_admission_capacity_has_retryable_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service._WORK_STATE, "slots", BoundedSemaphore(0))
+    policy = ManagedPolicy(_Authority(), EXPECTED, _profile())
+    decision = asyncio.run(admit_managed_plugin(_update_request(tmp_path), None, policy))
+    assert decision == service.Decision("02", "admission_capacity_exceeded")
+
+
+@pytest.mark.parametrize("reason", ["skillspector_image_unpinned", "skillspector_database_stale"])
+def test_scanner_profile_reason_survives_screening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    request = _update_request(tmp_path)
+    profile = _profile()
+    if reason == "skillspector_database_stale":
+        profile = replace(profile, database_expires=datetime.now(UTC))
+    else:
+        profile = replace(profile, image="latest")
+    policy = replace(_fixture_policy(monkeypatch, _Authority()), scanner=profile)
+    decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
+    assert decision == service.Decision("03", reason)
+
+
+def test_final_scanner_profile_recheck_retains_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = _update_request(tmp_path)
+    policy = _fixture_policy(monkeypatch, _Authority())
+    original = service.SkillSpector.check
+    calls = iter([True, False])
+
+    def check(profile: service.SkillSpector) -> None:
+        if next(calls):
+            return original(profile)
+        original(replace(profile, database_expires=datetime.now(UTC)))
+
+    monkeypatch.setattr(service.SkillSpector, "check", check)
+    decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
+    assert decision == service.Decision("03", "skillspector_database_stale")
 
 
 def test_missing_scanner_stops_before_final_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

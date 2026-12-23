@@ -25,6 +25,10 @@ from skills_sdk.validation.plugin_package import validate_plugin_package
 _MAX_REPORT = 2 * 1024 * 1024
 
 
+class ScannerProfileError(ValueError):
+    """The operator must correct the pinned image or offline database."""
+
+
 @dataclass(frozen=True, slots=True)
 class SkillSpector:
     """Trusted local v2.14.0 image with offline OSV data baked into the image."""
@@ -35,9 +39,9 @@ class SkillSpector:
     def check(self) -> None:
         """Never pull a tag or fall back to an online database."""
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", self.image):
-            raise ValueError("skillspector_image_unpinned")
+            raise ScannerProfileError("skillspector_image_unpinned")
         if self.database_expires <= datetime.now(UTC):
-            raise ValueError("skillspector_database_stale")
+            raise ScannerProfileError("skillspector_database_stale")
 
 
 @dataclass(frozen=True, slots=True)

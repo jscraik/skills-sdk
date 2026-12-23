@@ -1781,6 +1781,9 @@ else:
 
 The caller receives the stage, reason and missing obligations. The trusted
 verifier handles the full review evidence, including local paths.
+Retry `admission_capacity_exceeded` when a worker becomes available.
+For `skillspector_image_unpinned`, pin the scanner image by digest.
+For `skillspector_database_stale`, refresh the offline database.
 
 1. Supply a repository `StageOneRequest` with plugin and child pins, supplied
    assessments and presentation evidence. Updates use the version 4 quality

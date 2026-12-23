@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 
 from skills_sdk.evaluation.plugin_quality import check_plugin_quality
 from skills_sdk.host.managed_report import POLICY, Expectations, inspect
-from skills_sdk.host.skillspector import Scan, SkillSpector, scan_children
+from skills_sdk.host.skillspector import Scan, ScannerProfileError, SkillSpector, scan_children
 from skills_sdk.intake.stage_one_caller import StageOneCaller, StageOneDeadlineVerifier
 from skills_sdk.intake.stage_one_contracts import StageOnePluginHandoff, StageOneReady
 from skills_sdk.models.plugin import PluginPackageValidation
@@ -105,10 +105,14 @@ class _Budget:
     stop: Event = field(default_factory=Event)
 
 
+class _CapacityExceeded(ValueError):
+    """All admission workers are occupied."""
+
+
 async def _bounded[T](work: Callable[[_Budget], T], timeout: float) -> T:
     """Keep abandoned work charged until the worker actually exits."""
     if not _WORK_STATE.slots.acquire(blocking=False):
-        raise ValueError("admission capacity exceeded")
+        raise _CapacityExceeded("admission capacity exceeded")
     budget = _Budget(monotonic() + timeout)
     try:
         future = _WORK_STATE.executor.submit(copy_context().run, work, budget)
@@ -280,6 +284,8 @@ def _security(review: Review, safety: object, policy: ManagedPolicy, budget: _Bu
         return Decision("03", "safety_capture_mismatch")
     try:
         complete = _security_review(review, parsed, policy.scanner, budget.stop)
+    except ScannerProfileError:
+        raise
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
         return Decision("03", "skillspector_incomplete")
     return _finish(_delta(complete, policy, budget), policy, budget)
@@ -315,13 +321,24 @@ async def admit_managed_plugin(request: object, safety: object, policy: ManagedP
         return Decision("01", "whole_plugin_required")
     try:
         quality = await _quality(identity, handoff, policy)
-    except (OSError, TypeError, ValueError, RecursionError):
-        return Decision("02", "evidence_unavailable")
+    except (OSError, TypeError, ValueError, RecursionError) as error:
+        return Decision("02", _failure_reason(error, "evidence_unavailable"))
     return quality if isinstance(quality, Decision) else await _screen(quality, safety, policy)
+
+
+def _failure_reason(error: Exception, default: str) -> str:
+    if isinstance(error, _CapacityExceeded):
+        return "admission_capacity_exceeded"
+    if isinstance(error, ScannerProfileError) and str(error) in {
+        "skillspector_image_unpinned",
+        "skillspector_database_stale",
+    }:
+        return str(error)
+    return default
 
 
 async def _screen(quality: Review, safety: object, policy: ManagedPolicy) -> Decision:
     try:
         return await _bounded(lambda budget: _security(quality, safety, policy, budget), 3600)
-    except (OSError, TypeError, ValueError, RecursionError):
-        return Decision("03", "security_evidence_unavailable")
+    except (OSError, TypeError, ValueError, RecursionError) as error:
+        return Decision("03", _failure_reason(error, "security_evidence_unavailable"))
