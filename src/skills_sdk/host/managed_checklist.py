@@ -44,6 +44,8 @@ SIZE = re.compile(
 )
 READ_MODE = re.compile(
     r"\b(?:read (?:it |this |the |them )?(?:once|in full|fully|all|whole|entire|complete)"
+    r"|read (?:the |this )?full (?:file|reference|document)"
+    r"|read (?:the |this )?(?:file|reference|document) (?:once|in full|fully)"
     r"|search (?:it |the file )?by|skim|scan|grep|do not read)\b",
     re.IGNORECASE,
 )
@@ -92,10 +94,10 @@ def _descend(directories: list[str]) -> list[str]:
     return [name for name in directories if name not in MAINTENANCE_NAMES and name != ".git"]
 
 
-def _maintenance_entries(root: Path) -> list[Path]:
+def _maintenance_entries(root: Path, on_error: Callable[[OSError], None]) -> list[Path]:
     """Walk the payload at any depth without following links; report each match once, not its contents."""
     found: list[Path] = []
-    for folder, directories, files in os.walk(root):
+    for folder, directories, files in os.walk(root, onerror=on_error):
         found.extend(Path(folder) / name for name in (*directories, *files) if name in MAINTENANCE_NAMES)
         directories[:] = _descend(directories)
     return sorted(found)
@@ -103,8 +105,15 @@ def _maintenance_entries(root: Path) -> list[Path]:
 
 def maintenance_files(root: Path) -> list[Finding]:
     """Row 8: source-maintenance files ship to users only when the distribution contract says so."""
-    found = _maintenance_entries(root)
-    return [Finding(8, "maintenance_file_in_payload", entry.relative_to(root).as_posix()) for entry in found]
+    errors: list[Finding] = []
+
+    def unreadable(error: OSError) -> None:
+        location = Path(error.filename) if error.filename else root
+        errors.append(Finding(8, "maintenance_payload_unreadable", location.relative_to(root).as_posix()))
+
+    found = _maintenance_entries(root, unreadable)
+    entries = [Finding(8, "maintenance_file_in_payload", entry.relative_to(root).as_posix()) for entry in found]
+    return entries + sorted(errors, key=lambda finding: finding.path)
 
 
 def _has_text(path: Path) -> bool:

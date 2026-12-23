@@ -142,6 +142,27 @@ def test_incomplete_reviews_stop_before_scan(tmp_path: Path, monkeypatch: pytest
     assert all(not review.scans for review in verifier.reviews)
 
 
+@pytest.mark.parametrize(
+    ("stage", "reason"),
+    [("02", "evidence_unavailable"), ("03", "security_evidence_unavailable")],
+)
+def test_admission_blocks_when_reviewer_exceeds_deadline(
+    stage: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = _update_request(tmp_path)
+    verifier = _Authority()
+    policy = _fixture_policy(monkeypatch, verifier)
+
+    def review(evidence: Review, *, timeout_seconds: float) -> frozenset[str]:
+        if bool(evidence.scans) == (stage == "03"):
+            raise TimeoutError("reviewer deadline expired")
+        return frozenset(evidence.obligations)
+
+    monkeypatch.setattr(verifier, "verified", review)
+    decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
+    assert (decision.stage, decision.reason) == (stage, reason)
+
+
 def test_missing_scanner_stops_before_final_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     request = _update_request(tmp_path)
     verifier = _Authority()

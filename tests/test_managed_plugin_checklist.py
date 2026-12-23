@@ -8,6 +8,7 @@ Rerun this module whenever the SOP checklist or the commands it names change.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -334,6 +335,19 @@ def test_row_8_finds_nested_maintenance_folders(tmp_path: Path) -> None:
     nested.mkdir(parents=True)
     (nested / "test_helper.py").write_text("", encoding="utf-8")
     assert _hygiene(root) == [(8, "maintenance_file_in_payload", "skills/example-skill/scripts/tests")]
+
+
+def test_row_8_reports_unreadable_payload(tmp_path: Path) -> None:
+    root = _licensed_copy(tmp_path)
+    payload = root / "assets" / "unreadable"
+    payload.mkdir(parents=True, exist_ok=True)
+    payload.chmod(0)
+    try:
+        if os.access(payload, os.R_OK):
+            pytest.skip("the runner can read a mode-000 directory")
+        assert _hygiene(root) == [(8, "maintenance_payload_unreadable", "assets/unreadable")]
+    finally:
+        payload.chmod(0o755)
 
 
 def test_row_8_leaves_version_control_to_the_archive_check(tmp_path: Path) -> None:

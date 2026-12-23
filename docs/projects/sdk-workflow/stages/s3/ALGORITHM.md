@@ -53,7 +53,7 @@ implements D under the [security policy](../../../../workflow.md#applicable-secu
 | A | One parse and input check. Missing or invalid input returns a typed blocker. | The local ingress check calls no external service. |
 | B | A finite sequence of captures and comparisons. Failed verification or source drift blocks. | A wall-clock bound for stalled filesystem access is unverified. |
 | C | One clock comparison after ingress. Invalid time blocks at A. | No external dependency in the comparison. |
-| D | Missing authority or proof holds the handoff. | The service bounds its wait and discards late evidence. Operators must enforce the supplied callback timeout in their adapters. |
+| D | Missing authority or proof holds the handoff. | Expired verification blocks with `evidence_unavailable` during quality review or `security_evidence_unavailable` during security review. Operators must enforce the supplied callback timeout in their adapters. |
 
 ## Worked cases and coverage
 
