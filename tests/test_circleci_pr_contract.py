@@ -18,6 +18,13 @@ from test_validation_performance import ROOT, _fixture_environment, _git, _repos
 _MOCK_CURL = (
     "#!/usr/bin/env python3\nimport json, os, subprocess, sys\nfrom pathlib import Path\n"
     "if os.environ.get('CI_METADATA_FAILURE'): sys.exit(22)\n"
+    "if '/stacks/' in sys.argv[-1]:\n"
+    " assert sys.argv[-1].endswith('/stacks/7')\n"
+    " file=Path(os.environ['CI_STACK'])\n"
+    " print(file.read_text())\n"
+    " if os.environ.get('CI_STACK_NEXT'): file.write_text(os.environ['CI_STACK_NEXT'])\n"
+    " assert not any('Authorization' in arg for arg in sys.argv)\n"
+    " sys.exit(0)\n"
     "if '/git/ref/heads/' in sys.argv[-1]:\n"
     " use_sync=sys.argv[-1].endswith('/main') and 'CI_SYNC_MAIN_METADATA' in os.environ\n"
     " name='CI_SYNC_MAIN_METADATA' if use_sync else 'CI_MAIN_METADATA'\n"
@@ -335,9 +342,10 @@ def _configure_case(fixture: _CircleCIFixture, case: str) -> None:
     fixture.metadata.write_text(json.dumps(data))
 
 
-def _run_circleci_contract(fixture: _CircleCIFixture) -> subprocess.CompletedProcess[str]:
+def _run_circleci_contract(fixture: _CircleCIFixture, *, trace: bool = False) -> subprocess.CompletedProcess[str]:
+    options = ["-x"] if trace else []
     return subprocess.run(
-        ["bash", str(ROOT / "scripts/circleci_pr_contract.sh")],
+        ["bash", *options, str(ROOT / "scripts/circleci_pr_contract.sh")],
         cwd=fixture.checkout.root,
         env=fixture.environment,
         capture_output=True,

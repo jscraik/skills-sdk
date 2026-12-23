@@ -36,9 +36,17 @@ else
   [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
   pr_metadata > "$metadata/pr.json"
   BASE_BRANCH="$(jq -er '.base.ref' "$metadata/pr.json")"
+  stacked=false
   case "$BASE_BRANCH" in
     main|gitbook-sync) ;;
-    *) echo "Unsupported SDK PR target" >&2; exit 1 ;;
+    *)
+      # Reject unsafe refspecs and URL components before fetching anything by branch.
+      [[ "$BASE_BRANCH" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9._/-]*$ ]] || exit 1
+      git check-ref-format "refs/heads/$BASE_BRANCH"
+      stack_number="$(jq -ser 'select(length == 1) | .[0].stack.number' "$metadata/pr.json")"
+      [[ "$stack_number" =~ ^[1-9][0-9]*$ ]] || exit 1
+      stacked=true
+      ;;
   esac
   # GitHub may calculate its test merge asynchronously after the PR lookup.
   for attempt in 1 2 3 4; do
@@ -73,7 +81,7 @@ else
     echo "Fetched merge does not match GitHub test merge" >&2
     exit 1
   fi
-  if [[ "$merge_base" != "$BASE_SHA" || "$merge_head" != "$HEAD_SHA" ]] || \
+  if [[ ( "$stacked" == false && "$merge_base" != "$BASE_SHA" ) || "$merge_head" != "$HEAD_SHA" ]] || \
     git rev-parse --verify 'refs/ci/pr-merge^3' >/dev/null 2>&1; then
     echo "PR merge parents do not match live base and head" >&2
     exit 1
@@ -132,11 +140,79 @@ else
       fi
     done
   fi
+  # Pin the complete GitHub stack. Only main can supply trusted controls.
+  verify_stack() {
+    local pr="$1" phase="$2" trunk
+    ref_metadata main > "$metadata/$phase-main.json"
+    trunk="$(ref_sha "$metadata/$phase-main.json" main)"
+    [[ "$trunk" =~ ^[0-9a-f]{40}$ ]] || return 1
+    git fetch --no-tags origin "+refs/heads/main:refs/ci/$phase-main"
+    [[ "$(git rev-parse --verify "refs/ci/$phase-main^{commit}")" == "$trunk" ]] || return 1
+    curl --fail --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 \
+      --header 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/stacks/$stack_number" \
+      > "$metadata/$phase-stack.json"
+    jq -sec --slurpfile pulls "$pr" --argjson number "$PR_NUMBER" --argjson stack "$stack_number" \
+      --arg trunk "$trunk" --arg base "$BASE_SHA" --arg branch "$BASE_BRANCH" --arg head "$HEAD_SHA" '
+      select(length == 1 and ($pulls | length) == 1) | .[0] as $s | $pulls[0] as $pr |
+      $pr.base.repo.id as $repo | $s.pull_requests as $rows | $pr.stack.position as $pos |
+      select($s.open == true and $s.base.ref == "main" and $s.number == $stack and
+             $pr.stack.number == $stack and ($s.id | type) == "number" and $pr.stack.id == $s.id and
+             $pr.stack.base.ref == "main" and $pr.stack.base.sha == $trunk and
+             $pr.number == $number and ($repo | type) == "number" and $pr.head.repo.id == $repo and
+             $pr.base.sha == $base and $pr.base.ref == $branch and $pr.head.sha == $head and
+             ($rows | type) == "array" and $pr.stack.size == ($rows | length) and
+             $pos >= 2 and $pos <= ($rows | length) and $rows[$pos-1].number == $number and
+             $rows[$pos-1].head.ref == $pr.head.ref and $rows[$pos-1].head.sha == $head and
+             $rows[$pos-1].base.ref == $branch and $rows[$pos-1].base.sha == $base) |
+      select(([$rows[].number] | unique | length) == ($rows | length) and
+             ([$rows[].head.ref] | unique | length) == ($rows | length)) |
+      ([$rows[].state == "open"] | index(true)) as $first_open |
+      select($first_open != null and $pos - 1 > $first_open) |
+      select(all(range(0; $rows | length); . as $i | $rows[$i] as $p |
+        $p.head.repo.id == $repo and $p.base.repo.id == $repo and
+        ($p.head.sha | test("^[0-9a-f]{40}$")) and ($p.head.ref | type) == "string" and
+        $p.head.ref != "main" and $p.head.ref != "gitbook-sync" and
+        (if $i < $first_open then $p.state == "closed" and ($p.merged_at | type == "string" and length > 0)
+         else $p.state == "open" and $p.merged_at == null end) and
+        (if $i == $first_open then $p.base.ref == "main" and $p.base.sha == $trunk
+         elif $i == 0 then $p.base.ref == "main"
+         else $p.base.ref == $rows[$i-1].head.ref and $p.base.sha == $rows[$i-1].head.sha end))) |
+      {id:$s.id, trunk:$trunk, position:$pos, first_open:$first_open,
+       layers:[$rows[] | [.number,.head.ref,.head.sha,.base.ref,.base.sha,.merged_at]]}
+    ' "$metadata/$phase-stack.json" > "$metadata/$phase-chain.json"
+    # GitHub stacks merge each layer onto the preceding test merge.
+    local prior="$trunk" number tip ref
+    jq -r '.layers[.first_open:.position-1][] | [.[0], .[2]] | @tsv' \
+      "$metadata/$phase-chain.json" > "$metadata/$phase-parents"
+    while read -r number tip; do
+      [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
+      ref="refs/ci/$phase-parent-$number"
+      git fetch --no-tags origin "+refs/pull/$number/merge:$ref"
+      [[ "$(git show -s --format=%P "$ref")" == "$prior $tip" ]] || return 1
+      [[ "$(git rev-parse --verify "$ref^{tree}")" == "$(git rev-parse --verify "$tip^{tree}")" ]] || return 1
+      prior="$(git rev-parse --verify "$ref^{commit}")"
+    done < "$metadata/$phase-parents"
+    [[ "$merge_base" == "$prior" ]] || return 1
+    [[ "$(git rev-parse --verify "$merge_sha^{tree}")" == "$(git rev-parse --verify "$HEAD_SHA^{tree}")" ]] || return 1
+  }
   validator="$metadata/validator.py"
   template="$metadata/template.md"
   body_file="$metadata/body.md"
-  git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py" > "$validator"
-  git show "$BASE_SHA:.github/PULL_REQUEST_TEMPLATE.md" > "$template"
+  if [[ "$stacked" == true ]]; then
+    verify_stack "$metadata/pr.json" initial
+    trusted_main="$(jq -er .trunk "$metadata/initial-chain.json")"
+    previous="$trusted_main"
+    jq -r '.layers[.first_open:.position][][2]' "$metadata/initial-chain.json" > "$metadata/heads"
+    while read -r layer; do
+      git merge-base --is-ancestor "$previous" "$layer"
+      previous="$layer"
+    done < "$metadata/heads"
+    git show "$trusted_main:.github/scripts/validate_pr_template_body.py" > "$validator"
+    git show "$trusted_main:.github/PULL_REQUEST_TEMPLATE.md" > "$template"
+  else
+    git show "$BASE_SHA:.github/scripts/validate_pr_template_body.py" > "$validator"
+    git show "$BASE_SHA:.github/PULL_REQUEST_TEMPLATE.md" > "$template"
+  fi
   for attempt in 1 2 3 4; do
     pr_metadata > "$metadata/body.json"
     jq -r '.body // ""' "$metadata/body.json" > "$body_file"
@@ -185,6 +261,10 @@ else
     [[ "$(ref_sha "$metadata/final-sync-main.json" main)" == "$sync_main" ]]
     git fetch --no-tags origin "+refs/heads/main:refs/ci/final-sync-main"
     [[ "$(git rev-parse --verify 'refs/ci/final-sync-main^{commit}')" == "$sync_main" ]]
+  fi
+  if [[ "$stacked" == true ]]; then
+    verify_stack "$metadata/final.json" final
+    cmp "$metadata/initial-chain.json" "$metadata/final-chain.json"
   fi
   git checkout --detach refs/ci/pr-merge
 fi

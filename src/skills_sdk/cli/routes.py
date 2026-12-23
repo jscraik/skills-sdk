@@ -9,6 +9,7 @@ truth for route capability; tests assert every argparse route is classified.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -62,6 +63,7 @@ ROUTE_CAPABILITIES: Final[dict[str, RouteCapability]] = {
     "review-content": RouteCapability.IMPLEMENTED,
     "compare-copy": RouteCapability.IMPLEMENTED,
     "validate-plugin": RouteCapability.IMPLEMENTED,
+    "check-managed-plugin": RouteCapability.IMPLEMENTED,
     "check-developer-metadata": RouteCapability.IMPLEMENTED,
     "normalize-plugin": RouteCapability.IMPLEMENTED,
     "check-plugin-presentation": RouteCapability.IMPLEMENTED,
@@ -224,6 +226,23 @@ def _add_package_commands(commands: argparse._SubParsersAction[argparse.Argument
     _add_intake(commands)
     _add_local_check(commands)
     _add_developer_metadata(commands)
+    _add_managed_plugin(commands)
+
+
+def _revision(value: str) -> str:
+    if not re.fullmatch("[a-f0-9]{40}", value):
+        raise argparse.ArgumentTypeError("expected a full lowercase source revision")
+    return value
+
+
+def _add_managed_plugin(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = commands.add_parser("check-managed-plugin", help="report mechanical managed checks as JSON")
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--delivered-root", type=Path, help="compare a supplied extracted or installed file tree")
+    parser.add_argument("--source-revision", required=True, type=_revision)
+    for field in ("author", "email", "url", "category"):
+        parser.add_argument("--" + field, required=True)
+    _add_output_options(parser)
 
 
 def _add_developer_metadata(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

@@ -40,6 +40,10 @@ Use this checklist for every Jamie-owned, SDK-managed plugin, including a plugin
 
 Bind every row to the same candidate: the plugin root and its 40-character source revision. Any edit to the candidate makes earlier results stale. Run the commands in the verified SDK environment, for example with `mise exec -- uv run --frozen skills-sdk …`. Confirm that your installed SDK lists each command in `skills-sdk --help`. Check request inputs, limits and exit codes against the [CLI reference](https://github.com/jscraik/skills-sdk/blob/main/docs/cli.md).
 
+When the plugin and its skills share one independently approved profile and category, run `skills-sdk check-managed-plugin ROOT --source-revision SHA --author NAME --email EMAIL --url URL --category CATEGORY --json --robot`. Add `--delivered-root COPY` to compare a supplied directory with the candidate. A matching copy alone cannot establish installation or activation.
+
+For exit 0, confirm the version 1 report identifies the candidate and covers rows 1–4 and 8–11 under `mechanical`, including every skill in row 4. Use the individual commands below for different categories or missing coverage. Keep blockers visible. Always complete rows 5–7 separately and record the reviews for rows 8, 9 and 11. The report cannot approve staging.
+
 | # | Requirement | Check | Passes when |
 | - | ----------- | ----- | ----------- |
 | 1 | Root `plugin.json` is the canonical manifest. It declares `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"`; without it the SDK rejects the manifest and later metadata checks report only `plugin.json: invalid`. Skills sit at `skills/<skill-name>/SKILL.md`. Name, version and description are present. | `validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` | Exit `0` |
