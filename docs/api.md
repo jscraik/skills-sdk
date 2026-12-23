@@ -1137,13 +1137,14 @@ spending. See [CLI input boundaries](cli.md#matched-evaluation) and
 read-only Python entry point for the
 [Stage 1 algorithm](projects/sdk-workflow/stages/s1/ALGORITHM.md).
 Use `StageOneRequest` and the verifier and handoff types in
-`skills_sdk.intake.stage_one_contracts`. The first version handles
-repository-backed standalone create, update and external checks, plus
-repository-backed skill-only plugin create and external checks. The existing
-standalone and plugin commands retain their contracts.
+`skills_sdk.intake.stage_one_contracts`. Repository-backed standalone skills
+and skill-only plugins support create, update and external checks.
+Plugin updates require a `StageOneBaseline` and a `PluginQualityRequestV4`
+with the same ordered child paths. Saved releases and recovery archives
+remain outside this route.
 
 Give the request a local root, candidate pin, repository-backed context,
-intent and supplied review inputs for the selected quality route. For a skill
+intent and supplied review inputs for the selected quality route. For any
 update, provide the known baseline directory and candidate pin. For a plugin,
 also pin the mode digest and the ordered child path, candidate and context
 records. Child repository paths are relative to the same repository and
