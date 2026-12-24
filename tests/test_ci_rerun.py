@@ -85,7 +85,7 @@ def test_reused_successful_job_requires_full_coverage(
     tmp_path: Path, evidence: dict[str, Any], capsys: pytest.CaptureFixture[str], complete: bool
 ) -> None:
     job = _job(100, "success")
-    evidence[f"workflow/{_FIRST}/job"]["items"] = [job]
+    evidence[f"pipeline/{_PIPELINE}/workflow"]["items"] = [evidence[f"workflow/{_CURRENT}"]]
     evidence[f"workflow/{_CURRENT}/job"]["items"] = [job]
     cases = _CATALOG if complete else _CATALOG[:-1]
     evidence[f"project/{_PROJECT}/100/tests"] = {"items": [_result(case) for case in cases]}
@@ -100,13 +100,14 @@ def test_reused_successful_job_requires_full_coverage(
 @pytest.mark.parametrize("workflow", [_FIRST, _CURRENT])
 def test_different_prepare_cannot_supply_results(tmp_path: Path, evidence: dict[str, Any], workflow: str) -> None:
     evidence[f"workflow/{workflow}/job"]["items"][0]["dependencies"] = [_OTHER]
-    with pytest.raises(ValueError, match="attached preparation"):
+    message = "attached preparation" if workflow == _CURRENT else "do not prove 1 prepared test files"
+    with pytest.raises(ValueError, match=message):
         ci_rerun.verify(tmp_path, _CURRENT)
 
 
 def test_different_pipeline_cannot_supply_results(tmp_path: Path, evidence: dict[str, Any]) -> None:
     evidence[f"pipeline/{_PIPELINE}/workflow"]["items"][1]["pipeline_id"] = _OTHER
-    with pytest.raises(ValueError, match="no earlier test attempt"):
+    with pytest.raises(ValueError, match="do not prove 1 prepared test files"):
         ci_rerun.verify(tmp_path, _CURRENT)
 
 

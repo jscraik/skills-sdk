@@ -142,8 +142,6 @@ def _verify_rerun(workflow: str, prepare: str, catalog: list[str]) -> None:
         raise ValueError("current tests job lacks successful evidence from the attached preparation")
     number = job["job_number"]
     previous = _historical_jobs(current, prepare, number)
-    if not previous:
-        raise ValueError("no earlier test attempt used the attached preparation")
     jobs = sorted({*previous, number})
     _verify_results(project, jobs, catalog)
     print(f"Verified CircleCI test results from jobs {jobs} using preparation {prepare}.")
