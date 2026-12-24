@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from skills_sdk.intake.stage_one_contracts import (
     IntakeGate,
+    StageOneBaseline,
     StageOneBinding,
     StageOneBlocked,
     StageOneEvidenceVerifier,
@@ -37,6 +38,7 @@ from skills_sdk.models.plugin_quality import (
     PLUGIN_QUALITY_ASSESSMENT_BUNDLE_MAX_BYTES,
     PLUGIN_QUALITY_REQUEST_MAX_BYTES,
     PluginQualityRequest,
+    PluginQualityRequestV4,
     bounded_json_size,
 )
 from skills_sdk.models.plugin_quality_bindings import _matches_plugin_capture_pins, _plugin_quality_capture_policy
@@ -83,7 +85,9 @@ def _check_route(selected: StageOneRequest) -> StageOneRequest | StageOneBlocked
 
 
 def _supported_route(request: StageOneRequest) -> bool:
-    return request.source_family == "repository" and (request.kind == "skill" or request.intent != "update")
+    return request.source_family == "repository" and (
+        request.kind == "skill" or request.intent != "update" or request.baseline is not None
+    )
 
 
 def _valid_pins(request: StageOneRequest) -> bool:
@@ -151,16 +155,33 @@ def _supported_capture(capture: _Capture) -> bool:
     return "plugin.json" not in files
 
 
-def _capture_baseline(request: StageOneRequest) -> PackageCandidateIdentity | StageOneBlocked | None:
+def _prior_capture(request: StageOneRequest, baseline: StageOneBaseline) -> _Capture:
+    revision = baseline.candidate.source_revision
+    if request.kind == "plugin":
+        return validate_plugin_package(baseline.root, source_revision=revision, policy=_plugin_quality_capture_policy())
+    return validate_skill_package(baseline.root, source_revision=revision)
+
+
+def _capture_baseline(request: StageOneRequest) -> _Capture | StageOneBlocked | None:
     baseline = request.baseline
     if baseline is None:
         return None
-    actual = validate_skill_package(baseline.root, source_revision=baseline.candidate.source_revision)
+    actual = _prior_capture(request, baseline)
     if actual.status != "pass":
         return _capture_failure("D", actual, request.candidate)
-    if actual.candidate != baseline.candidate or baseline.candidate.package_id != request.candidate.package_id:
+    if actual.candidate != baseline.candidate:
         return _stop(request, "D", "stage_one_baseline_mismatch")
-    return actual.candidate
+    return _check_prior_profile(request, actual, baseline)
+
+
+def _check_prior_profile(
+    request: StageOneRequest, actual: _Capture, baseline: StageOneBaseline
+) -> _Capture | StageOneBlocked:
+    if baseline.candidate.package_id != request.candidate.package_id:
+        return _stop(request, "D", "stage_one_baseline_mismatch")
+    if not _supported_capture(actual):
+        return _stop(request, "D", "stage_one_unsupported_profile")
+    return actual
 
 
 def _selection(request: StageOneRequest, capture: _Capture) -> StageOneSelection | StageOneBlocked:
@@ -172,7 +193,10 @@ def _selection(request: StageOneRequest, capture: _Capture) -> StageOneSelection
         intent=request.intent,
         candidate=cast(PackageCandidateIdentity, capture.candidate),
         mode_manifest_sha256=capture.mode_manifest_sha256 if isinstance(capture, PluginPackageValidation) else None,
-        baseline=baseline,
+        baseline=baseline.candidate if baseline else None,
+        baseline_mode_manifest_sha256=baseline.mode_manifest_sha256
+        if isinstance(baseline, PluginPackageValidation)
+        else None,
     )
     return StageOneSelection(binding=binding, subjects=_subjects(request, capture, binding.candidate))
 
@@ -323,12 +347,29 @@ def _assessment(supplied: object, candidate: PackageCandidateIdentity) -> Conten
 def _plugin_handoff(
     request: StageOneRequest, selection: StageOneSelection, contexts: _Contexts
 ) -> StageOnePluginHandoff:
-    supplied = _read_model(PluginQualityRequest, request.quality_request)
+    supplied = _plugin_request(request, selection.binding)
     if request.assessment is not None or not _matches_plugin_route(selection, supplied):
         raise ValueError("plugin quality request does not bind the captured root and children")
     quality = _bind_plugin_request(selection, supplied, contexts)
     assessment_items = _plugin_assessments(request.assessments, quality)
-    return StageOnePluginHandoff(request.root, quality, assessment_items, _presentation_request(request, quality))
+    return StageOnePluginHandoff(
+        request.root,
+        quality,
+        assessment_items,
+        _presentation_request(request, quality),
+        baseline_root=request.baseline.root if request.baseline else None,
+    )
+
+
+def _plugin_request(request: StageOneRequest, binding: StageOneBinding) -> PluginQualityRequest:
+    if binding.intent != "update":
+        return _read_model(PluginQualityRequest, request.quality_request)
+    supplied = _read_model(PluginQualityRequestV4, request.quality_request)
+    if supplied.baseline.candidate != binding.baseline:
+        raise ValueError("plugin baseline identity mismatch")
+    if supplied.baseline.mode_manifest_sha256 != binding.baseline_mode_manifest_sha256:
+        raise ValueError("plugin baseline mode mismatch")
+    return supplied
 
 
 def _matches_plugin_route(selection: StageOneSelection, supplied: PluginQualityRequest) -> bool:
@@ -349,7 +390,7 @@ def _bind_plugin_request(
         {"path": child.path, "request": _bind_skill_request(child.request, subject.candidate, intent, context)}
         for child, subject, context in zip(supplied.children, selection.subjects[1:], contexts, strict=True)
     ]
-    return PluginQualityRequest.model_validate({**supplied.model_dump(mode="python"), "children": children})
+    return type(supplied).model_validate({**supplied.model_dump(mode="python"), "children": children})
 
 
 def _plugin_assessments(

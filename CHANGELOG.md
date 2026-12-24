@@ -14,6 +14,20 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Bound memory use when counting words in managed plugin references.
+- Check repository plugin updates against their complete prior capture.
+  The managed admission API combines identity, quality and offline NVIDIA
+  SkillSpector checks with independent approvals authenticated by the
+  operator's verifier.
+- Route complete SkillSpector reports with findings to independent review.
+- Restore managed admission worker capacity when a process forks.
+- Detect directory permission changes in delivered managed plugin copies.
+- Report unreadable managed payload directories and recognise more reference reading instructions.
+- Pass remaining I/O deadlines to managed approval and permission verifiers.
+
+- Run `skills-sdk check-managed-plugin` to check a plugin and its skills
+  together and optionally compare a delivered copy. Staging still requires
+  the remaining checks and independent reviews.
 - Block a skill `name` over 64 characters and a `description` over 1,024
   characters in `validate` and `build`, as `name_too_long` and
   `description_too_long`, matching the portable Agent Skills specification. A

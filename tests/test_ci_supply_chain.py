@@ -170,7 +170,7 @@ _STEP_FRAGMENTS = {
 
 
 def _damage_circleci_config(text: str, damage: str) -> str:
-    if damage == "base":
+    if damage in {"base", "stack"}:
         return text
     if damage in _COMMAND_REPLACEMENTS:
         return text.replace(*_COMMAND_REPLACEMENTS[damage])
@@ -239,21 +239,31 @@ def _write_damaged_circleci_files(root: Path, damage: str) -> None:
     script = root / "scripts/circleci_pr_contract.sh"
     script.parent.mkdir()
     contract = (REPOSITORY_ROOT / "scripts/circleci_pr_contract.sh").read_text()
-    if damage == "base":
-        contract = contract.replace(_TRUSTED_VALIDATOR, "false")
+    controls = {"base": _TRUSTED_VALIDATOR, "stack": 'verify_stack "$metadata/final.json" final'}
+    if damage in controls:
+        contract = contract.replace(controls[damage], "false")
+    script.write_text(_damage_changelog(contract, damage))
+
+
+def _damage_changelog(contract: str, damage: str) -> str:
     if damage == "changelog":
         contract = contract.replace("SDK_CHANGELOG_HEAD=", "UNUSED_HEAD=")
     if damage == "comment-changelog":
         contract = contract.replace("SDK_CHANGELOG_BASE=", "# SDK_CHANGELOG_BASE=")
-    script.write_text(contract)
+    if damage == "interrupted-changelog":
+        command = '    python3 "$validator" --template'
+        contract = contract.replace(command, "    # interrupted continuation\n" + command)
+    return contract
 
 
 @pytest.mark.parametrize(
     "damage,expected",
     [
         ("base", "pr-template"),
+        ("stack", "pr-template"),
         ("changelog", "pr-template"),
         ("comment-changelog", "pr-template"),
+        ("interrupted-changelog", "pr-template"),
         ("unscheduled", "pr-template"),
         ("filtered", "pr-template"),
         ("conditional", "pr-template"),
@@ -279,7 +289,8 @@ def test_circleci_contract_rejects_missing_trust_proof_and_bad_order(
     _write_damaged_circleci_files(tmp_path, damage)
     findings, enforced = _circleci_findings(tmp_path)
     assert any(finding.code == expected for finding in findings)
-    assert enforced is (damage not in {"base", "changelog", "comment-changelog"} and damage not in _WORKFLOW_DAMAGE)
+    missing = {"base", "stack", "changelog", "comment-changelog", "interrupted-changelog"}
+    assert enforced is (damage not in missing and damage not in _WORKFLOW_DAMAGE)
 
 
 @pytest.mark.parametrize(
