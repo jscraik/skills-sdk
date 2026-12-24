@@ -189,7 +189,7 @@ def main() -> int:
 
     arguments = _parse_arguments()
     assert "site-packages" in str(Path(skills_sdk.__file__).resolve())
-    assert (importlib.util.find_spec("PIL") is None) == arguments.without_images
+    assert (importlib.util.find_spec("pyvips") is None) == arguments.without_images
     with TemporaryDirectory(prefix="sdk-installed-presentation-") as directory:
         root = Path(directory).resolve() / "plugin"
         _create_source(root)

@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-images = ["pillow>=13.0.0,<14"]
+images = ["pyvips[binary]>=3.2.0,<4"]
 
 [project.scripts]
 skills-sdk = "skills_sdk.cli.main:main"
@@ -64,6 +64,9 @@ no_implicit_optional = true
 show_error_codes = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+# pyvips ships inline .pyi files without a py.typed marker.
+follow_untyped_imports = true
 
 [tool.ty.environment]
 extra-paths = ["scripts", "tests"]

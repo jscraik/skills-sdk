@@ -6,6 +6,9 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Switch the optional `images` extra from Pillow to pyvips with bundled libvips.
+  Reinstall `skills-sdk[images]` to update the decoder for icons and screenshots.
+
 - Require PyYAML 6.0.5 or later and align the external readiness probe with
   the updated lockfile.
 - Require fresh OSV lockfile evidence in CircleCI alongside pip-audit.
