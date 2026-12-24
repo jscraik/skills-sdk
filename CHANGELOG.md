@@ -6,6 +6,9 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Switch the optional `images` extra from Pillow to pyvips with bundled libvips.
+  Reinstall `skills-sdk[images]` to update the decoder for icons and screenshots.
+
 - Require fresh OSV lockfile evidence in CircleCI alongside pip-audit.
 - Check all SDK source, scripts and tests with mypy alongside ty.
 

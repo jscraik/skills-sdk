@@ -438,7 +438,7 @@ accepted revision. Presentation assessment does not reinterpret standalone
 receipts, default plugin inspection or release authority. Historical validation
 does not substitute for proof on later changed bytes.
 
-The fixed OpenAI profile and optional Pillow decoder remain outside core models.
+The fixed OpenAI profile and optional pyvips decoder remain outside core models.
 Supplied rights, professional-quality and copy assertions are not independently
 authenticated. Models/schemas check consistency; the service recaptures bytes
 and modes. Installed public API/schema/CLI proof covers retained approval after

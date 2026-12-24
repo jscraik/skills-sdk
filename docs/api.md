@@ -77,11 +77,11 @@ Optional `onboardingSkill` names a validated direct child skill's `SKILL.md`.
 Images are nonempty and at most five MiB. Icons are square and at least 48 by 48;
 raster dimensions cannot exceed 4096. Screenshots may be non-square. PNG, JPEG
 and WebP match their extension and decode completely as static images. The
-optional `skills-sdk[images]` extra accepts Pillow `>=13.0.0,<14`. The repository
-locks Pillow to 13.0.0 for reproducible validation. Missing decoding support returns
+optional `skills-sdk[images]` extra installs `pyvips[binary]>=3.2.0,<4`. The repository
+locks pyvips to 3.2.0 and pyvips-binary to 8.18.8. Missing decoding support returns
 `image_decoder_unavailable`. Bounded static SVG geometry is not rendering or
 full SVG conformance; active/linked content and SVG screenshots block. Base
-help does not import Pillow. Icons additionally require supplied recognisability,
+help does not import pyvips. Icons additionally require supplied recognisability,
 small-size, light/dark and distinctiveness assertions; screenshots omit these.
 
 The service is read-only and checks source stability after inspection. Valid
