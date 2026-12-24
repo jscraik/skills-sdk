@@ -131,6 +131,35 @@ def test_missing_webp_loader_is_import_error(monkeypatch: pytest.MonkeyPatch) ->
     assert inspect_plugin_image("icon.webp", payload) == ("webp", 48.0, 48.0)
 
 
+@pytest.mark.parametrize(
+    "tag,header", [(b"zTXt", b"note\0\0"), (b"iTXt", b"note\0\1\0\0\0"), (b"iCCP", b"profile\0\0")]
+)
+def test_png_metadata_limit_precedes_native_decode(monkeypatch: pytest.MonkeyPatch, tag: bytes, header: bytes) -> None:
+    from skills_sdk.validation import plugin_images
+
+    payload = _raster("PNG")
+    monkeypatch.setattr(plugin_images, "_PNG_CHUNK_LIMIT", 16)
+    chunk = _chunk(tag, header + zlib.compress(b"a" * 17))
+    with pytest.raises(ValueError, match="metadata"):
+        plugin_images._check_png(payload[:33] + chunk + payload[33:])
+
+
+def test_png_metadata_budget_spans_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pyvips
+
+    from skills_sdk.validation import plugin_images
+
+    payload = pyvips.Image.black(48, 48).write_to_buffer(".png", strip=True)
+    monkeypatch.setattr(plugin_images, "_PNG_METADATA_LIMIT", 10)
+    note = _chunk(b"zTXt", b"note\0\0" + zlib.compress(b"hello"))
+    valid = payload[:33] + note * 2 + payload[33:]
+    assert inspect_plugin_image("icon.png", valid) == ("png", 48.0, 48.0)
+    with pytest.raises(ValueError):
+        inspect_plugin_image("icon.png", payload[:33] + note * 3 + payload[33:])
+    with pytest.raises(ValueError):
+        inspect_plugin_image("icon.png", payload[:33] + _chunk(b"zTXt", b"note\0\0bad") + payload[33:])
+
+
 def test_png_checksum_is_required() -> None:
     payload = _raster("PNG")
     with pytest.raises(ValueError):

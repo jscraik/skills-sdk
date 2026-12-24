@@ -194,6 +194,47 @@ def _inspect_svg(payload: bytes) -> tuple[Literal["svg"], float, float]:
         raise ValueError("SVG must satisfy bounded static image requirements") from None
 
 
+_PNG_CHUNK_LIMIT = 1024 * 1024
+_PNG_METADATA_LIMIT = 64 * _PNG_CHUNK_LIMIT
+
+
+def _inflated_size(data: bytes, remaining: int) -> int:
+    limit = min(_PNG_CHUNK_LIMIT, remaining)
+    stream = zlib.decompressobj()
+    try:
+        size = len(stream.decompress(data, limit + 1))
+    except zlib.error:
+        raise ValueError("invalid compressed PNG metadata") from None
+    if size > limit or not stream.eof or stream.unused_data:
+        raise ValueError("incomplete or oversized PNG metadata")
+    return size
+
+
+def _international_text_size(data: bytes, remaining: int) -> int:
+    if data[:2] not in {b"\0\0", b"\1\0"}:
+        raise ValueError("invalid PNG metadata compression")
+    _, _, text = data[2:].split(b"\0", 2)
+    return _inflated_size(text, remaining) if data[0] else len(text)
+
+
+def _metadata_size(tag: bytes, data: bytes, remaining: int) -> int:
+    _, value = data.split(b"\0", 1)
+    if tag == b"tEXt":
+        return len(value)
+    if tag == b"iTXt":
+        return _international_text_size(value, remaining)
+    if not value.startswith(b"\0"):
+        raise ValueError("invalid PNG metadata compression")
+    return _inflated_size(value[1:], remaining)
+
+
+def _metadata_remaining(tag: bytes, data: bytes, remaining: int) -> int:
+    remaining -= _metadata_size(tag, data, remaining)
+    if remaining < 0:
+        raise ValueError("oversized PNG metadata")
+    return remaining
+
+
 def _png_chunk(payload: bytes, offset: int) -> tuple[bytes, int]:
     size = int.from_bytes(payload[offset : offset + 4], "big")
     tag = payload[offset + 4 : offset + 8]
@@ -207,15 +248,18 @@ def _png_chunk(payload: bytes, offset: int) -> tuple[bytes, int]:
 
 def _check_png(payload: bytes) -> None:
     # The native decoder can stop after the last row without consuming IEND.
-    offset = 8
+    offset, remaining = 8, _PNG_METADATA_LIMIT
     while offset + 12 <= len(payload):
         tag, following = _png_chunk(payload, offset)
+        if tag in {b"tEXt", b"zTXt", b"iTXt", b"iCCP"}:
+            remaining = _metadata_remaining(tag, payload[offset + 8 : following - 4], remaining)
         if tag == b"IEND":
-            if following == offset + 12 == len(payload):
-                return
             break
         offset = following
-    raise ValueError("incomplete PNG")
+    else:
+        raise ValueError("incomplete PNG")
+    if not following == offset + 12 == len(payload):
+        raise ValueError("invalid PNG end marker")
 
 
 def _check_webp_header(payload: bytes) -> None:
