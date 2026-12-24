@@ -82,6 +82,19 @@ def test_missing_final_byte_is_rejected(image_format: str) -> None:
         inspect_plugin_image("icon." + image_format.lower(), payload[:-1])
 
 
+def test_progressive_jpeg_accepts_standalone_tem_between_scans() -> None:
+    import pyvips
+
+    payload = pyvips.Image.black(48, 48, bands=3).write_to_buffer(".jpg", interlace=True)
+    first_scan = payload.index(b"\xff\xda")
+    table = payload.index(b"\xff\xc4", first_scan)
+    assert table < payload.index(b"\xff\xda", first_scan + 2)
+    marked = payload[:table] + b"\xff\x01" + payload[table:]
+    assert inspect_plugin_image("icon.jpg", marked) == ("jpeg", 48.0, 48.0)
+    with pytest.raises(ValueError):
+        inspect_plugin_image("icon.jpg", marked[:-2])
+
+
 def test_complete_jpeg_accepts_padding_only_after_terminator() -> None:
     payload = _raster("JPEG")
     padding = b"\x00 \r\n\t"

@@ -258,8 +258,8 @@ def _jpeg_segment_end(payload: bytes, start: int) -> int:
 
 def _check_jpeg(payload: bytes) -> None:
     # Skip length-delimited metadata (including embedded thumbnails), stuffed
-    # entropy bytes and restart markers. Only padding may follow the first EOI.
-    marker = re.compile(rb"\xff([^\x00\xff\xd0-\xd7])")
+    # entropy bytes and standalone TEM and restart markers. Only padding may follow EOI.
+    marker = re.compile(rb"\xff([^\x00\x01\xff\xd0-\xd7])")
     offset = 2
     while match := marker.search(payload, offset):
         if match[1] == b"\xd9":
