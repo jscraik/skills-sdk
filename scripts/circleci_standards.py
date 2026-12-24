@@ -214,11 +214,11 @@ def _osv_findings(jobs: dict[str, Any]) -> Iterable[tuple[str, str]]:
 
 
 def _verification_scheduled(job: dict[str, Any]) -> bool:
-    results = "/".join(("", "tmp", "sdk-ci", "test-results"))
+    workspace = "/".join(("", "tmp", "sdk-ci"))
     expected = (
         'if [[ "$SDK_CI_SCOPE" != docs ]]; then\n'
         "  env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- "
-        f"uv run --frozen python scripts/ci_test_shards.py verify --output {results}\nfi"
+        f"uv run --frozen python -m scripts.ci_rerun {workspace}\nfi"
     )
     return any(command.strip() == expected for command in _job_commands(job))
 
