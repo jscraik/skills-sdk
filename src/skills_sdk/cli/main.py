@@ -275,6 +275,21 @@ def _print_developer_metadata(result: DeveloperMetadataCheck) -> None:
         print_human(f"  {location}: {finding.code}")
 
 
+def _managed_plugin(args: argparse.Namespace) -> int:
+    from skills_sdk.host.managed_report import PENDING, Expectations, inspect
+    from skills_sdk.validation.developer_metadata import DeveloperProfile
+
+    try:
+        profile = DeveloperProfile(args.author, args.email, args.url, args.category)
+        expected = Expectations(profile, _read_intake_context)
+        result = inspect(args.root, args.source_revision, expected, args.delivered_root)
+    except (OSError, ValueError, RecursionError):
+        result = {"status": "blocked", "error": "invalid_profile_or_unsafe_capture", "mechanical": {}}
+    report = {**result, "format_version": 1, "staging_ready": False, "outstanding": PENDING}
+    print(json.dumps(report, sort_keys=True))
+    return 0 if result["status"] == "pass" else 2
+
+
 _SERVICE_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check-quality": _quality_check,
     "review-content": _content_review,
@@ -282,6 +297,7 @@ _SERVICE_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "maintain-entrypoint": _maintain_entrypoint,
     "prepare-invocation": _prepare_invocation,
     "compare-copy": _compare_copy,
+    "check-managed-plugin": _managed_plugin,
     "check-developer-metadata": _check_developer_metadata,
     "eval": _evaluation_command,
 }

@@ -87,6 +87,7 @@ class StageOneBinding(_StageOneModel):
     candidate: PackageCandidateIdentity
     mode_manifest_sha256: Sha256 | None = None
     baseline: PackageCandidateIdentity | None = None
+    baseline_mode_manifest_sha256: Sha256 | None = None
 
 
 class StageOneSelection(_StageOneModel):
@@ -202,6 +203,7 @@ class StageOnePluginHandoff:
     assessment_items: tuple[tuple[str, ContentReviewAssessment], ...]
     presentation_request: PluginPresentationRequest
     command: Literal["check-plugin-quality"] = "check-plugin-quality"
+    baseline_root: Path | None = None
 
     @property
     def assessments(self) -> dict[str, ContentReviewAssessment]:

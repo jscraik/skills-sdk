@@ -82,7 +82,9 @@ exercises local archive checks. Verified publication requires live destination e
 
 ## Implemented handoff procedure
 
-The caller runs each operation explicitly. This procedure covers S1 and S2.
+The caller can use [managed admission](docs/api.md#managed-plugin-admission)
+to join stages 01–03 for repository plugins. The separate operations remain
+available. This procedure covers S1 and S2.
 The later implementation and authority boundaries are in the handoff table.
 
 ```text

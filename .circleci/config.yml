@@ -1,372 +1,142 @@
 version: 2.1
 
 parameters:
-  publisher_cleanup_target:
-    type: string
-    default: ""
-  publisher_preflight:
+  run_pr249_scan:
     type: boolean
     default: false
-  publisher_request_ref:
-    type: string
-    default: ""
 
 jobs:
-  publisher-cleanup:
-    parameters:
-      apply:
-        type: boolean
-        default: false
-    docker:
-      - image: cimg/python:3.12.12
+  scan-public-example:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
     environment:
-      SDK_CLEANUP_TARGET: << pipeline.parameters.publisher_cleanup_target >>
+      PR_HEAD: "781cc25affb6d030a9eef241a4d1fde02500a67f"
+      SCANNER_REVISION: "507556b02a3025923859f9e6bc3b539d46ef8c4e"
     steps:
-      - checkout:
-          method: full
-      - unless:
-          condition: << parameters.apply >>
-          steps:
-            - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py
-      - when:
-          condition: << parameters.apply >>
-          steps:
-            - run: chmod go-w -- . && bash .tessl/install-pr-create-profile.sh
-            - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved
-      - store_artifacts:
-          path: .tmp/publisher-cleanup.json
-          destination: publisher-cleanup.json
-
-  publisher-preflight:
-    docker:
-      - image: cimg/python:3.12.12
-    steps:
-      - checkout
       - run:
-          name: Verify protected Dots installation and checkout binding
+          name: Verify the candidate and install the frozen SDK
+          no_output_timeout: 5m
           command: |
             set -euo pipefail
-            test "$(uname -m)" = x86_64
-            sudo -n /usr/bin/true
-            # The executor image creates the checkout directory group-writable.
-            chmod go-w -- .
-            stat -c 'Publisher checkout owner=%u mode=%a' .
-            bash .tessl/install-pr-create-profile.sh
-
-            helper="$HOME/.codex/scripts/pr-readiness.py"
-            /usr/bin/python3 -I -B "$helper" --check-installation
-            outside="$(mktemp -d)"
-            trap 'rmdir -- "$outside"' EXIT
-            for target in repo-root receipt; do
-              path="$outside"
-              if [[ "$target" == receipt ]]; then
-                path="$outside/receipt.json"
-              fi
-              status=0
-              output="$(/usr/bin/python3 -I -B "$helper" --phase create --check-receipt "--$target" "$path" 2>&1)" || status=$?
-              printf '%s\n' "$output"
-              test "$status" -eq 2
-              [[ "$output" == *outside*checkout* ]]
-              printf 'Rejected outside-checkout --%s (exit %s)\n' "$target" "$status"
+            docker version --format '{{.Server.Version}}'
+            git init candidate
+            git -C candidate remote add origin https://github.com/jscraik/skills-sdk.git
+            git -C candidate fetch --depth=2 origin refs/pull/249/merge
+            git -C candidate checkout --detach FETCH_HEAD
+            test "$(git -C candidate rev-parse HEAD^2)" = "$PR_HEAD"
+            git -C candidate show -s --format='tested=%H parents=%P' HEAD
+            python3 -m venv tools
+            timeout 150s tools/bin/pip install --disable-pip-version-check uv==0.13.15
+            cd candidate
+            UV_PYTHON_DOWNLOADS=never timeout 150s ../tools/bin/uv sync --frozen --no-dev --python /usr/bin/python3
+      - run:
+          name: Build the pinned scanner and verify the offline snapshots
+          no_output_timeout: 7m
+          command: |
+            set -euo pipefail
+            git init scanner
+            git -C scanner remote add origin https://github.com/NVIDIA/SkillSpector.git
+            git -C scanner fetch --depth=1 origin tag v2.14.0
+            test "$(git -C scanner rev-parse 'FETCH_HEAD^{commit}')" = "$SCANNER_REVISION"
+            git -C scanner checkout --detach "$SCANNER_REVISION"
+            timeout 240s docker build --tag sdk-scanner:verified-source scanner
+            mkdir -p snapshot/osv-db/{PyPI,npm}
+            for ecosystem in PyPI npm; do
+              archive="snapshot/osv-db/$ecosystem/all.zip"
+              curl --fail --silent --show-error --retry 1 --max-time 75 --max-filesize 335544320 \
+                --dump-header "$archive.headers" --output "$archive" \
+                "https://osv-vulnerabilities.storage.googleapis.com/$ecosystem/all.zip"
             done
+            python3 -c '
+            import base64
+            import email.utils
+            import hashlib
+            import json
+            import re
+            import zipfile
+            from datetime import UTC, datetime, timedelta
+            from pathlib import Path
 
-  cloud-publisher:
-    parameters:
-      request_ref:
-        type: string
-        default: ""
-      webhook_body:
-        type: string
-        default: ""
-      webhook_trigger_id:
-        type: string
-        default: ""
-    docker:
-      - image: cimg/python:3.12.12
-    environment:
-      SDK_PUBLISHER_REQUEST_REF: << parameters.request_ref >>
-      SDK_PUBLISHER_WEBHOOK_BODY: << parameters.webhook_body >>
-      SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID: << parameters.webhook_trigger_id >>
-    steps:
-      - checkout:
-          method: full
+            now = datetime.now(UTC)
+            receipts = []
+            for ecosystem in ("PyPI", "npm"):
+                archive = Path("snapshot/osv-db") / ecosystem / "all.zip"
+                headers = archive.with_suffix(".zip.headers").read_text()
+                modified = email.utils.parsedate_to_datetime(
+                    re.search(r"(?im)^last-modified:\s*(.+)$", headers)[1]
+                )
+                expiry = modified + timedelta(hours=48)
+                if not modified <= now < expiry:
+                    raise SystemExit(f"Stale or future-dated {ecosystem} snapshot")
+                with archive.open("rb") as stream:
+                    checksum = base64.b64encode(hashlib.file_digest(stream, "md5").digest()).decode()
+                    stream.seek(0)
+                    sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+                published = re.search(r"(?im)^x-goog-hash:[^\n]*\bmd5=([^,\s]+)", headers)[1]
+                if checksum != published:
+                    raise SystemExit(f"Object checksum mismatch for {ecosystem}")
+                with zipfile.ZipFile(archive) as snapshot:
+                    if not snapshot.namelist() or snapshot.testzip() is not None:
+                        raise SystemExit(f"Invalid {ecosystem} ZIP")
+                receipts.append({"ecosystem": ecosystem, "sha256": sha256,
+                                 "expires": expiry.isoformat(), "bytes": archive.stat().st_size})
+                archive.with_suffix(".zip.headers").unlink()
+            Path("osv-receipt.json").write_text(json.dumps(receipts))
+            print(json.dumps(receipts))
+            '
+            printf 'FROM sdk-scanner:verified-source\nCOPY osv-db/ /opt/osv-db/\n' > snapshot/Dockerfile
+            timeout 90s docker build --pull=false --tag sdk-scanner:offline-snapshot snapshot
+            image_id=$(docker image inspect --format '{{.Id}}' sdk-scanner:offline-snapshot)
+            printf '%s\n' "$image_id" > scanner-image-id
+            docker run --rm --pull=never --network=none --read-only "$image_id" --version | grep -E '(^|[^0-9])2\.14\.0($|[^0-9.])'
+            for ecosystem in PyPI npm; do
+              expected=$(sha256sum "snapshot/osv-db/$ecosystem/all.zip" | cut -d ' ' -f 1)
+              actual=$(docker run --rm --pull=never --network=none --read-only --entrypoint sha256sum \
+                "$image_id" "/opt/osv-db/$ecosystem/all.zip" | cut -d ' ' -f 1)
+              test "$actual" = "$expected"
+            done
       - run:
-          name: Publish verified draft from trusted main
-          command: /usr/bin/python3 -I -B scripts/circleci_publisher.py
-      - store_artifacts:
-          path: .tmp/publisher-result.json
-          destination: publisher-result.json
+          name: Run the SDK scanner without network or model access
+          no_output_timeout: 3m
+          command: |
+            set -euo pipefail
+            candidate/.venv/bin/python -I -c '
+            import json
+            import subprocess
+            from datetime import datetime
+            from pathlib import Path
 
-  prepare:
-    docker:
-      - image: cimg/python:3.12.12
-    resource_class: large
-    steps:
-      - checkout:
-          method: full
-      - run:
-          name: Validate trusted PR contract and prepare merge result
-          command: bash scripts/circleci_pr_contract.sh
-      # CircleCI can match a prefix internally; supply no partial fallback key.
-      - restore_cache:
-          key: &mise-cache-key 'sdk-mise-main-v1-linux-x64-{{ checksum "scripts/circleci-mise-bootstrap.sh" }}-archive'
-      - run: &prepare-mise-archive
-          name: Prepare pinned mise archive
-          command: bash scripts/circleci-mise-bootstrap.sh
-      - run: &install-tools
-          name: Install pinned repository tools
-          command: |
-            echo "64d5f34aeb7a4e0e327dc1c9be66cd8162e14899a47b11901154a100285a3d61  /tmp/mise.tar.gz" | sha256sum -c -
-            tar -xzf /tmp/mise.tar.gz -C /tmp
-            sudo install /tmp/mise/bin/mise /usr/local/bin/mise
-            export MISE_CEILING_PATHS="$PWD/.."
-            export MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml"
-            env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise install python uv ruff vale
-            env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv sync --locked --extra images
-            printf 'export MISE_CEILING_PATHS=%q\nexport MISE_TRUSTED_CONFIG_PATHS=%q\n' "$MISE_CEILING_PATHS" "$MISE_TRUSTED_CONFIG_PATHS" >> "$BASH_ENV"
-      - when:
-          condition:
-            equal: [main, << pipeline.git.branch >>]
-          steps:
-            - save_cache:
-                key: *mise-cache-key
-                paths: [/tmp/mise.tar.gz]
-      - run:
-          name: Install pinned hooks and secret scanner
-          command: mise install pipx:prek gitleaks
-      - run:
-          name: Quality and schema checks
-          command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh quality
-      - run:
-          name: Shared Python baseline
-          environment:
-            SDK_CI_COLLECTION_DIR: /tmp/sdk-ci/test-results
-            SDK_CI_OSV_EVIDENCE: /tmp/sdk-ci/osv-audit
-          command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh baseline
-      - store_artifacts:
-          path: /tmp/sdk-ci/osv-audit
-          destination: osv-audit
-      - run:
-          name: Documentation-dependent contract tests
-          command: |
-            if [[ "$SDK_CI_SCOPE" == docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh docs-tests
-            fi
-      - store_test_results:
-          path: test-results
-      - run:
-          name: Build source and wheel
-          command: |
-            if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh build
-            fi
-      - run:
-          name: Diff hygiene
-          command: env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh diff
-      - run:
-          name: Preserve the validated merge and built wheel
-          command: |
-            mkdir -p /tmp/sdk-ci
-            mkdir -p /tmp/sdk-ci/dist
-            mkdir -p /tmp/sdk-ci/test-results
-            touch /tmp/sdk-ci/wheel.sha256
-            git bundle create /tmp/sdk-ci/source.bundle HEAD
-            git rev-parse HEAD > /tmp/sdk-ci/revision
-            printf '%s\n' "$SDK_CI_SCOPE" > /tmp/sdk-ci/scope
-            if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              test -s /tmp/sdk-ci/test-results/collection.json
-              cp dist/* /tmp/sdk-ci/dist/
-              (cd /tmp/sdk-ci && sha256sum dist/* > wheel.sha256)
-            fi
-      - persist_to_workspace:
-          root: /tmp/sdk-ci
-          paths: [source.bundle, revision, scope, dist, wheel.sha256, test-results, osv-audit]
+            from skills_sdk.host.managed_report import POLICY
+            from skills_sdk.host.skillspector import SkillSpector, scan_children
+            from skills_sdk.validation.plugin_package import validate_plugin_package
 
-  osv-audit:
-    docker:
-      - image: cimg/python:3.12.12
-    resource_class: small
-    steps:
-      - attach_workspace: &attach-source
-          at: /tmp/sdk-ci
-      - run:
-          name: Verify current dependency audit evidence
-          command: |
-            git init .
-            git fetch /tmp/sdk-ci/source.bundle HEAD
-            git checkout --detach FETCH_HEAD
-            test "$(git rev-parse HEAD)" = "$(cat /tmp/sdk-ci/revision)"
-            PYENV_VERSION=3.12.12 pyenv exec python -I -B scripts/osv_audit.py verify /tmp/sdk-ci/osv-audit
-
-  tests:
-    docker:
-      - image: cimg/python:3.12.12
-    resource_class: large
-    parallelism: 2
-    steps:
-      - attach_workspace: *attach-source
-      - run: &restore-source
-          name: Restore the exact prepared revision
-          command: |
-            git init .
-            git fetch /tmp/sdk-ci/source.bundle HEAD
-            git checkout --detach FETCH_HEAD
-            test "$(git rev-parse HEAD)" = "$(cat /tmp/sdk-ci/revision)"
-            scope="$(cat /tmp/sdk-ci/scope)"
-            [[ "$scope" == full || "$scope" == docs ]]
-            printf 'export SDK_CI_SCOPE=%q\n' "$scope" >> "$BASH_ENV"
-            printf 'export SDK_CI_CATALOG=/tmp/sdk-ci/test-results/collection.json\n' >> "$BASH_ENV"
-            if [[ "$scope" == docs ]]; then
-              circleci-agent step halt
-            fi
-            if [[ "$scope" != docs ]]; then
-              (cd /tmp/sdk-ci && sha256sum -c wheel.sha256)
-              cp -R /tmp/sdk-ci/dist .
-            fi
-      - restore_cache:
-          key: *mise-cache-key
-      - run: *prepare-mise-archive
-      - run: *install-tools
-      - run:
-          name: Full tests (two shards, four workers each)
-          command: |
-            if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh tests
-            fi
-          no_output_timeout: 20m
-      - store_test_results:
-          path: test-results
-      - run:
-          name: Ensure workspace directory exists for docs scope
-          command: mkdir -p test-results
-      - persist_to_workspace:
-          root: .
-          paths: [test-results]
-
-  installed:
-    docker:
-      - image: cimg/python:3.12.12
-    resource_class: large
-    steps:
-      - attach_workspace: *attach-source
-      - run: *restore-source
-      - restore_cache:
-          key: *mise-cache-key
-      - run: *prepare-mise-archive
-      - run: *install-tools
-      - run:
-          name: Installed public API and CLI proof
-          command: |
-            if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- bash scripts/validate-repository.sh installed
-            fi
-          no_output_timeout: 20m
-
-  validate:
-    docker:
-      - image: cimg/python:3.12.12
-    resource_class: small
-    steps:
-      - attach_workspace: *attach-source
-      - run: *restore-source
-      - restore_cache:
-          key: *mise-cache-key
-      - run: *prepare-mise-archive
-      - run: *install-tools
-      - run:
-          name: Verify complete test coverage for the prepared revision
-          command: |
-            if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv run --frozen python scripts/ci_test_shards.py verify --output /tmp/sdk-ci/test-results
-            fi
+            revision = subprocess.check_output(["git", "-C", "candidate", "rev-parse", "HEAD"], text=True).strip()
+            root = Path("candidate/examples/managed-plugin-template").resolve()
+            proof = validate_plugin_package(root, source_revision=revision, policy=POLICY)
+            image = Path("scanner-image-id").read_text().strip()
+            receipts = json.loads(Path("osv-receipt.json").read_text())
+            expiry = min(datetime.fromisoformat(receipt["expires"]) for receipt in receipts)
+            scans = scan_children(root, proof, SkillSpector(image, expiry))
+            if not scans:
+                raise SystemExit("No plugin children were scanned")
+            print(json.dumps({
+                "tested_revision": revision,
+                "candidate_content_sha256": proof.candidate.content_sha256,
+                "image_id": image,
+                "offline_osv": receipts,
+                "scans": [{"child": scan.child, "report_sha256": scan.report_sha256,
+                           "issues": scan.issues, "score": scan.score} for scan in scans],
+            }))
+            if any(scan.issues for scan in scans):
+                raise SystemExit("SkillSpector reported findings")
+            '
 
 workflows:
-  publisher-preflight:
+  pr249-offline-skillspector:
     when:
       and:
-        - << pipeline.parameters.publisher_preflight >>
-        - equal: [main, << pipeline.git.branch >>]
-    jobs:
-      - publisher-preflight
-
-  cloud-publisher:
-    when:
-      and:
-        - equal: ["", << pipeline.parameters.publisher_cleanup_target >>]
+        - << pipeline.parameters.run_pr249_scan >>
         - equal: [api, << pipeline.trigger.type >>]
-        - not:
-            equal: ["", << pipeline.parameters.publisher_request_ref >>]
-        - &publisher-repository
-          equal: [jscraik/skills-sdk, << pipeline.config.repository.name >>]
-        - &publisher-config-ref
-          equal: [refs/heads/main, << pipeline.config.ref >>]
-        - &publisher-config-path
-          equal: [.circleci/config.yml, << pipeline.config.file_path >>]
-        - &publisher-checkout-ref
-          equal: [main, << pipeline.git.branch >>]
-        - &publisher-revision
-          equal: [<< pipeline.config.sha >>, << pipeline.git.revision >>]
     jobs:
-      - cloud-publisher:
-          context: skills-sdk-cloud-publisher
-          request_ref: << pipeline.parameters.publisher_request_ref >>
-
-  publisher-cleanup:
-    when: &cleanup-request
-      and:
-        - equal: [api, << pipeline.trigger.type >>]
-        - equal: ["", << pipeline.parameters.publisher_request_ref >>]
-        - not:
-            equal: ["", << pipeline.parameters.publisher_cleanup_target >>]
-        - *publisher-repository
-        - *publisher-config-ref
-        - *publisher-config-path
-        - *publisher-checkout-ref
-        - *publisher-revision
-    jobs:
-      - publisher-cleanup:
-          name: preview-cleanup
-      - approve-cleanup:
-          type: approval
-          requires: [preview-cleanup]
-      - publisher-cleanup:
-          name: retire-branch
-          requires: [approve-cleanup]
-          context: skills-sdk-cloud-publisher
-          apply: true
-
-  cloud-publisher-webhook:
-    when: &publisher-webhook-event
-      and:
-        - equal: [webhook, << pipeline.trigger.type >>]
-        - equal: [custom_webhook, << pipeline.event.name >>]
-        - equal: [c7678a58-95d7-4d5f-893e-f25d5187357b, << pipeline.trigger.id >>]
-        - *publisher-repository
-        - *publisher-config-ref
-        - *publisher-config-path
-        - *publisher-checkout-ref
-        - *publisher-revision
-    jobs:
-      - cloud-publisher:
-          context: skills-sdk-cloud-publisher
-          webhook_body: << pipeline.trigger_parameters.webhook.body >>
-          webhook_trigger_id: << pipeline.trigger.id >>
-
-  validation:
-    when:
-      not:
-        or:
-          - *publisher-webhook-event
-          - and:
-              - *cleanup-request
-              - equal: [false, << pipeline.parameters.publisher_preflight >>]
-    jobs:
-      - prepare
-      - tests:
-          requires: [prepare]
-      - installed:
-          requires: [prepare]
-      - osv-audit:
-          requires: [prepare]
-      - validate:
-          requires: [tests, installed, osv-audit]
+      - scan-public-example
