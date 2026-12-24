@@ -250,7 +250,7 @@ def _without_optional_images(monkeypatch: pytest.MonkeyPatch) -> None:
         fromlist: Sequence[str] = (),
         level: int = 0,
     ) -> object:
-        if name == "PIL" or name.startswith("PIL."):
+        if name == "pyvips" or name.startswith("pyvips."):
             raise ImportError("optional images extra unavailable")
         return original(name, globals, locals, fromlist, level)
 

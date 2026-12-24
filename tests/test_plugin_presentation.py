@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import io
 import json
 from collections.abc import Callable
 from functools import partial
@@ -13,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import pyvips
 from installed_observed_calibration_smoke import _fixture_list, _fixture_mapping
-from PIL import Image
 
 from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginCapturedFile
 from skills_sdk.models.plugin_presentation import PluginPresentationCheck, PluginPresentationRequest
@@ -28,10 +27,8 @@ ICON_CRITERIA = ("recognisable", "small_size", "light_dark", "distinctive")
 
 
 def _image(path: Path, size: tuple[int, int] = (48, 48)) -> None:
-    stream = io.BytesIO()
-    Image.new("RGBA", size, (20, 60, 90, 255)).save(stream, format="PNG")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(stream.getvalue())
+    path.write_bytes(pyvips.Image.black(*size, bands=4).write_to_buffer(".png"))
 
 
 def _manifest(root: Path, interface: dict[str, object], *, inline: bool = True) -> None:
@@ -296,9 +293,7 @@ def test_actual_image_content_rejection_and_recovery(tmp_path: Path, kind: str) 
     if kind == "corrupt":
         path.write_bytes(b"not an image")
     elif kind == "wrong_extension":
-        stream = io.BytesIO()
-        Image.new("RGB", (48, 48)).save(stream, format="JPEG")
-        path.write_bytes(stream.getvalue())
+        path.write_bytes(pyvips.Image.black(48, 48, bands=3).write_to_buffer(".jpeg"))
     else:
         _image(path, (96, 48) if kind == "nonsquare" else (16, 16))
     assert check_plugin_presentation(root, source_revision=REVISION, request=_request(root)).status == "blocked"
