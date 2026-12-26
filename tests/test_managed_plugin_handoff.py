@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -118,11 +120,32 @@ def _check_approval(request: StageOneRequest, scanner: Mock) -> None:
     assert [scan.child for scan in verifier.reviews[-1].scans] == [pin.path for pin in request.children]
 
 
+def test_one_checklist_per_admission_keeps_independent_safety_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = _two_skills(tmp_path)
+    checks = Mock(wraps=managed_report.managed_checklist.check_rows)
+    scan = Mock(wraps=_docker)
+    assess = Mock(wraps=managed_admission.assess_plugin_pre_execution_safety)
+    monkeypatch.setattr(managed_report.managed_checklist, "check_rows", checks)
+    monkeypatch.setattr(skillspector, "_execute", scan)
+    monkeypatch.setattr(managed_admission, "assess_plugin_pre_execution_safety", assess)
+    read = Mock(wraps=EXPECTED.read)
+    policy = ManagedPolicy(_Authority(), managed_report.Expectations(PROFILE, read), _profile())
+    assert asyncio.run(admit_managed_plugin(request, _safety(request), policy)).ready
+    assert (checks.call_count, read.call_count) == (1, 3)
+    assert (assess.call_count, scan.call_count) == (2, 2)
+
+
 class _ChangesLayoutAtApproval(_Authority):
+    def __init__(self, change: Callable[[], None]) -> None:
+        super().__init__()
+        self.change = change
+
     def verified(self, review: managed_admission.Review, *, timeout_seconds: float) -> frozenset[str]:
         approvals = super().verified(review, timeout_seconds=timeout_seconds)
         if review.scans:
-            (review.identity.handoff.root / "tests").mkdir()
+            self.change()
         return approvals
 
 
@@ -130,7 +153,7 @@ def test_final_review_cannot_leave_stale_layout_evidence(tmp_path: Path, monkeyp
     request = _two_skills(tmp_path)
     safety = _safety(request)
     monkeypatch.setattr(skillspector, "_execute", _docker)
-    policy = ManagedPolicy(_ChangesLayoutAtApproval(), EXPECTED, _profile())
+    policy = ManagedPolicy(_ChangesLayoutAtApproval((request.root / "tests").mkdir), EXPECTED, _profile())
     result = asyncio.run(admit_managed_plugin(request, safety, policy))
     assert result == Decision("03", "mechanical_checks_blocked")
     report = managed_report.inspect(request.root, REVISION, EXPECTED).payload()
@@ -141,6 +164,55 @@ def test_final_review_cannot_leave_stale_layout_evidence(tmp_path: Path, monkeyp
     (request.root / "tests").rmdir()
     recovered = ManagedPolicy(_Authority(), EXPECTED, _profile())
     assert asyncio.run(admit_managed_plugin(request, safety, recovered)).ready
+
+
+@pytest.mark.parametrize("relative", [".", "skills/zz-extra/references"])
+def test_final_inventory_checks_directory_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
+    request = _two_skills(tmp_path)
+    folder = request.root / relative
+    original = folder.stat().st_mode
+    verifier = _ChangesLayoutAtApproval(lambda: folder.chmod(original ^ 0o040))
+    policy = ManagedPolicy(verifier, EXPECTED, _profile())
+    monkeypatch.setattr(skillspector, "_execute", _docker)
+    safety = _safety(request)
+    assert asyncio.run(admit_managed_plugin(request, safety, policy)) == Decision("03", "mechanical_checks_blocked")
+    folder.chmod(original)
+    recovered = ManagedPolicy(_Authority(), EXPECTED, _profile())
+    assert asyncio.run(admit_managed_plugin(request, safety, recovered)).ready
+
+
+def test_final_inventory_rejects_an_identical_replacement_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = _two_skills(tmp_path)
+
+    def replace_root() -> None:
+        original = request.root.rename(tmp_path / "original")
+        shutil.copytree(original, request.root)
+
+    monkeypatch.setattr(skillspector, "_execute", _docker)
+    safety = _safety(request)
+    policy = ManagedPolicy(_ChangesLayoutAtApproval(replace_root), EXPECTED, _profile())
+    assert asyncio.run(admit_managed_plugin(request, safety, policy)) == Decision("03", "mechanical_checks_blocked")
+    recovered = ManagedPolicy(_Authority(), EXPECTED, _profile())
+    assert asyncio.run(admit_managed_plugin(request, safety, recovered)).ready
+
+
+def test_layout_must_still_match_after_final_screening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = _two_skills(tmp_path)
+    monkeypatch.setattr(skillspector, "_execute", _docker)
+    assess = Mock(wraps=managed_admission.assess_plugin_pre_execution_safety)
+
+    def screen(*args: Any, **kwargs: Any) -> object:
+        result = assess(*args, **kwargs)
+        if assess.call_count == 2:
+            (request.root / "tests").mkdir()
+        return result
+
+    monkeypatch.setattr(managed_admission, "assess_plugin_pre_execution_safety", screen)
+    policy = ManagedPolicy(_Authority(), EXPECTED, _profile())
+    result = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
+    assert result == Decision("03", "mechanical_checks_blocked")
 
 
 def test_checker_coverage_is_recomputed_at_admission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1796,9 +1796,9 @@ carry an empty `mechanical` object. The report grants no approval.
 ## Managed plugin admission
 
 Start from the intake request and fresh safety evidence. The operator
-supplies trusted adapters outside the plugin. The service repeats inspection
-and matches the candidate, file modes and child paths to the verified intake.
-It never consumes a saved inspection report.
+supplies trusted adapters outside the plugin. Each attempt runs one fresh
+inspection and matches the candidate, file modes and child paths to the
+verified intake. The service never consumes a saved inspection report.
 
 ```python
 from skills_sdk.host.managed_admission import ManagedPolicy, admit_managed_plugin
@@ -1838,9 +1838,13 @@ with fresh OSV data at `/opt/osv-db`. Pin its new SHA-256 digest and set
    A missing review stops the handoff before scanning.
 3. Supply fresh `PluginPreExecutionSafetyEvidence` from the strict validation
    policy. The service verifies it before scanning and again before handoff.
-   After the last review it repeats inspection. For example, adding an empty
-   `tests/` directory fails row 8 without changing the candidate digest.
-   For `mechanical_checks_blocked`, rerun inspection and correct the affected rows.
+   After final review and safety screening, the service reads the live tree
+   again and compares its root identity, file hashes, directory paths and
+   permission modes with the inventory from inspection. It checks evidence
+   freshness again without repeating the checklist or metadata callbacks.
+   Adding an empty `tests/` directory fails row 8 without changing the candidate
+   digest. For `mechanical_checks_blocked`, inspect the intended tree and fix
+   any findings before starting a fresh attempt.
    The service compares the complete permission inventories and requires renewed
    approval for additional authority. A changed file or mode also requires
    review of the update.

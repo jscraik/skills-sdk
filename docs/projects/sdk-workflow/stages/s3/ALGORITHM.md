@@ -40,9 +40,10 @@ D  Managed admission:
    per child before asking the verifier for its final decision.
    Compare permissions with the applicable baseline. Hold an expansion for approval.
    Hold missing, mismatched or unresolved required independent evidence.
-   After the final verifier callback, repeat the managed checklist, including
-   empty directories outside the file digest. Recheck the baseline, safety,
-   scanner and evidence freshness before permitting evaluation preparation.
+   After the final verifier callback, recheck the baseline and safety.
+   Compare the live source with the inventory from the single checklist pass.
+   Include the root identity, file hashes, empty directories and permissions.
+   Recheck scanner and safety freshness before permitting evaluation preparation.
 ```
 
 The [local assessment service](../../../../../src/skills_sdk/validation/security_screening.py)

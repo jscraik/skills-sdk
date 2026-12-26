@@ -20,6 +20,7 @@ from test_stage_one_caller import _BudgetVerifier
 from test_stage_one_update import _update_request
 
 from skills_sdk.host import managed_admission as service
+from skills_sdk.host._plugin_snapshot import inventory
 from skills_sdk.host.managed_admission import ManagedPolicy, Review, admit_managed_plugin
 from skills_sdk.host.managed_report import POLICY
 from skills_sdk.intake.stage_one_contracts import StageOneRequest
@@ -111,7 +112,7 @@ def test_managed_intake_returns_a_decision_for_an_invalid_deadline() -> None:
 
 def _fixture_policy(monkeypatch: pytest.MonkeyPatch, authority: _Authority) -> ManagedPolicy:
     # The quality fixture has synthetic branding. The real authoring profile is tested separately.
-    monkeypatch.setattr(service, "_mechanical", lambda handoff, profile: True)
+    monkeypatch.setattr(service, "_mechanical", lambda handoff, profile: inventory(handoff.root))
     monkeypatch.setattr("skills_sdk.host.skillspector._execute", _docker)
     return ManagedPolicy(authority, EXPECTED, _profile())
 
@@ -215,6 +216,22 @@ def test_scan_must_still_be_fresh_after_final_safety_check(tmp_path: Path, monke
     decision = asyncio.run(admit_managed_plugin(request, _safety(request), policy))
     assert safety.call_count == 2
     assert decision == service.Decision("03", "scan_expired")
+
+
+def test_safety_must_still_be_fresh_after_final_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    request = _update_request(tmp_path)
+    policy = _fixture_policy(monkeypatch, _Authority())
+    safety = _safety(request)
+    safety["observed_at"] = (datetime.now(UTC) - timedelta(minutes=50)).isoformat()
+    safety["evidence"] = _evidence_references(safety)
+    capture = Mock(wraps=inventory)
+    monkeypatch.setattr(service, "inventory", capture)
+    clock = Mock()
+    clock.now.side_effect = lambda tz: datetime.now(tz) + timedelta(minutes=15 if capture.called else 0)
+    monkeypatch.setattr(service, "datetime", clock)
+    decision = asyncio.run(admit_managed_plugin(request, safety, policy))
+    assert capture.called
+    assert decision == service.Decision("03", "plugin_safety_evidence_stale")
 
 
 def test_missing_scanner_stops_before_final_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -131,18 +131,22 @@ distinct. This is not a standalone normalisation or release-preparation writer.
 ### Managed plugin inspection and admission
 
 The installed [inspection command](docs/cli.md#check-managed-plugin) and
-[managed admission](docs/api.md#managed-plugin-admission) both call
-`host.managed_report.inspect`. It checks a private copy of the captured
-source, compares developer metadata with the operator's expectations and
-returns a schema-validated report. The checkout script reuses the same
-checklist checks. Its output remains a flat list for existing callers.
+[managed admission](docs/api.md#managed-plugin-admission) use one inspector
+in `host.managed_report`. It checks a private copy against the operator's
+profile and returns a schema-validated report. The checkout script reuses
+the checklist and keeps its flat list of findings.
 
-`host.managed_admission` starts from a verified intake request. It repeats
-inspection and matches the candidate, modes and child paths before requesting
-quality and safety evidence. Only the operator's verifier can authenticate
-independent reviews. The scanner adapter checks every child offline.
-The result ends at eligibility for evaluation preparation. No command can
-submit an inspection report as an approval.
+[Snapshot handling](src/skills_sdk/host/_plugin_snapshot.py) gives inspection
+and offline scanning separate, bounded copies. It checks each copy and its
+source after use. Only checkout inspection and delivery comparison may skip
+root Git metadata.
+
+`host.managed_admission` runs the checklist once per verified intake attempt.
+It matches the candidate, modes and child paths before requesting independent
+reviews. It keeps only the source inventory from inspection. After scanning
+each child, final review and safety screening, it compares the current tree
+with that inventory and rechecks evidence freshness. A saved report grants
+no approval. A pass permits evaluation preparation only.
 
 Intake, plugin quality and admission keep separate worker limits. They use
 [one submission helper](src/skills_sdk/core/_workers.py) to prevent a task

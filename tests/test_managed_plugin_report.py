@@ -77,6 +77,23 @@ def test_supplied_reader_cannot_replace_captured_metadata(tmp_path: Path) -> Non
     assert json.loads(result.model_dump_json(by_alias=True))["mechanical"]["3"][0]["code"] == "unreadable"
 
 
+def test_reader_cannot_leave_a_changed_private_copy(tmp_path: Path) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "checkout")
+
+    def change_copy(path: Path) -> bytes:
+        if path.name == "plugin.json":
+            assert path.parent != root
+            (path.parent / "late").mkdir()
+        return path.read_bytes()
+
+    report = managed_report.inspect(root, REVISION, managed_report.Expectations(PROFILE, change_copy))
+    assert report.root.status == "blocked"
+    assert report.payload()["error"] == "source_changed"
+    assert report.payload()["mechanical"] == {}
+    assert not (root / "late").exists()
+    assert managed_report.inspect(root, REVISION, EXPECTED).root.status == "pass"
+
+
 def test_authoring_snapshot(tmp_path: Path) -> None:
     root = shutil.copytree(AUTHORING, tmp_path / "authoring")
     before = _snapshot(root)

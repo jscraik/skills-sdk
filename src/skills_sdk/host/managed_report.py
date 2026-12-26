@@ -2,30 +2,23 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from skills_sdk.host import managed_checklist
+from skills_sdk.host._plugin_snapshot import PluginInventory, SourceChanged, inventory, plugin_snapshot
 from skills_sdk.models.managed_plugin_report import ManagedPluginReport
-from skills_sdk.models.plugin import (
-    PluginCapturedFile,
-    PluginPackageValidation,
-    PluginSkillBinding,
-    PluginValidationPolicy,
-)
+from skills_sdk.models.plugin import PluginPackageValidation, PluginSkillBinding
+from skills_sdk.models.plugin_quality_bindings import _plugin_quality_capture_policy
 from skills_sdk.validation.developer_metadata import (
     DeveloperMetadataFormat,
     DeveloperProfile,
     ReadMetadata,
     check_developer_metadata,
 )
-from skills_sdk.validation.plugin_capture import _capture_plugin_descriptor, capture_plugin_source
 from skills_sdk.validation.plugin_package import validate_plugin_package
-from skills_sdk.validation.skill_package import _open_directory_tree
 
-POLICY = PluginValidationPolicy(require_version=True, require_description=True)
+POLICY = _plugin_quality_capture_policy()
 PENDING = {
     "5": "approved icon and presentation check",
     "6": "whole-plugin quality check",
@@ -178,53 +171,13 @@ def _report(root: Path, revision: str, profile: Expectations, read: ReadMetadata
     }
 
 
-def _restore(root: Path, files: tuple[PluginCapturedFile, ...], data: dict[str, bytes], dirs: tuple[str, ...]) -> None:
-    for directory in dirs:
-        (root / directory).mkdir(parents=True, exist_ok=True)
-    for item in files:
-        target = root / item.path
-        with target.open("xb") as output:
-            output.write(data[item.path])
-        target.chmod(item.permission_mode)
-
-
-type _Inventory = tuple[tuple[PluginCapturedFile, ...], dict[str, bytes], tuple[str, ...]]
-
-
-@dataclass(frozen=True)
-class _CheckoutInventory:
-    payload: _Inventory
-    directory_modes: dict[str, int]
-    directory_id: tuple[int, int]
-
-
-def _capture_checkout(root: Path) -> _CheckoutInventory:
-    """Capture managed payload without opening repository metadata at its root."""
-    if ".." in root.parts:
-        raise ValueError("unsafe plugin path")
-    descriptor = _open_directory_tree(root)
-    directory_modes: dict[str, int] = {}
-    try:
-        payload = _capture_plugin_descriptor(descriptor, exclude_root_git=True, directory_modes=directory_modes)
-        info = os.fstat(descriptor)
-        return _CheckoutInventory(payload, directory_modes, (info.st_dev, info.st_ino))
-    finally:
-        os.close(descriptor)
-
-
-def _entries(source: _CheckoutInventory) -> dict[str, PluginCapturedFile | int]:
-    entries: dict[str, PluginCapturedFile | int] = dict(source.directory_modes)
-    entries.update((item.path, item) for item in source.payload[0])
-    return entries
-
-
-def _delivery(source: _CheckoutInventory, delivered: Path) -> dict[str, object]:
+def _delivery(source: PluginInventory, delivered: Path) -> dict[str, object]:
     """Compare the supplied copy, including modes. This cannot establish host activation."""
-    copy = _capture_checkout(delivered)
+    copy = inventory(delivered, checkout=True)
     if copy.directory_id == source.directory_id:
         return {"matches": False, "error": "delivered_copy_is_source"}
-    expected = _entries(source)
-    observed = _entries(copy)
+    expected = source.entries()
+    observed = copy.entries()
     changed = sorted(path for path in expected.keys() & observed.keys() if expected[path] != observed[path])
     return {
         "missing": sorted(expected.keys() - observed.keys()),
@@ -234,23 +187,7 @@ def _delivery(source: _CheckoutInventory, delivered: Path) -> dict[str, object]:
     }
 
 
-def _snapshot_report(root: Path, revision: str, profile: Expectations, delivered: Path | None) -> dict[str, object]:
-    """Run all readers on one private snapshot and reject source drift before returning."""
-    source = _capture_checkout(root)
-    with TemporaryDirectory() as directory:
-        snapshot = Path(directory).resolve(strict=True)
-        _restore(snapshot, *source.payload)
-        result = _report(snapshot, revision, profile, _metadata_reader(snapshot, source.payload[1], profile.read))
-        if capture_plugin_source(snapshot) != source.payload:
-            return {"status": "blocked", "error": "source_changed", "mechanical": {}}
-    if delivered is not None:
-        _compare(result, source, delivered)
-    if _capture_checkout(root) != source:
-        return {"status": "blocked", "error": "source_changed", "mechanical": {}}
-    return result
-
-
-def _compare(result: dict[str, object], source: _CheckoutInventory, delivered: Path) -> None:
+def _compare(result: dict[str, object], source: PluginInventory, delivered: Path) -> None:
     try:
         comparison = _delivery(source, delivered)
     except (OSError, ValueError):
@@ -273,7 +210,21 @@ def unavailable_report() -> ManagedPluginReport:
 
 def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | None = None) -> ManagedPluginReport:
     """Inspect a fresh plugin snapshot without admitting it or executing candidate content."""
+    return _inspect_with_inventory(root, revision, profile, delivered)[0]
+
+
+def _inspect_with_inventory(
+    root: Path, revision: str, profile: Expectations, delivered: Path | None = None
+) -> tuple[ManagedPluginReport, PluginInventory | None]:
+    """Bind the inspection to its local inventory without extending the public report."""
     try:
-        return _validated(_snapshot_report(root, revision, profile, delivered))
+        with plugin_snapshot(root, checkout=True) as copy:
+            read = _metadata_reader(copy.root, copy.data, profile.read)
+            result = _report(copy.root, revision, profile, read)
+            if delivered is not None:
+                _compare(result, copy.source, delivered)
+        return _validated(result), copy.source
+    except SourceChanged:
+        return _validated({"status": "blocked", "error": "source_changed", "mechanical": {}}), None
     except (OSError, ValueError, RecursionError):
-        return unavailable_report()
+        return unavailable_report(), None

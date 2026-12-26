@@ -22,8 +22,9 @@ breaking contract change cannot remain compatible.
 - Use `admit_managed_plugin` to check fresh source, quality, independent
   reviews and one offline SkillSpector report per child before preparing
   evaluation. Updates require a separate prior directory and renewed approval
-  for expanded permissions. Safety and scan evidence must stay current until
-  handoff.
+  for expanded permissions. Each attempt runs the checklist once and checks
+  for changes to the source, including empty directories and permissions,
+  after review. Safety and scan evidence must stay current until handoff.
 - Block a skill `name` over 64 characters and a `description` over 1,024
   characters in `validate` and `build`, as `name_too_long` and
   `description_too_long`, matching the portable Agent Skills specification. A

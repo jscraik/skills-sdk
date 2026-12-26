@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -65,6 +66,33 @@ def test_authoring_inventory_uses_isolated_static_profile(monkeypatch: pytest.Mo
     assert scans
     assert [item.child for item in scans] == [item.path for item in proof.skills]
     assert all(item.issues == 0 and len(item.report_sha256) == 64 for item in scans)
+
+
+def test_scanner_rejects_copy_drift_even_with_a_valid_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    proof = validate_plugin_package(AUTHORING, source_revision=REVISION, policy=POLICY)
+
+    def change_copy(command: list[str], stop: Event, read_result: Callable[[int], Scan]) -> Scan:
+        result = _docker(command, stop, read_result)
+        mount = next(arg for arg in command if arg.endswith(",dst=/scan,readonly"))
+        copy = Path(mount.split(",")[1][4:])
+        assert copy.resolve() != (AUTHORING / result.child).resolve()
+        (copy / "extra").mkdir()
+        return result
+
+    monkeypatch.setattr(skillspector, "_execute", change_copy)
+    with pytest.raises(ValueError, match="changed"):
+        scan_children(AUTHORING, proof, _profile())
+
+
+def test_scanner_keeps_strict_capture_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "plugin")
+    proof = validate_plugin_package(root, source_revision=REVISION, policy=POLICY)
+    monkeypatch.setattr(skillspector, "_execute", _docker)
+    (root / ".git").mkdir()
+    with pytest.raises(ValueError, match="unsafe plugin resource"):
+        scan_children(root, proof, _profile())
+    (root / ".git").rmdir()
+    assert scan_children(root, proof, _profile())
 
 
 @pytest.mark.parametrize("state", ["findings", "incomplete", "clean"])

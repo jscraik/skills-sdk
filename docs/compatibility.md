@@ -507,7 +507,10 @@ flat findings and reports the rows checked on stderr. A missing check
 prevents a pass even when the findings list is empty. New callers can use
 the installed command to read coverage and findings together on stdout.
 [Admission](api.md#managed-plugin-admission) requires fresh source and
-independent evidence, even after a successful inspection.
+independent evidence, even after a successful inspection. Each attempt
+retains its own inventory until handoff. Replacing the root or changing
+directory permissions during review blocks that attempt. The inventory
+stays out of reports and receipts.
 
 The in-process intake and plugin quality callers keep their existing
 `RuntimeError` boundary for a rejected executor submission. Managed admission

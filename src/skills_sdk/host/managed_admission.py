@@ -16,6 +16,7 @@ from typing import Literal, Protocol
 from skills_sdk.core._workers import WorkerUnavailable, submit_bounded
 from skills_sdk.evaluation.plugin_quality import check_plugin_quality, matches_plugin_baseline
 from skills_sdk.host import managed_report
+from skills_sdk.host._plugin_snapshot import PluginInventory, inventory
 from skills_sdk.host.managed_report import POLICY, Expectations
 from skills_sdk.host.skillspector import Scan, ScannerProfileError, SkillSpector, scan_children
 from skills_sdk.intake.stage_one_caller import StageOneCaller, StageOneDeadlineVerifier
@@ -23,7 +24,7 @@ from skills_sdk.intake.stage_one_contracts import StageOnePluginHandoff, StageOn
 from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.plugin_quality import PluginQualityResult, PluginQualityResultV4
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
-from skills_sdk.validation.security_screening import assess_plugin_pre_execution_safety
+from skills_sdk.validation.security_screening import _plugin_freshness, assess_plugin_pre_execution_safety
 
 
 @dataclass(frozen=True)
@@ -134,16 +135,21 @@ async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | D
     return result
 
 
-def _mechanical(handoff: StageOnePluginHandoff, profile: Expectations) -> bool:
+@dataclass(frozen=True, slots=True)
+class _CheckedPlugin:
+    review: Review
+    source: PluginInventory
+
+
+def _mechanical(handoff: StageOnePluginHandoff, profile: Expectations) -> PluginInventory | None:
     quality = handoff.request
-    report = managed_report.inspect(handoff.root, quality.candidate.source_revision, profile).root
+    result, source = managed_report._inspect_with_inventory(handoff.root, quality.candidate.source_revision, profile)
+    report = result.root
     if report.status != "pass":
-        return False
-    return (
-        report.candidate == quality.candidate
-        and report.mode_manifest_sha256 == quality.mode_manifest_sha256
-        and report.mechanical.skills.keys() == {child.path for child in quality.children}
-    )
+        return None
+    expected = (quality.candidate, quality.mode_manifest_sha256, {child.path for child in quality.children})
+    observed = (report.candidate, report.mode_manifest_sha256, report.mechanical.skills.keys())
+    return source if observed == expected else None
 
 
 def _verify[T](read: Callable[[float], T], budget: _Budget, limit: float) -> T:
@@ -176,8 +182,11 @@ async def _check(handoff: StageOnePluginHandoff) -> PluginQualityResult:
     )
 
 
-async def _quality(identity: StageOneReady, handoff: StageOnePluginHandoff, policy: ManagedPolicy) -> Review | Decision:
-    if not await _bounded(lambda _: _mechanical(handoff, policy.profile), policy.intake_timeout):
+async def _quality(
+    identity: StageOneReady, handoff: StageOnePluginHandoff, policy: ManagedPolicy
+) -> _CheckedPlugin | Decision:
+    source = await _bounded(lambda _: _mechanical(handoff, policy.profile), policy.intake_timeout)
+    if source is None:
         return Decision("02", "mechanical_checks_blocked")
     result = await _check(handoff)
     if result.status != "local_checks_passed":
@@ -186,7 +195,7 @@ async def _quality(identity: StageOneReady, handoff: StageOnePluginHandoff, poli
     review = Review(identity, result, _quality_checks(result.final_capture))
     if missing := await _bounded(lambda budget: _missing(review, policy, budget), policy.intake_timeout):
         return Decision("02", "review_required", missing)
-    return review
+    return _CheckedPlugin(review, source)
 
 
 def _quality_checks(proof: PluginPackageValidation) -> tuple[str, ...]:
@@ -279,7 +288,8 @@ def _baseline_matches(result: PluginQualityResult, handoff: StageOnePluginHandof
     return matches_plugin_baseline(handoff.root, handoff.baseline_root, result.baseline_final_capture)
 
 
-def _security(review: Review, safety: object, policy: ManagedPolicy, budget: _Budget) -> Decision:
+def _security(checked: _CheckedPlugin, safety: object, policy: ManagedPolicy, budget: _Budget) -> Decision:
+    review = checked.review
     root = review.identity.handoff.root
     if blocker := assess_plugin_pre_execution_safety(root, safety, policy=POLICY):
         return Decision("03", blocker.code)
@@ -292,30 +302,42 @@ def _security(review: Review, safety: object, policy: ManagedPolicy, budget: _Bu
         raise
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
         return Decision("03", "skillspector_incomplete")
-    return _finish(_delta(complete, policy, budget), policy, budget)
+    return _finish(_delta(complete, policy, budget), checked.source, policy, budget)
 
 
-def _finish(review: Review, policy: ManagedPolicy, budget: _Budget) -> Decision:
+def _finish(review: Review, source: PluginInventory, policy: ManagedPolicy, budget: _Budget) -> Decision:
     if missing := _missing(review, policy, budget):
         return Decision("03", "review_required", missing)
     handoff = review.identity.handoff
     if not isinstance(handoff, StageOnePluginHandoff):
         return Decision("03", "whole_plugin_required")
-    # Empty maintenance directories affect row 8 without changing the candidate digest.
-    if not _verify(lambda _: _mechanical(handoff, policy.profile), budget, policy.intake_timeout):
-        return Decision("03", "mechanical_checks_blocked")
     if not _baseline_matches(review.quality, handoff):
         return Decision("03", "source_changed")
-    return _fresh_decision(review, handoff, policy.scanner)
-
-
-def _fresh_decision(review: Review, handoff: StageOnePluginHandoff, scanner: SkillSpector) -> Decision:
     if blocker := assess_plugin_pre_execution_safety(handoff.root, review.safety, policy=POLICY):
         return Decision("03", blocker.code)
+    return _verify(lambda _: _handoff_decision(review, source, policy.scanner), budget, policy.intake_timeout)
+
+
+def _handoff_decision(review: Review, source: PluginInventory, scanner: SkillSpector) -> Decision:
+    """The candidate digest excludes empty directories and directory permissions."""
+    current = inventory(review.identity.handoff.root)
+    if current == source:
+        return _fresh_decision(review, scanner)
+    if current.files != source.files:
+        return Decision("03", "plugin_security_source_changed")
+    return Decision("03", "mechanical_checks_blocked")
+
+
+def _fresh_decision(review: Review, scanner: SkillSpector) -> Decision:
+    """The final inventory read must not extend any approval's lifetime."""
     scanner.check()
     now = datetime.now(UTC)
     if any(not 0 <= (now - scan.observed_at).total_seconds() <= 3600 for scan in review.scans):
         return Decision("03", "scan_expired")
+    if review.safety is None:
+        return Decision("03", "plugin_safety_evidence_required")
+    if blocker := _plugin_freshness(review.safety.observed_at, now, now, 3600):
+        return Decision("03", blocker.code)
     return Decision("03", "evaluation_preparation")
 
 
@@ -347,7 +369,7 @@ def _failure_reason(error: Exception, default: str) -> str:
     return default
 
 
-async def _screen(quality: Review, safety: object, policy: ManagedPolicy) -> Decision:
+async def _screen(quality: _CheckedPlugin, safety: object, policy: ManagedPolicy) -> Decision:
     try:
         return await _bounded(lambda budget: _security(quality, safety, policy, budget), 3600)
     except (OSError, TypeError, ValueError, RecursionError, WorkerUnavailable) as error:
