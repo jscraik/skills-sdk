@@ -10,7 +10,7 @@ import stat
 import subprocess
 from collections import deque
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -196,19 +196,33 @@ class _ScanCapacity:
 
     @contextmanager
     def claim(self) -> Generator[_ContainerSlot]:
-        slots = self._slots
+        """Reserve each slot at most once, even if another caller returns one during cleanup."""
+        with ExitStack() as held:
+            yield _available_slot(self._slots, held)
+
+
+def _available_slot(slots: deque[_ContainerSlot], held: ExitStack) -> _ContainerSlot:
+    failure: Exception = ValueError("scanner capacity exceeded")
+    for _ in range(MAX_SCANS):
         try:
             slot = slots.popleft()
-        except IndexError as error:
-            raise ValueError("scanner capacity exceeded") from error
+        except IndexError:
+            break
+        held.callback(_return_slot, slots, slot)
         try:
             slot.recover()
-            yield slot
-        finally:
-            if slot.pending is None:
-                slots.append(slot)
-            else:
-                slots.appendleft(slot)
+            return slot
+        except (OSError, subprocess.SubprocessError) as error:
+            failure = error
+    raise failure
+
+
+def _return_slot(slots: deque[_ContainerSlot], slot: _ContainerSlot) -> None:
+    """Use free capacity before retrying removal of a retained container."""
+    if slot.pending is None:
+        slots.appendleft(slot)
+    else:
+        slots.append(slot)
 
 
 _CAPACITY = _ScanCapacity()
