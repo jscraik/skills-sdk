@@ -13,6 +13,7 @@ coverage and [the task record](projects/sdk-workflow/tasks.md) for execution sta
 | Create a skill or plugin | Use the [authoring contract](#skill-authoring-contract), then check the source with the [CLI quick start](../README.md#quick-start). |
 | Update an existing candidate | Keep its baseline and use the [ordered gates and correction loops](#ordered-gates-and-correction-loops) to determine which evidence must be renewed. |
 | Inspect an external package | Establish the source, owner and rights, then use [read-only intake](api.md#repository-backed-intake) for a repository-backed skill or [plugin inspection](cli.md#portable-plugin-inspection) for a complete plugin. |
+| Inspect a managed plugin | Run [check-managed-plugin](cli.md#check-managed-plugin) once for the plugin and all its skills. Follow the remaining SOP-03 checks. Use [managed admission](api.md#managed-plugin-admission) separately before preparing evaluation. |
 | Check developer metadata | Use the opt-in [developer metadata check](cli.md#check-developer-metadata) with the expected identity and category for the selected format. Run structural validation separately. |
 | Prepare a managed release | Check the [managed release format](#managed-release-format) and [delivery and proof](#delivery-and-proof) before taking any publication or installation step. |
 

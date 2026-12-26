@@ -275,6 +275,22 @@ def _print_developer_metadata(result: DeveloperMetadataCheck) -> None:
         print_human(f"  {location}: {finding.code}")
 
 
+def _managed_plugin(args: argparse.Namespace) -> int:
+    from skills_sdk.host import managed_report
+    from skills_sdk.validation.developer_metadata import DeveloperProfile
+
+    try:
+        developer = DeveloperProfile(args.author, args.email, args.url, args.category)
+        categories = tuple((path, category) for path, category in args.skill_category)
+        profile = managed_report.Expectations(developer, skill_categories=categories)
+    except ValueError:
+        report = managed_report.unavailable_report()
+    else:
+        report = managed_report.inspect(args.root, args.source_revision, profile, args.delivered_root)
+    print(json.dumps(report.payload(), sort_keys=True))
+    return 0 if report.root.status == "pass" else 2
+
+
 _SERVICE_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check-quality": _quality_check,
     "review-content": _content_review,
@@ -282,6 +298,7 @@ _SERVICE_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "maintain-entrypoint": _maintain_entrypoint,
     "prepare-invocation": _prepare_invocation,
     "compare-copy": _compare_copy,
+    "check-managed-plugin": _managed_plugin,
     "check-developer-metadata": _check_developer_metadata,
     "eval": _evaluation_command,
 }

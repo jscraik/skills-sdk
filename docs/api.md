@@ -1137,13 +1137,14 @@ spending. See [CLI input boundaries](cli.md#matched-evaluation) and
 read-only Python entry point for the
 [Stage 1 algorithm](projects/sdk-workflow/stages/s1/ALGORITHM.md).
 Use `StageOneRequest` and the verifier and handoff types in
-`skills_sdk.intake.stage_one_contracts`. The first version handles
-repository-backed standalone create, update and external checks, plus
-repository-backed skill-only plugin create and external checks. The existing
-standalone and plugin commands retain their contracts.
+`skills_sdk.intake.stage_one_contracts`. Repository-backed standalone skills
+and skill-only plugins support create, update and external checks.
+Plugin updates require a `StageOneBaseline` and a `PluginQualityRequestV4`
+with the same ordered child paths. Saved releases and recovery archives
+remain outside this route.
 
 Give the request a local root, candidate pin, repository-backed context,
-intent and supplied review inputs for the selected quality route. For a skill
+intent and supplied review inputs for the selected quality route. For any
 update, provide the known baseline directory and candidate pin. For a plugin,
 also pin the mode digest and the ordered child path, candidate and context
 records. Child repository paths are relative to the same repository and
@@ -1167,8 +1168,11 @@ The entry point returns `blocked` with its first stopped gate,
 confirmed evidence version and consumer inputs. For a
 `StageOneSkillHandoff`, pass its `root`, `request`, `baseline_root` and
 `assessment` to `check_local_quality`. For a `StageOnePluginHandoff`, pass
-`root`, `request`, `assessments` and `presentation_request` to
-`check_plugin_quality`. Both consumers retain their own recapture and
+`handoff.root` and `handoff.request` to `check_plugin_quality` with
+`assessments=dict(handoff.assessment_items)`,
+`presentation_request=handoff.presentation_request` and
+`baseline_root=handoff.baseline_root`. Updates require this prior root
+for baseline revalidation. Both consumers retain their own recapture and
 quality gates. Freshness describes the instant the verifier confirms the
 view. The handoff grants no release authority.
 
@@ -1196,7 +1200,9 @@ takes precedence over a result the caller has yet to receive. Native task
 cancellation propagates `asyncio.CancelledError`.
 
 Stopped attempts carry no handoff. Late results are discarded, and a worker
-keeps its slot until it exits. Start a new attempt for a fresh capture and
+keeps its slot until it exits. A rejected submission cannot run on retry
+even when the executor queued work before a thread failed to start.
+Start a new attempt for a fresh capture and
 evidence view. Call `close()` when finished to close submissions while active
 workers finish. A deadline bounds the caller's wait. A blocked synchronous
 dependency can keep running, including during interpreter shutdown.
@@ -1756,3 +1762,117 @@ This first profile uses the v1 intake context and has no CLI or whole-plugin
 native entrypoint. It performs no calibration or provider calls. Supplied
 callback evidence does not establish external authenticity, release readiness,
 publication or permission to execute. Hosted acceptance remains pending.
+
+## Managed plugin inspection
+
+Use the same read-only inspection as [the installed command](cli.md#check-managed-plugin).
+Supply the approved profile independently of the files being checked.
+
+```python
+from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.host.managed_report import Expectations, inspect
+from skills_sdk.validation.developer_metadata import DeveloperProfile
+
+developer = DeveloperProfile(author, email, url, category)
+expected_profile = Expectations(developer)
+report = inspect(plugin_root, source_revision, expected_profile)
+payload = report.payload()
+SchemaRegistry().validate("managed-plugin-report.v1", payload)
+print(report.root.status, payload["mechanical"], payload["outstanding"])
+```
+
+Pass a `Path` as `plugin_root` and optionally as `delivered` to compare a
+supplied copy. For mixed categories, use
+`Expectations(developer, skill_categories=(("skills/build", "Developer Tools"), ("skills/plan", "Productivity")))`.
+Include every direct skill exactly once. The default reader uses the captured
+bytes. An optional `read` callback must return the same metadata bytes.
+
+The [report model](../src/skills_sdk/models/managed_plugin_report.py) preserves
+the numbered row keys in `payload()`. Validate a complete report or its
+JSON payload. Both validation and export recheck child maps. A pass requires
+complete mechanical coverage, including the same child paths in rows 1 and 4. Capture errors
+carry an empty `mechanical` object. The report grants no approval.
+
+## Managed plugin admission
+
+Start from the intake request and fresh safety evidence. The operator
+supplies trusted adapters outside the plugin. The service repeats inspection
+and matches the candidate, file modes and child paths to the verified intake.
+It never consumes a saved inspection report.
+
+```python
+from skills_sdk.host.managed_admission import ManagedPolicy, admit_managed_plugin
+from skills_sdk.host.skillspector import SkillSpector
+
+# In an async caller with independently configured inputs
+scanner = SkillSpector(local_image_id, database_expiry_utc)
+policy = ManagedPolicy(verifier, expected_profile, scanner)
+decision = await admit_managed_plugin(intake_request, safety_evidence, policy)
+if decision.ready:
+    print("Eligible for evaluation preparation")
+else:
+    print(decision.stage, decision.reason, decision.missing)
+```
+
+The caller receives the stage, reason and missing obligations. The trusted
+verifier handles the full review evidence, including local paths.
+Retry `admission_capacity_exceeded` when a worker becomes available.
+For `admission_worker_unavailable`, restore worker availability and start a
+fresh attempt. A rejected submission cannot run on the next attempt.
+For `skillspector_image_unpinned`, pin the scanner image by digest.
+For `skillspector_database_stale`, obtain or build a verified scanner image
+with fresh OSV data at `/opt/osv-db`. Pin its new SHA-256 digest and set
+`database_expires` to the verified expiry of that bundled database.
+
+1. Supply a repository `StageOneRequest` with plugin and child pins, supplied
+   assessments and presentation evidence. Updates use the version 4 quality
+   request and a live `StageOneBaseline` in a separate directory. Two paths
+   to the same directory block with `stage_one_baseline_mismatch` at intake
+   or `plugin_quality_baseline_mismatch` at quality. Keep the same ordered
+   child paths.
+   A change in membership requires separate review and remains unsupported.
+2. Use the `expected_profile` above. Quality checks every child and presentation,
+   then asks the verifier for independent evidence of icon rights, licence
+   rights, source mapping and README review. Disclosure, independent design,
+   reference accuracy and trigger accuracy each require evidence per skill.
+   A missing review stops the handoff before scanning.
+3. Supply fresh `PluginPreExecutionSafetyEvidence` from the strict validation
+   policy. The service verifies it before scanning and again before handoff.
+   After the last review it repeats inspection. For example, adding an empty
+   `tests/` directory fails row 8 without changing the candidate digest.
+   For `mechanical_checks_blocked`, rerun inspection and correct the affected rows.
+   The service compares the complete permission inventories and requires renewed
+   approval for additional authority. A changed file or mode also requires
+   review of the update.
+
+Implement `ManagedVerifier` on the operator side. Authenticate ownership with
+the existing deadline verifier. For each exact capture, `permissions` returns
+a frozen set of scoped grants covering commands, hooks, dependencies, tools,
+destinations and data access. Return `None` for unknown coverage. For each
+`Review`, `verified` returns only the names backed by current independent
+records for that candidate, intent, baseline, modes, children and evidence.
+Recheck the ownership version, reviewer authority, expiry, findings and
+scanner provenance. Never echo requested obligations as approvals.
+Keep the review object private. It can include local paths and raw evidence.
+
+Both callbacks take a keyword-only `timeout_seconds` argument. Set each
+adapter's I/O deadline from this remaining budget and raise `TimeoutError`
+when the deadline expires. `ManagedPolicy.intake_timeout` caps each callback,
+and the service also applies the remaining stage deadline. It discards late
+responses and keeps the worker slot occupied until the adapter returns, so
+implementations must enforce the budget in their own I/O.
+
+Use a trusted local Docker image ID pinned by SHA-256 with
+[NVIDIA SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0)
+and verified [offline OSV data](https://github.com/NVIDIA/SkillSpector#offline-osv-snapshots)
+under `/opt/osv-db`. The operator verifies image contents and supplies the
+database expiry. The SDK disables pulls, network access and model use. Each
+child runs against a read-only snapshot. The service requires one fresh
+report for each verified child. Missing, duplicate or unrelated reports
+return `skillspector_incomplete` before final review. Review root files
+separately. Require Codex Security
+evidence and resolve findings independently of the numeric score.
+
+Correct the named problem and rerun with fresh evidence. A ready decision
+allows evaluation preparation only. Preserve provider approval, budget,
+final Snyk Agent Scan, staging, publication and runtime checks.

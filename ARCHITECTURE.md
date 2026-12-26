@@ -128,6 +128,27 @@ validation helper. No provider, registry or host dependency enters core.
 Asset validity, supplied approval, archive proof and observed display stay
 distinct. This is not a standalone normalisation or release-preparation writer.
 
+### Managed plugin inspection and admission
+
+The installed [inspection command](docs/cli.md#check-managed-plugin) and
+[managed admission](docs/api.md#managed-plugin-admission) both call
+`host.managed_report.inspect`. It checks a private copy of the captured
+source, compares developer metadata with the operator's expectations and
+returns a schema-validated report. The checkout script reuses the same
+checklist checks. Its output remains a flat list for existing callers.
+
+`host.managed_admission` starts from a verified intake request. It repeats
+inspection and matches the candidate, modes and child paths before requesting
+quality and safety evidence. Only the operator's verifier can authenticate
+independent reviews. The scanner adapter checks every child offline.
+The result ends at eligibility for evaluation preparation. No command can
+submit an inspection report as an approval.
+
+Intake, plugin quality and admission keep separate worker limits. They use
+[one submission helper](src/skills_sdk/core/_workers.py) to prevent a task
+queued during a failed thread start from running when another caller retries.
+Accepted work keeps its slot until it finishes, even after cancellation.
+
 ## Code map
 
 The paths below are coarse-grained ownership boundaries. Use symbol search for
@@ -151,7 +172,7 @@ docstrings and the linked API or CLI guides.
 | `src/skills_sdk/providers/codex_judge.py` | Optional POSIX CLI judge delivery candidate; explicit host authority, version/settings binding, bounded process/output handling and selected-case evidence. Inherited host configuration/authentication and retrospective tool rejection do not establish complete isolation or backend truth. | `CodexJudgeAdapter`, `CodexJudgeSettings`; [API limits](docs/api.md) |
 | `src/skills_sdk/models/runtime_evidence.py` | Candidate-bound adapter observations for installation, rollback, discovery, activation, and runtime outcome; no host path resolution, filesystem mutation, activation, or runtime invocation. | `InstallationResult`, `RuntimeOutcomeReceipt` |
 | `src/skills_sdk/cli/` | Argument parsing, route discovery, JSON/human rendering, and stable exit behavior at the process boundary. | `build_parser`, `main`, `_print_result` |
-| `src/skills_sdk/host/` | Explicit, digest-bound maintenance of an existing entrypoint with retained backups, and `invocation.py`, which translates one `metadata.invocation` field into the Claude and Codex invocation settings. Its only write is the explicit `prepare-invocation --apply` path to those two settings files; it refuses symbolic links and sources that changed after planning. No package installation or workflow execution. | `EntrypointRequest`, `check_entrypoint`, `repair_entrypoint`, `prepare_invocation`, `invocation_findings` |
+| `src/skills_sdk/host/` | Read-only managed inspection and the operator-configured admission workflow, including offline scanning. Entrypoint repair and invocation preparation retain their separate, explicit write controls. No package installation or release. | `check_entrypoint`, `repair_entrypoint`, `prepare_invocation`, `invocation_findings`, `managed_report.inspect`, `admit_managed_plugin` |
 | `src/skills_sdk/schemas/` | Committed JSON Schema resources: generator-managed contracts plus hand-maintained `receipt-base.v1`, `blocker.v1`, and `package-identity.v1` resources, each covered by its applicable schema checks. | `scripts/generate_schemas.py`, `SchemaRegistry.load` |
 | `tests/` | Contract, fixture, CLI, import-boundary, and validation-architecture proof. | `test_skill_package_validation.py`, `test_skill_validation_architecture.py`, `test_public_repository_boundary.py` |
 | `docs/` | Reader-facing API, CLI, compatibility, and first-run detail. | `docs/agent-entrypoint.md`, `docs/api.md`, `docs/cli.md`, `docs/compatibility.md` |

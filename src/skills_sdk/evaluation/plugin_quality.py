@@ -6,11 +6,11 @@ import asyncio
 import os
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from skills_sdk.core._workers import submit_bounded
 from skills_sdk.evaluation.quality_workflow import check_local_quality
 from skills_sdk.models.content_review import ContentReviewAssessment
 from skills_sdk.models.plugin import PluginPackageValidation, PluginValidationPolicy
@@ -37,6 +37,7 @@ from skills_sdk.models.plugin_quality import (
 from skills_sdk.models.plugin_quality_bindings import _plugin_quality_capture_policy
 from skills_sdk.models.quality_workflow import LocalCheckResultV2
 from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
+from skills_sdk.validation.plugin_capture import distinct_plugin_roots
 from skills_sdk.validation.plugin_package import validate_plugin_package
 from skills_sdk.validation.plugin_presentation import check_plugin_presentation
 
@@ -216,11 +217,17 @@ def _baseline_matches(run: _PluginQualityRun) -> bool:
     """Compare the live prior tree, including root assets and file modes."""
     if not isinstance(run.request, PluginQualityRequestV4):
         return True
-    prior = run.request.baseline
-    if run.baseline_root is None or prior.candidate is None:
+    return matches_plugin_baseline(run.root, run.baseline_root, run.request.baseline)
+
+
+def matches_plugin_baseline(current: Path, prior: Path | None, expected: PluginPackageValidation | None) -> bool:
+    """Require the same verified, separate prior tree at quality and admission handoff."""
+    if prior is None or expected is None or expected.candidate is None:
         return False
-    return prior == validate_plugin_package(
-        run.baseline_root, source_revision=prior.candidate.source_revision, policy=_plugin_quality_capture_policy()
+    if not distinct_plugin_roots(current, prior):
+        return False
+    return expected == validate_plugin_package(
+        prior, source_revision=expected.candidate.source_revision, policy=_plugin_quality_capture_policy()
     )
 
 
@@ -370,17 +377,11 @@ async def check_plugin_quality(
 def _submit_plugin_quality(
     root: Path, request: object, assessments: dict[str, object] | None, presentation: object, baseline: Path | None
 ) -> Future[PluginQualityResult] | None:
-    slots, executor = _WORK_STATE.slots, _WORK_STATE.executor
-    if not slots.acquire(blocking=False):
-        return None
-    try:
-        context = copy_context()
-        future = executor.submit(context.run, _run_plugin_quality, root, request, assessments, presentation, baseline)
-    except RuntimeError:
-        slots.release()
-        raise
-    future.add_done_callback(lambda _completed: slots.release())
-    return future
+    return submit_bounded(
+        _WORK_STATE.executor,
+        _WORK_STATE.slots,
+        lambda: _run_plugin_quality(root, request, assessments, presentation, baseline),
+    )
 
 
 __all__ = ["check_plugin_quality"]

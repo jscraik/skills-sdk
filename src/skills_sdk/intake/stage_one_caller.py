@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextvars import copy_context
 from dataclasses import dataclass, field
 from math import isfinite
 from threading import BoundedSemaphore, Event
 from time import monotonic
 from typing import Literal, Protocol
 
+from skills_sdk.core._workers import submit_bounded
 from skills_sdk.intake.stage_one import stage_one_intake
 from skills_sdk.intake.stage_one_contracts import (
     StageOneEvidenceConfirmation,
@@ -97,18 +97,7 @@ class StageOneCaller:
         self._workers.shutdown(wait=False)
 
     def _submit(self, request: object, verifier: _AttemptVerifier) -> Future[StageOneAttemptResult] | None:
-        if not self._slots.acquire(blocking=False):
-            return None
-        try:
-            future = self._workers.submit(copy_context().run, _run_attempt, request, verifier)
-        except RuntimeError:
-            self._slots.release()
-            raise
-        future.add_done_callback(self._release)
-        return future
-
-    def _release(self, _: Future[StageOneAttemptResult]) -> None:
-        self._slots.release()
+        return submit_bounded(self._workers, self._slots, lambda: _run_attempt(request, verifier))
 
 
 def _attempt_budget(timeout_seconds: float, cancel: asyncio.Future[None] | None) -> _AttemptBudget:

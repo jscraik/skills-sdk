@@ -22,15 +22,16 @@ from skills_sdk.models.plugin_presentation import PluginPresentationCheck, Plugi
 from skills_sdk.models.plugin_quality import PluginQualityResult
 
 
-def _update(root: Path) -> tuple[_PluginFixture, Path]:
+def _update(root: Path, *, changed: bool = True) -> tuple[_PluginFixture, Path]:
     fixture = _PluginFixture.create(root)
     baseline = root / "prior"
     shutil.copytree(fixture.root, baseline)
-    (baseline / fixture.request["children"][0]["path"] / "prior.md").write_text("Previous revision.\n")
-    manifest = baseline / "plugin.json"
-    contents = json.loads(manifest.read_text())
-    contents["version"] = "0.9.0"
-    manifest.write_text(json.dumps(contents))
+    if changed:
+        (baseline / fixture.request["children"][0]["path"] / "prior.md").write_text("Previous revision.\n")
+        manifest = baseline / "plugin.json"
+        contents = json.loads(manifest.read_text())
+        contents["version"] = "0.9.0"
+        manifest.write_text(json.dumps(contents))
     prior = _capture(baseline, revision="c" * 40).model_dump(mode="json")
     fixture.request.update(schema_version="plugin-quality-request/v4", baseline=prior)
     child = fixture.request["children"][0]["request"]
@@ -64,6 +65,21 @@ def test_plugin_update_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert report["status"] == "local_checks_passed"
     assert report["release_ready"] is False
     SchemaRegistry().validate("plugin-quality.v4", report)
+
+
+def test_update_rejects_same_directory_even_with_distinct_revision_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture, baseline = _update(tmp_path, changed=False)
+    monkeypatch.chdir(fixture.root.parent)
+    request, assessments, presentation = _write_cli_inputs(tmp_path, fixture)
+    args = [*_quality_command(fixture.root, request, assessments), "--presentation-request", str(presentation)]
+    assert main([*args, "--baseline-root", fixture.root.name]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["blocker"]["code"] == "plugin_quality_baseline_mismatch"
+    SchemaRegistry().validate("plugin-quality.v4", report)
+    assert _run(fixture, fixture.root).status == "blocked"
+    assert _run(fixture, baseline).status == "local_checks_passed"
 
 
 def test_update_requires_live_prior_tree_and_recovers(tmp_path: Path) -> None:

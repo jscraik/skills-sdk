@@ -169,14 +169,13 @@ def _valid_age_limit(value: int) -> bool:
 def _assess_current_plugin(
     root: Path, evidence: object, policy: PluginValidationPolicy | None, checked_at: datetime | None, age: int
 ) -> PackageSafetyBlocker | None:
-    now = datetime.now(UTC) if checked_at is None else checked_at
-    if not _valid_check_time(now):
+    if checked_at is not None and not _valid_check_time(checked_at):
         return _blocker("invalid_plugin_safety_check_time")
     try:
         parsed = PluginPreExecutionSafetyEvidence.model_validate(evidence)
     except (AttributeError, TypeError, ValueError, ValidationError, RecursionError):
         return _blocker("invalid_plugin_safety_evidence")
-    return _validate_observed_screening(root, parsed, policy, now, age)
+    return _validate_observed_screening(root, parsed, policy, checked_at, age)
 
 
 def _valid_check_time(now: object) -> bool:
@@ -184,16 +183,26 @@ def _valid_check_time(now: object) -> bool:
 
 
 def _validate_observed_screening(
-    root: Path, parsed: PluginPreExecutionSafetyEvidence, policy: PluginValidationPolicy | None, now: datetime, age: int
+    root: Path,
+    parsed: PluginPreExecutionSafetyEvidence,
+    policy: PluginValidationPolicy | None,
+    checked_at: datetime | None,
+    age: int,
 ) -> PackageSafetyBlocker | None:
+    start = checked_at if checked_at is not None else datetime.now(UTC)
     observed = screen_plugin_security(root, parsed.validation, policy=policy)
     if isinstance(observed, PackageSafetyBlocker):
         return observed
     if observed != parsed.screening:
         return _blocker("plugin_security_screening_mismatch")
-    if parsed.observed_at > now:
+    end = checked_at if checked_at is not None else datetime.now(UTC)
+    return _plugin_freshness(parsed.observed_at, start, end, age)
+
+
+def _plugin_freshness(observed: datetime, start: datetime, end: datetime, age: int) -> PackageSafetyBlocker | None:
+    if observed > min(start, end):
         return _blocker("plugin_safety_evidence_future")
-    if now - parsed.observed_at > timedelta(seconds=age):
+    if max(start, end) - observed > timedelta(seconds=age):
         return _blocker("plugin_safety_evidence_stale")
     return None
 

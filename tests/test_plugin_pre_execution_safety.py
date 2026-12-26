@@ -7,6 +7,7 @@ import stat
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Never
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -203,6 +204,18 @@ def test_host_clock_rejects_stale_and_future_assessment(tmp_path: Path, offset: 
     blocker = assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW + timedelta(seconds=offset))
     assert blocker is not None and blocker.code == code
     assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW) is None
+
+
+def test_plugin_evidence_must_remain_current_through_screening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _plugin(tmp_path)
+    evidence = _evidence(root)
+    clock = Mock()
+    clock.now.side_effect = (NOW, NOW + timedelta(seconds=3601))
+    monkeypatch.setattr(service, "datetime", clock)
+    blocker = assess_plugin_pre_execution_safety(root, evidence)
+    assert blocker is not None and blocker.code == "plugin_safety_evidence_stale"
+    monkeypatch.setattr(service, "datetime", datetime)
+    assert assess_plugin_pre_execution_safety(root, evidence, checked_at=NOW + timedelta(seconds=3600)) is None
 
 
 @pytest.mark.parametrize(

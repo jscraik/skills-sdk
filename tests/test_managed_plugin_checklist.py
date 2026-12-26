@@ -8,8 +8,10 @@ Rerun this module whenever the SOP checklist or the commands it names change.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -213,6 +215,16 @@ def test_verdict_line_names_the_rows_on_a_pass(tmp_path: Path, capsys: pytest.Ca
     assert verdict == _VERDICT.format("pass")
 
 
+def test_missing_check_never_counts_as_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check_managed_plugin, "check_rows", lambda _: {2: [], 8: [], 9: [], 10: []})
+    assert check_managed_plugin.main([str(tmp_path), "--json"]) == 2
+    output = capsys.readouterr()
+    assert json.loads(output.out) == []
+    assert "blocked (checked rows 2, 8, 9 and 10;" in output.err
+
+
 def test_authoring_plugin_passes_mechanical_checks() -> None:
     assert check_managed_plugin.check(ROOT / "plugins" / "skills-sdk-authoring") == []
 
@@ -334,6 +346,17 @@ def test_row_8_finds_nested_maintenance_folders(tmp_path: Path) -> None:
     nested.mkdir(parents=True)
     (nested / "test_helper.py").write_text("", encoding="utf-8")
     assert _hygiene(root) == [(8, "maintenance_file_in_payload", "skills/example-skill/scripts/tests")]
+
+
+def test_row_8_reports_unreadable_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _licensed_copy(tmp_path)
+    payload = root / "assets" / "unreadable"
+    payload.mkdir(parents=True, exist_ok=True)
+    scandir = os.scandir
+    denied = Mock(side_effect=PermissionError(13, "Permission denied", str(payload)))
+    monkeypatch.setattr(os, "scandir", lambda path: denied(path) if path == str(payload) else scandir(path))
+    assert _hygiene(root) == [(8, "maintenance_payload_unreadable", "assets/unreadable")]
+    denied.assert_called_once_with(str(payload))
 
 
 def test_row_8_leaves_version_control_to_the_archive_check(tmp_path: Path) -> None:

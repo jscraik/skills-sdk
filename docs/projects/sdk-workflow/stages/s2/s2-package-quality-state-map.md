@@ -4,9 +4,11 @@ This map follows one whole-plugin quality attempt on a local candidate.
 After [S1 intake](../s1/s1-candidate-intake-state-map.md), use
 `validate-plugin` for structural inspection or
 [`check-plugin-quality`](../../../../cli.md#whole-plugin-quality-composition) for the
-composed checks below. The current composition supports skill-only
-plugins for create or external-check intent, using supplied content review.
-For a standalone skill or a skill update with a baseline, use
+composed checks below. Skill-only plugins support create, update and
+external checks with supplied content review. For a plugin update, use
+the v4 request and pass the prior plugin root for baseline revalidation.
+Keep the child paths in the same order. For standalone skills, including
+updates with a baseline, use
 [`check-quality`](../../../../cli.md#explicit-local-quality-workflow).
 The [Stage 2 algorithm](ALGORITHM.md) gives the decision order for both routes
 and a worked example of a blocker and retry.
@@ -28,7 +30,7 @@ stateDiagram-v2
     state "Release preparation assembled" as Prepared
     [*] --> Submitted: Submit quality inputs [implemented]
     Submitted --> Blocked: Stop [implemented, input or root fails]
-    Submitted --> Captured: Bind fresh capture [implemented, request matches]
+    Submitted --> Captured: Bind fresh capture [implemented, request and any update baseline match]
     Captured --> Blocked: Stop [implemented, assessment or child fails]
     Captured --> Children: Record checks [implemented, every child passes]
     Children --> Blocked: Stop [implemented, presentation fails or is missing]
@@ -62,7 +64,8 @@ rerunning. The service reads the source throughout and returns
 `local_checks_passed` only when the composed checks pass and the final
 capture matches. `release_ready` remains false.
 
-The planned join requires independent rights and visual approval, broader
+Managed admission requires independent quality review before S3.
+The planned release preparation also requires rights, visual approval,
 semantic and reference accuracy evidence. Archive coverage is a separate
 release gate. Use the
 [managed release gates](../../../../product-acceptance.md#managed-release-gates) for

@@ -11,6 +11,7 @@ choose a command and find its inputs and expected results.
 | Check a standalone skill or build its receipt | [`validate` and `build` commands](#existing-local-routes) |
 | Understand a validation error or choose a source revision | [Exit codes](#distinguishing-usage-errors-from-typed-blockers) and [revision metadata](#revision-metadata-and-captured-content) |
 | Inspect a plugin or compare it with saved validation evidence | [`validate-plugin`](#portable-plugin-inspection) |
+| Check a managed plugin and its skills together | [`check-managed-plugin`](#check-managed-plugin) |
 | Check a managed skill or plugin against a developer profile | [`check-developer-metadata`](#check-developer-metadata) |
 | Prepare a standalone skill as a new plugin | [`normalize-plugin`](#explicit-standalone-skill-plugin-preparation) |
 | Check quality with supplied evidence | [Local quality](#explicit-local-quality-workflow) or [whole-plugin quality](#whole-plugin-quality-composition) |
@@ -37,7 +38,7 @@ inventory   intake   check-local   check-quality   validate   build
 review-content   eval   package   project   verify   tessl   advise-fm
 compare-copy   maintain-entrypoint   prepare-invocation
 validate-plugin   normalize-plugin   check-plugin-presentation
-check-plugin-quality   check-developer-metadata
+check-plugin-quality   check-developer-metadata   check-managed-plugin
 ```
 
 A missing command, including `skills-sdk tessl` without a subcommand, is a
@@ -141,7 +142,9 @@ For a local update, add `--baseline-root PRIOR_PLUGIN` to the command below.
 Use `plugin-quality-request/v4` with the full prior `validate-plugin` JSON
 captured with `--require-version --require-description` and its source revision
 in `baseline`. Give every child update intent and its prior skill candidate
-in `update_baseline`. Keep both trees available throughout the check.
+in `update_baseline`. Keep the current and prior trees in separate
+directories throughout the check. Two paths to the same directory block
+with `plugin_quality_baseline_mismatch`, even with different revision pins.
 Missing or changed evidence blocks the update. Earlier versions reject this option.
 
 The local archive-source repair accepts `plugin-quality-request/v3` with
@@ -193,6 +196,51 @@ independent rights/visual review, installation or display clearance. Existing
 `validate-plugin` and standalone commands retain their meanings.
 
 See the [stale approval and renewal example](#worked-example-matching-request-stale-approval-and-renewal).
+
+### Check managed plugin
+
+Use the installed command to inspect one plugin and all its skills. Supply
+the approved developer profile and categories from the brief. The command
+records the full lowercase revision you supply without verifying its history.
+
+```bash
+skills-sdk check-managed-plugin ./my-plugin --source-revision "$SOURCE_REVISION" \
+  --author "Example Publisher" --email "team@example.com" \
+  --url "https://example.com" --category "Developer Tools" --json --robot
+```
+
+By default `--category` applies to the plugin and every skill. For different
+categories, keep the plugin category and add `--skill-category` once per skill.
+For a plugin containing `skills/build` and `skills/plan`, append
+`--skill-category skills/build "Developer Tools" --skill-category skills/plan Productivity`.
+Missing, extra or duplicate paths prevent a pass. Use direct skill directories.
+
+The command inspects a private snapshot, rejects source drift and never
+executes the candidate. It prints one [version 1 JSON report](api.md#managed-plugin-inspection)
+on stdout by default. Check the candidate and `mode_manifest_sha256` against
+the expected source before using the results.
+
+| Result | What to record |
+| --- | --- |
+| Exit 0 with `status: pass` | All mechanical checks passed, including any requested copy comparison. |
+| Exit 2 with `status: blocked` | Retain the findings. Check `error` and look for missing rows or skills. |
+| Exit 2 without a report | Check the arguments. A usage error gives no candidate verdict. |
+
+Read `mechanical` for rows 1–4 and 8–11 of the
+[managed checklist](../gitbook/skills-sdk-sop-library/author/check-package.md#managed-plugin-checklist).
+Row 4 must cover exactly the children in row 1. A missing row is unassessed.
+For `expected_category_required`, supply the omitted skill's approved category
+and rerun. Use `reference_words` to review stated sizes. A null count means the
+file could not be decoded as UTF-8. The `outstanding` items still need evidence
+for icon approval, quality, disclosure, archive closure, rights and reading
+notes. The report always leaves `staging_ready` false. Record the SOP status
+separately. A candidate with any row still to run remains a draft.
+
+Add `--delivered-root ./copy` to compare a separate directory, including
+file contents, empty directories and permission modes. Both trees exclude
+root `.git` metadata. For `delivered_copy_is_source`, supply the copy you
+received. Missing, unexpected, changed or unreadable entries
+block the report. A match cannot establish installation, discovery or activation.
 
 ### Check developer metadata
 
