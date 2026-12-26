@@ -119,3 +119,67 @@ def _contradict(report: dict[str, Any], case: str) -> None:
         report["outstanding"]["11"] = " "
     else:
         report["staging_ready"] = True
+
+
+def test_structure_block_requires_a_blocker(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-managed-plugin", str(AUTHORING), *ARGS]) == 0
+    report = json.loads(capsys.readouterr().out)
+    structure = report["mechanical"]["1"]
+    report["status"] = structure["status"] = "blocked"
+    registry = SchemaRegistry()
+    with pytest.raises(ValidationError):
+        ManagedPluginReport.model_validate(report)
+    with pytest.raises(ContractError):
+        registry.validate("managed-plugin-report.v1", report)
+    assert not Draft202012Validator(registry.load("managed-plugin-report.v1")).is_valid(report)
+    structure["findings"].append({"code": "stop", "severity": "blocker", "message": "stop", "evidence_refs": []})
+    registry.validate("managed-plugin-report.v1", report)
+
+
+@pytest.mark.parametrize("row", [1, 2, 8, 9, 10, 11])
+def test_finding_row_must_match_its_container(row: int, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-managed-plugin", str(AUTHORING), *ARGS]) == 0
+    report = json.loads(capsys.readouterr().out)
+    report["status"] = "blocked"
+    rows = report["mechanical"]
+    item = {"row": row, "code": "blocked", "path": "example"}
+    rows[str(row)] = {"validation": rows["1"], "errors": [item]} if row == 1 else [item]
+    registry = SchemaRegistry()
+    registry.validate("managed-plugin-report.v1", report)
+    item["row"] = 9 if row != 9 else 8
+    with pytest.raises(ValidationError):
+        ManagedPluginReport.model_validate(report)
+    with pytest.raises(ContractError):
+        registry.validate("managed-plugin-report.v1", report)
+    assert not Draft202012Validator(registry.load("managed-plugin-report.v1")).is_valid(report)
+
+
+@pytest.mark.parametrize("target", ["key", "value"])
+def test_public_report_rejects_sensitive_keys_and_values(target: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-managed-plugin", str(AUTHORING), *ARGS]) == 0
+    report = json.loads(capsys.readouterr().out)
+    marker = "api_key=synthetic-marker"
+    if target == "key":
+        report["reference_words"][marker] = 1
+    else:
+        report["outstanding"]["5"] = marker
+    with pytest.raises(ValidationError) as invalid:
+        ManagedPluginReport.model_validate(report)
+    assert marker not in str(invalid.value)
+    _assert_redacted_diagnostic(report, marker)
+
+
+def test_structural_error_hides_rejected_report() -> None:
+    marker = "api_key=synthetic-marker"
+    with pytest.raises(ValidationError) as invalid:
+        ManagedPluginReport.model_validate({marker: 1})
+    assert marker not in str(invalid.value)
+    _assert_redacted_diagnostic({marker: 1}, marker)
+
+
+def _assert_redacted_diagnostic(report: dict[str, Any], marker: str) -> None:
+    with pytest.raises(ContractError) as rejected:
+        SchemaRegistry().validate("managed-plugin-report.v1", report)
+    assert rejected.value.code == "contract_validation_failed"
+    assert rejected.value.details
+    assert marker not in repr(rejected.value)

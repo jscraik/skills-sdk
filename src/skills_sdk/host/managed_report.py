@@ -10,6 +10,7 @@ from skills_sdk.host._plugin_snapshot import PluginInventory, SourceChanged, inv
 from skills_sdk.models.managed_plugin_report import ManagedPluginReport
 from skills_sdk.models.plugin import PluginPackageValidation, PluginSkillBinding
 from skills_sdk.models.plugin_quality_bindings import _plugin_quality_capture_policy
+from skills_sdk.models.validation import SkillPackageFinding
 from skills_sdk.validation.developer_metadata import (
     DeveloperMetadataFormat,
     DeveloperProfile,
@@ -94,12 +95,20 @@ def _reference_sizes(root: Path) -> dict[str, int | None]:
     return sizes
 
 
+def _report_finding(finding: SkillPackageFinding) -> dict[str, object]:
+    """Keep the validation code and location without exporting arbitrary manifest keys."""
+    payload = finding.model_dump(mode="json")
+    if finding.code == "plugin_unknown_fields_ignored":
+        payload["message"] = "unknown root manifest fields were ignored"
+    return payload
+
+
 def _structure(proof: PluginPackageValidation) -> dict[str, object]:
     return {
         "status": proof.status,
-        "findings": [item.model_dump(mode="json") for item in proof.findings],
+        "findings": [_report_finding(item) for item in proof.findings],
         "children": {
-            child.path: [item.model_dump(mode="json") for item in child.validation.findings] for child in proof.skills
+            child.path: [_report_finding(item) for item in child.validation.findings] for child in proof.skills
         },
     }
 
@@ -176,14 +185,20 @@ def _delivery(source: PluginInventory, delivered: Path) -> dict[str, object]:
     copy = inventory(delivered, checkout=True)
     if copy.directory_id == source.directory_id:
         return {"matches": False, "error": "delivered_copy_is_source"}
+    return _compare_entries(source, copy)
+
+
+def _compare_entries(source: PluginInventory, copy: PluginInventory) -> dict[str, object]:
     expected = source.entries()
     observed = copy.entries()
     changed = sorted(path for path in expected.keys() & observed.keys() if expected[path] != observed[path])
+    same_root_mode = source.root_mode == copy.root_mode
     return {
         "missing": sorted(expected.keys() - observed.keys()),
         "unexpected": sorted(observed.keys() - expected.keys()),
         "changed": changed,
-        "matches": expected == observed,
+        "matches": same_root_mode and expected == observed,
+        **({} if same_root_mode else {"root_mode_changed": True}),
     }
 
 
@@ -210,15 +225,15 @@ def unavailable_report() -> ManagedPluginReport:
 
 def inspect(root: Path, revision: str, profile: Expectations, delivered: Path | None = None) -> ManagedPluginReport:
     """Inspect a fresh plugin snapshot without admitting it or executing candidate content."""
-    return _inspect_with_inventory(root, revision, profile, delivered)[0]
+    return _inspect_with_inventory(root, revision, profile, delivered, checkout=True)[0]
 
 
 def _inspect_with_inventory(
-    root: Path, revision: str, profile: Expectations, delivered: Path | None = None
+    root: Path, revision: str, profile: Expectations, delivered: Path | None = None, *, checkout: bool
 ) -> tuple[ManagedPluginReport, PluginInventory | None]:
     """Bind the inspection to its local inventory without extending the public report."""
     try:
-        with plugin_snapshot(root, checkout=True) as copy:
+        with plugin_snapshot(root, checkout=checkout) as copy:
             read = _metadata_reader(copy.root, copy.data, profile.read)
             result = _report(copy.root, revision, profile, read)
             if delivered is not None:

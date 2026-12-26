@@ -498,7 +498,12 @@ already queued. Timely startup and short callbacks remain valid.
 
 The [installed command](cli.md#check-managed-plugin) adds the
 `managed-plugin-report.v1` schema. Use `SchemaRegistry.validate` to check
-the structure and cross-row rules, including exact child coverage on a pass.
+the structure and cross-row rules. A blocked structure needs a blocker on
+the plugin or a child. Each numbered finding must agree with its row. The SDK
+checks report keys and values for sensitive text before export. A pass
+requires exact child coverage. Delivery compares
+root permissions separately from paths. A mismatch can have empty path lists
+when `root_mode_changed` is true.
 The report is an observation. Existing candidate identities, receipts and
 the individual validation commands keep their contracts.
 

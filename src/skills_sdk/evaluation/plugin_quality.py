@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import os
-import threading
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from skills_sdk.core._workers import submit_bounded
+from skills_sdk.core._workers import BoundedWorkers
 from skills_sdk.evaluation.quality_workflow import check_local_quality
 from skills_sdk.models.content_review import ContentReviewAssessment
 from skills_sdk.models.plugin import PluginPackageValidation, PluginValidationPolicy
@@ -46,10 +45,7 @@ from skills_sdk.validation.plugin_presentation import check_plugin_presentation
 class _WorkerState:
     """Own the process-local executor and its matching admission capacity."""
 
-    slots: threading.BoundedSemaphore = field(default_factory=lambda: threading.BoundedSemaphore(2))
-    executor: ThreadPoolExecutor = field(
-        default_factory=lambda: ThreadPoolExecutor(max_workers=2, thread_name_prefix="plugin-quality")
-    )
+    workers: BoundedWorkers = field(default_factory=lambda: BoundedWorkers(2, "plugin-quality"))
 
 
 _WORK_STATE = _WorkerState()
@@ -57,9 +53,7 @@ _WORK_STATE = _WorkerState()
 
 def _reset_workers_after_fork() -> None:
     """Replace inherited thread references and admission state in the forked child."""
-    fresh = _WorkerState()
-    _WORK_STATE.slots = fresh.slots
-    _WORK_STATE.executor = fresh.executor
+    _WORK_STATE.workers = _WorkerState().workers
 
 
 if hasattr(os, "register_at_fork"):
@@ -377,11 +371,7 @@ async def check_plugin_quality(
 def _submit_plugin_quality(
     root: Path, request: object, assessments: dict[str, object] | None, presentation: object, baseline: Path | None
 ) -> Future[PluginQualityResult] | None:
-    return submit_bounded(
-        _WORK_STATE.executor,
-        _WORK_STATE.slots,
-        lambda: _run_plugin_quality(root, request, assessments, presentation, baseline),
-    )
+    return _WORK_STATE.workers.submit(lambda: _run_plugin_quality(root, request, assessments, presentation, baseline))
 
 
 __all__ = ["check_plugin_quality"]

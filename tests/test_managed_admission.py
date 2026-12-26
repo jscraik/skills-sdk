@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -168,7 +169,7 @@ def test_admission_blocks_when_reviewer_exceeds_deadline(
 
 
 def test_admission_capacity_has_retryable_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(service._WORK_STATE, "slots", BoundedSemaphore(0))
+    monkeypatch.setattr(service._WORK_STATE.workers, "slots", BoundedSemaphore(0))
     policy = ManagedPolicy(_Authority(), EXPECTED, _profile())
     decision = asyncio.run(admit_managed_plugin(_update_request(tmp_path), None, policy))
     assert decision == service.Decision("02", "admission_capacity_exceeded")
@@ -281,6 +282,14 @@ def test_abandoned_callbacks_keep_capacity_until_exit() -> None:
         asyncio.run(_exercise_capacity(block, started))
     finally:
         release.set()
+        _await_free_slots(service._WORK_STATE.workers.slots, len(started))
+
+
+def _await_free_slots(slots: BoundedSemaphore, count: int) -> None:
+    with ExitStack() as acquired:
+        for _ in range(count):
+            assert slots.acquire(timeout=3)
+            acquired.callback(slots.release)
 
 
 async def _exercise_capacity(block: Callable[[int, Event], bool], started: list[Event]) -> None:
@@ -314,3 +323,15 @@ def test_abandoned_stage_starts_no_verifier_io(monkeypatch: pytest.MonkeyPatch) 
     budget.stop.set()
     with pytest.raises(TimeoutError, match="verification deadline expired"):
         service._verify(lambda _: pytest.fail("verification started after cancellation"), budget, 2.0)
+
+
+def test_intake_capacity_has_the_same_retryable_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    intake = service.StageOneCaller(max_workers=1)
+    monkeypatch.setattr(service._WORK_STATE, "intake", intake)
+    monkeypatch.setattr(intake, "_submit", lambda *_: None)
+    policy = ManagedPolicy(_Authority(), EXPECTED, _profile())
+    try:
+        result = asyncio.run(admit_managed_plugin({}, None, policy))
+        assert result == service.Decision("01", "admission_capacity_exceeded")
+    finally:
+        intake.close()

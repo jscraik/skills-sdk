@@ -158,6 +158,7 @@ def test_duplicate_and_stale_scan_rejected() -> None:
 
 
 def _scanner_client(monkeypatch: pytest.MonkeyPatch) -> tuple[MagicMock, MagicMock, MagicMock]:
+    monkeypatch.setattr(skillspector, "_CAPACITY", skillspector._ScanCapacity())
     client = MagicMock()
     client.poll.return_value = None
     process = MagicMock()
@@ -215,3 +216,51 @@ def test_removing_an_already_removed_container_is_safe(monkeypatch: pytest.Monke
     cleanup.return_value.stderr = b"Error response from daemon: connection failed\n"
     with pytest.raises(subprocess.CalledProcessError):
         skillspector._remove_container(name)
+
+
+def test_scanner_retries_failed_cleanup_before_starting_more_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, process, cleanup = _scanner_client(monkeypatch)
+    client.poll.return_value = 125
+    cleanup.side_effect = subprocess.TimeoutExpired("docker rm", 10)
+    monkeypatch.setattr(skillspector, "monotonic", lambda: 0.0)
+    for _ in range(3):
+        with pytest.raises(subprocess.TimeoutExpired):
+            skillspector._execute(["docker", "run", "--rm"], Event(), lambda status: status)
+    name = process.call_args_list[0].args[0][3]
+    assert process.call_count == 1 and all(call.args[0][-1] == name for call in cleanup.call_args_list)
+    cleanup.side_effect = None
+    client.poll.return_value = 0
+    assert skillspector._execute(["docker", "run", "--rm"], Event(), lambda status: status) == 0
+    assert process.call_count == 2 and cleanup.call_args.args[0][-1] == name
+
+
+def test_two_retained_containers_prevent_a_third_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, process, cleanup = _scanner_client(monkeypatch)
+    capacity = skillspector._CAPACITY
+    with capacity.claim() as first, capacity.claim() as second:
+        first.pending, second.pending = "first", "second"
+        with pytest.raises(ValueError, match="capacity exceeded"):
+            skillspector._execute(["docker", "run"], Event(), lambda status: status)
+    cleanup.side_effect = subprocess.CalledProcessError(1, "docker rm")
+    with pytest.raises(subprocess.CalledProcessError):
+        skillspector._execute(["docker", "run"], Event(), lambda status: status)
+    process.assert_not_called()
+    cleanup.side_effect = None
+    with capacity.claim(), capacity.claim():
+        assert {c.args[0][-1] for c in cleanup.call_args_list} == {"first", "second"}
+
+
+def test_recovered_slot_checks_cancellation_before_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, process, cleanup = _scanner_client(monkeypatch)
+    stop = Event()
+    with skillspector._CAPACITY.claim() as slot:
+        slot.pending = "abandoned"
+
+    def recover(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        stop.set()
+        return subprocess.CompletedProcess([], 0, stderr=b"")
+
+    cleanup.side_effect = recover
+    with pytest.raises(InterruptedError):
+        skillspector._execute(["docker", "run"], stop, lambda status: status)
+    process.assert_not_called()

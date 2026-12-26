@@ -42,7 +42,7 @@ Bind every row to the same candidate: the plugin root and its 40-character sourc
 
 Run `skills-sdk check-managed-plugin ROOT --source-revision SHA --author NAME --email EMAIL --url URL --category CATEGORY --json --robot` with the independently approved profile. By default the category covers every skill. If categories differ, add `--skill-category SKILL_PATH CATEGORY` once per skill, using paths such as `skills/build`. Add `--delivered-root COPY` to compare a supplied directory. A matching copy alone cannot establish installation or activation.
 
-Match the candidate and mode digest in the version 1 report on stdout. Check that `mechanical` covers rows 1–4 and 8–11, with the same child paths in rows 1 and 4. Use the table for missing checks or an older SDK. Keep blockers visible. Always complete rows 5–7 separately and record the reviews for rows 8, 9 and 11.
+Match the candidate and mode digest in the version 1 report on stdout. A pass requires `mechanical` to cover rows 1–4 and 8–11 with the same child paths in rows 1 and 4. A blocked report can retain extra row 4 paths to show which requested categories did not match a skill. Use the table for missing checks or an older SDK. Keep blockers visible. Always complete rows 5–7 separately and record the reviews for rows 8, 9 and 11.
 
 For exit 2, retain the findings and record missing rows as unassessed. A usage error produces no report. Use `reference_words` to compare observed and stated sizes. The command reports its own result. Decide the candidate's checklist status below once you have combined the evidence.
 

@@ -1767,13 +1767,19 @@ publication or permission to execute. Hosted acceptance remains pending.
 
 Use the same read-only inspection as [the installed command](cli.md#check-managed-plugin).
 Supply the approved profile independently of the files being checked.
+Run this example at the root of a clean Skills SDK checkout.
 
 ```python
+import subprocess
+from pathlib import Path
+
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.host.managed_report import Expectations, inspect
 from skills_sdk.validation.developer_metadata import DeveloperProfile
 
-developer = DeveloperProfile(author, email, url, category)
+plugin_root = Path("plugins/skills-sdk-authoring")
+source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+developer = DeveloperProfile("Jamie Scott Craik", "jscraik@brainwav.io", "https://jscraik.com", "Developer Tools")
 expected_profile = Expectations(developer)
 report = inspect(plugin_root, source_revision, expected_profile)
 payload = report.payload()
@@ -1799,6 +1805,11 @@ Start from the intake request and fresh safety evidence. The operator
 supplies trusted adapters outside the plugin. Each attempt runs one fresh
 inspection and matches the candidate, file modes and child paths to the
 verified intake. The service never consumes a saved inspection report.
+Supply the package directory without `.git` metadata. Only checkout
+inspection and copy comparison exclude the root `.git` entry.
+
+The following async example assumes the operator has configured the verifier,
+the local image and its database expiry, the request and the safety evidence.
 
 ```python
 from skills_sdk.host.managed_admission import ManagedPolicy, admit_managed_plugin
@@ -1816,7 +1827,8 @@ else:
 
 The caller receives the stage, reason and missing obligations. The trusted
 verifier handles the full review evidence, including local paths.
-Retry `admission_capacity_exceeded` when a worker becomes available.
+If intake, admission or quality workers are busy, the service returns
+`admission_capacity_exceeded`. Retry when a worker becomes available.
 For `admission_worker_unavailable`, restore worker availability and start a
 fresh attempt. A rejected submission cannot run on the next attempt.
 For `skillspector_image_unpinned`, pin the scanner image by digest.
@@ -1842,9 +1854,9 @@ with fresh OSV data at `/opt/osv-db`. Pin its new SHA-256 digest and set
    again and compares its root identity, file hashes, directory paths and
    permission modes with the inventory from inspection. It checks evidence
    freshness again without repeating the checklist or metadata callbacks.
-   Adding an empty `tests/` directory fails row 8 without changing the candidate
-   digest. For `mechanical_checks_blocked`, inspect the intended tree and fix
-   any findings before starting a fresh attempt.
+   Adding an empty `tests/` directory during review leaves the candidate
+   digest unchanged. Admission returns `mechanical_checks_blocked` at stage 03.
+   Run inspection again to see the row 8 finding. Fix it before retrying.
    The service compares the complete permission inventories and requires renewed
    approval for additional authority. A changed file or mode also requires
    review of the update.
@@ -1861,10 +1873,11 @@ Keep the review object private. It can include local paths and raw evidence.
 
 Both callbacks take a keyword-only `timeout_seconds` argument. Set each
 adapter's I/O deadline from this remaining budget and raise `TimeoutError`
-when the deadline expires. `ManagedPolicy.intake_timeout` caps each callback,
-and the service also applies the remaining stage deadline. It discards late
-responses and keeps the worker slot occupied until the adapter returns, so
-implementations must enforce the budget in their own I/O.
+when the deadline expires. `ManagedPolicy.intake_timeout` caps each callback
+and the wait for plugin quality. If quality times out, stage 02 returns
+`evidence_unavailable`. The service also applies the remaining stage deadline.
+It discards late responses and keeps the worker slot occupied until the
+adapter returns, so implementations must enforce the budget in their own I/O.
 
 Use a trusted local Docker image ID pinned by SHA-256 with
 [NVIDIA SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0)
@@ -1873,8 +1886,10 @@ under `/opt/osv-db`. The operator verifies image contents and supplies the
 database expiry. The SDK disables pulls, network access and model use. Each
 child runs against a read-only snapshot. The service requires one fresh
 report for each verified child. Missing, duplicate or unrelated reports
-return `skillspector_incomplete` before final review. Review root files
-separately. Require Codex Security
+return `skillspector_incomplete` before final review. If container removal
+fails, the process retains the container name and retries cleanup before
+reusing that slot. Check the Docker daemon and any remaining containers
+before restarting the process. Review root files separately. Require Codex Security
 evidence and resolve findings independently of the numeric score.
 
 Correct the named problem and rerun with fresh evidence. A ready decision

@@ -13,7 +13,7 @@ from typing import Any
 from skills_sdk.core.schema_registry import SchemaRegistry
 
 SOURCE = Path(__file__).resolve().parents[1] / "plugins" / "skills-sdk-authoring"
-CLI = Path(sys.executable).with_name("skills-sdk")
+CLI = Path(sys.executable).with_name("skills-sdk.exe" if sys.platform == "win32" else "skills-sdk")
 REVISION = "1" * 40
 
 

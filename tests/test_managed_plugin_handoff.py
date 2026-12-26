@@ -314,3 +314,27 @@ def test_prior_inspection_expires_when_source_changes(tmp_path: Path, change: st
     decision = asyncio.run(admit_managed_plugin(request, safety, policy))
     assert decision.stage == "01" and not decision.ready
     assert not verifier.reviews
+
+
+def test_checkout_exclusion_does_not_extend_to_admission(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    request = _two_skills(tmp_path)
+    (request.root / ".git").mkdir()
+    (request.root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    _inspect(request, capsys)
+    verifier = _Authority()
+    policy = ManagedPolicy(verifier, EXPECTED, _profile())
+    result = asyncio.run(admit_managed_plugin(request, None, policy))
+    assert result.stage == "01" and not result.ready
+    assert not verifier.reviews
+
+
+def test_checkout_metadata_appearing_after_intake_blocks_inspection(tmp_path: Path) -> None:
+    request = _two_skills(tmp_path)
+    policy = ManagedPolicy(_Authority(), EXPECTED, _profile())
+    identity = asyncio.run(managed_admission._identity(request, policy))
+    assert isinstance(identity, managed_admission.StageOneReady)
+    assert isinstance(identity.handoff, managed_admission.StageOnePluginHandoff)
+    assert managed_admission._mechanical(identity.handoff, EXPECTED) is not None
+    (request.root / ".git").mkdir()
+    (request.root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    assert managed_admission._mechanical(identity.handoff, EXPECTED) is None

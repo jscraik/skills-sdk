@@ -24,6 +24,7 @@ from skills_sdk.validation.plugin_package import _validate_plugin_with_payloads
 from skills_sdk.validation.security_signatures import source_security_indicators
 from skills_sdk.validation.skill_package import SkillValidationPolicy, _scan_files
 
+PLUGIN_SAFETY_MAX_AGE_SECONDS = 3600
 _STATIC_SENSOR = "sdk-static-signature-v1"
 type _Screening = SecurityScreeningResult | PackageSafetyBlocker
 type _Indicators = Callable[[str, bytes], tuple[SecurityFinding, ...]]
@@ -152,7 +153,7 @@ def assess_plugin_pre_execution_safety(
     *,
     policy: PluginValidationPolicy | None = None,
     checked_at: datetime | None = None,
-    max_age_seconds: int = 3600,
+    max_age_seconds: int = PLUGIN_SAFETY_MAX_AGE_SECONDS,
 ) -> PackageSafetyBlocker | None:
     """Bind supplied no-issue evidence to fresh plugin source and host time."""
     if evidence is None:
@@ -196,10 +197,13 @@ def _validate_observed_screening(
     if observed != parsed.screening:
         return _blocker("plugin_security_screening_mismatch")
     end = checked_at if checked_at is not None else datetime.now(UTC)
-    return _plugin_freshness(parsed.observed_at, start, end, age)
+    return plugin_freshness(parsed.observed_at, start, end, age)
 
 
-def _plugin_freshness(observed: datetime, start: datetime, end: datetime, age: int) -> PackageSafetyBlocker | None:
+def plugin_freshness(
+    observed: datetime, start: datetime, end: datetime, age: int = PLUGIN_SAFETY_MAX_AGE_SECONDS
+) -> PackageSafetyBlocker | None:
+    """Check a validated observation at both ends of a screening or handoff."""
     if observed > min(start, end):
         return _blocker("plugin_safety_evidence_future")
     if max(start, end) - observed > timedelta(seconds=age):

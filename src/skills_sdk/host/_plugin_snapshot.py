@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from skills_sdk.models.plugin import PluginCapturedFile
-from skills_sdk.validation.plugin_capture import _capture_plugin_descriptor, capture_plugin_source
+from skills_sdk.validation.plugin_capture import _capture_plugin_descriptor
 from skills_sdk.validation.skill_package import _open_directory_tree
 
 
@@ -59,18 +59,25 @@ class PluginSnapshot:
     source: PluginInventory
     data: dict[str, bytes]
 
-    def restore(self) -> None:
+    def restore(self) -> PluginInventory:
+        """Keep the private root private, regardless of the public package modes."""
+        modes = []
         for directory, _ in self.source.directories:
-            (self.root / directory).mkdir(parents=True, exist_ok=True)
+            target = self.root / directory
+            target.mkdir()
+            modes.append((directory, stat.S_IMODE(target.stat().st_mode)))
         for item in self.source.files:
             target = self.root / item.path
             with target.open("xb") as output:
                 output.write(self.data[item.path])
             target.chmod(item.permission_mode)
 
-    def verify_copy(self) -> None:
-        directories = tuple(name for name, _ in self.source.directories)
-        if capture_plugin_source(self.root) != (self.source.files, self.data, directories):
+        info = self.root.stat()
+        return PluginInventory(self.source.files, tuple(modes), (info.st_dev, info.st_ino), stat.S_IMODE(info.st_mode))
+
+    def verify_copy(self, expected: PluginInventory) -> None:
+        observed, data = _capture(self.root, checkout=False)
+        if observed != expected or data != self.data:
             raise SourceChanged("private plugin copy changed")
 
 
@@ -84,8 +91,8 @@ def plugin_snapshot(
         raise ValueError("plugin snapshot binding mismatch")
     with TemporaryDirectory() as directory:
         copy = PluginSnapshot(Path(directory).resolve(strict=True), source, data)
-        copy.restore()
+        private = copy.restore()
         yield copy
-        copy.verify_copy()
+        copy.verify_copy(private)
     if inventory(root, checkout=checkout) != source:
         raise SourceChanged("plugin source changed")

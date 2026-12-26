@@ -154,7 +154,7 @@ class SchemaRegistry:
 def _validate_structure(name: str, validator: Draft202012Validator, payload: JsonValue) -> None:
     errors = sorted(validator.iter_errors(payload), key=lambda error: tuple(str(part) for part in error.path))
     if errors:
-        if name == "pr-sweep-validation.v1":
+        if name in {"pr-sweep-validation.v1", "managed-plugin-report.v1"}:
             details = tuple(f"schema constraint failed: {error.validator}" for error in errors)
         else:
             details = tuple(error.message for error in errors)

@@ -218,7 +218,9 @@ Missing, extra or duplicate paths prevent a pass. Use direct skill directories.
 The command inspects a private snapshot, rejects source drift and never
 executes the candidate. It prints one [version 1 JSON report](api.md#managed-plugin-inspection)
 on stdout by default. Check the candidate and `mode_manifest_sha256` against
-the expected source before using the results.
+the expected source before using the results. If a report would expose a
+credential-like value or path, inspection returns
+`invalid_profile_or_unsafe_capture` without that evidence.
 
 | Result | What to record |
 | --- | --- |
@@ -228,7 +230,8 @@ the expected source before using the results.
 
 Read `mechanical` for rows 1–4 and 8–11 of the
 [managed checklist](../gitbook/skills-sdk-sop-library/author/check-package.md#managed-plugin-checklist).
-Row 4 must cover exactly the children in row 1. A missing row is unassessed.
+A pass requires row 4 to cover exactly the children in row 1. A blocked
+report may show extra requested paths in row 4. A missing row is unassessed.
 For `expected_category_required`, supply the omitted skill's approved category
 and rerun. Use `reference_words` to review stated sizes. A null count means the
 file could not be decoded as UTF-8. The `outstanding` items still need evidence
@@ -237,8 +240,10 @@ notes. The report always leaves `staging_ready` false. Record the SOP status
 separately. A candidate with any row still to run remains a draft.
 
 Add `--delivered-root ./copy` to compare a separate directory, including
-file contents, empty directories and permission modes. Both trees exclude
-root `.git` metadata. For `delivered_copy_is_source`, supply the copy you
+file contents, empty directories and permission modes. A difference in root
+permissions sets `delivery.root_mode_changed` to true and blocks the report.
+Inspection excludes root `.git` metadata in both trees. For
+`delivered_copy_is_source`, supply the copy you
 received. Missing, unexpected, changed or unreadable entries
 block the report. A match cannot establish installation, discovery or activation.
 

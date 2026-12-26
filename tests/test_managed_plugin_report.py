@@ -252,3 +252,76 @@ def test_changed_candidate_discards_result(tmp_path: Path, monkeypatch: pytest.M
     assert result.root.status == "blocked"
     assert result.payload()["error"] == "source_changed"
     assert result.payload()["mechanical"] == {}
+
+
+def test_delivery_compares_root_permissions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "plugin")
+    copy = shutil.copytree(root, tmp_path / "delivery")
+    args = ["check-managed-plugin", str(root), *ARGS, "--delivered-root", str(copy)]
+    root.chmod(0o755)
+    copy.chmod(0o700)
+    assert main(args) == 2
+    report = json.loads(capsys.readouterr().out)
+    SchemaRegistry().validate("managed-plugin-report.v1", report)
+    paths: dict[str, list[str]] = {"changed": [], "missing": [], "unexpected": []}
+    assert report["delivery"] == {"matches": False, "root_mode_changed": True, **paths}
+    copy.chmod(0o755)
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["delivery"]["matches"]
+
+
+@pytest.mark.parametrize("relative", [".", "skills"])
+def test_reader_cannot_change_private_directory_modes(tmp_path: Path, relative: str) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "source")
+    original = (root / relative).stat().st_mode
+
+    def change_mode(path: Path) -> bytes:
+        if path.name == "plugin.json":
+            directory = path.parent / relative
+            directory.chmod(directory.stat().st_mode ^ 0o040)
+        return path.read_bytes()
+
+    report = managed_report.inspect(root, REVISION, managed_report.Expectations(PROFILE, change_mode))
+    assert report.root.status == "blocked" and report.payload()["error"] == "source_changed"
+    assert (root / relative).stat().st_mode == original
+    assert managed_report.inspect(root, REVISION, EXPECTED).root.status == "pass"
+
+
+def test_managed_output_omits_unknown_manifest_keys(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "plugin")
+    manifest = root / "plugin.json"
+    fields = json.loads(manifest.read_bytes())
+    fields["extra=private-field-marker"] = "private-value-marker"
+    manifest.write_text(json.dumps(fields), encoding="utf-8")
+    assert main(["check-managed-plugin", str(root), *ARGS]) == 0
+    output = capsys.readouterr()
+    assert "private-" not in output.out + output.err
+    payload = json.loads(output.out)
+    assert payload == managed_report.inspect(root, REVISION, EXPECTED).payload()
+    warnings = payload["mechanical"]["1"]["findings"]
+    assert any(item["code"] == "plugin_unknown_fields_ignored" for item in warnings)
+    SchemaRegistry().validate("managed-plugin-report.v1", payload)
+
+
+@pytest.mark.parametrize("location", ["delivery", "reference", "category"])
+def test_report_withholds_sensitive_paths(tmp_path: Path, capsys: pytest.CaptureFixture[str], location: str) -> None:
+    root = shutil.copytree(AUTHORING, tmp_path / "plugin")
+    marker = "api_key=synthetic-marker"
+    extra = _sensitive_path(root, location, marker)
+    assert main(["check-managed-plugin", str(root), *ARGS, *extra]) == 2
+    output = capsys.readouterr()
+    assert marker not in output.out + output.err
+    report = json.loads(output.out)
+    assert report["error"] == "invalid_profile_or_unsafe_capture" and report["mechanical"] == {}
+    SchemaRegistry().validate("managed-plugin-report.v1", report)
+
+
+def _sensitive_path(root: Path, location: str, marker: str) -> list[str]:
+    if location == "delivery":
+        copy = shutil.copytree(root, root.parent / "copy")
+        (copy / marker).touch()
+        return ["--delivered-root", str(copy)]
+    if location == "reference":
+        (root / "skills/author-managed-plugin/references" / marker).touch()
+        return []
+    return ["--skill-category", f"skills/{marker}", "Developer Tools"]

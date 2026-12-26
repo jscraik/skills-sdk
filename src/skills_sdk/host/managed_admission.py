@@ -5,26 +5,30 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from threading import BoundedSemaphore, Event
+from threading import Event
 from time import monotonic
 from typing import Literal, Protocol
 
-from skills_sdk.core._workers import WorkerUnavailable, submit_bounded
+from skills_sdk.core._workers import BoundedWorkers, WorkerUnavailable
 from skills_sdk.evaluation.plugin_quality import check_plugin_quality, matches_plugin_baseline
 from skills_sdk.host import managed_report
 from skills_sdk.host._plugin_snapshot import PluginInventory, inventory
 from skills_sdk.host.managed_report import POLICY, Expectations
-from skills_sdk.host.skillspector import Scan, ScannerProfileError, SkillSpector, scan_children
+from skills_sdk.host.skillspector import MAX_SCANS, Scan, ScannerProfileError, SkillSpector, scan_children
 from skills_sdk.intake.stage_one_caller import StageOneCaller, StageOneDeadlineVerifier
 from skills_sdk.intake.stage_one_contracts import StageOnePluginHandoff, StageOneReady
 from skills_sdk.models.plugin import PluginPackageValidation
 from skills_sdk.models.plugin_quality import PluginQualityResult, PluginQualityResultV4
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
-from skills_sdk.validation.security_screening import _plugin_freshness, assess_plugin_pre_execution_safety
+from skills_sdk.validation.security_screening import (
+    assess_plugin_pre_execution_safety,
+    plugin_freshness,
+)
+
+_SCREENING_TIMEOUT_SECONDS = 3600
 
 
 @dataclass(frozen=True)
@@ -79,10 +83,7 @@ class Decision:
 @dataclass
 class _WorkerState:
     intake: StageOneCaller = field(default_factory=StageOneCaller)
-    executor: ThreadPoolExecutor = field(
-        default_factory=lambda: ThreadPoolExecutor(max_workers=2, thread_name_prefix="admission")
-    )
-    slots: BoundedSemaphore = field(default_factory=lambda: BoundedSemaphore(2))
+    workers: BoundedWorkers = field(default_factory=lambda: BoundedWorkers(MAX_SCANS, "admission"))
 
 
 _WORK_STATE = _WorkerState()
@@ -92,8 +93,7 @@ def _reset_workers_after_fork() -> None:
     """Start with fresh intake and admission capacity in the child process."""
     fresh = _WorkerState()
     _WORK_STATE.intake = fresh.intake
-    _WORK_STATE.executor = fresh.executor
-    _WORK_STATE.slots = fresh.slots
+    _WORK_STATE.workers = fresh.workers
 
 
 if hasattr(os, "register_at_fork"):
@@ -110,17 +110,22 @@ class _CapacityExceeded(ValueError):
     """All admission workers are occupied."""
 
 
+async def _await_until[T](result: Awaitable[T], deadline: float) -> T:
+    """Late worker results cannot advance admission even if the event loop was delayed."""
+    value = await asyncio.wait_for(result, max(0, deadline - monotonic()))
+    if monotonic() >= deadline:
+        raise TimeoutError("admission deadline expired")
+    return value
+
+
 async def _bounded[T](work: Callable[[_Budget], T], timeout: float) -> T:
     """Keep abandoned work charged until the worker actually exits."""
     budget = _Budget(monotonic() + timeout)
-    future = submit_bounded(_WORK_STATE.executor, _WORK_STATE.slots, lambda: work(budget))
+    future = _WORK_STATE.workers.submit(lambda: work(budget))
     if future is None:
         raise _CapacityExceeded("admission capacity exceeded")
     try:
-        result = await asyncio.wait_for(asyncio.wrap_future(future), max(0, budget.deadline - monotonic()))
-        if monotonic() >= budget.deadline:
-            raise TimeoutError("admission deadline expired")
-        return result
+        return await _await_until(asyncio.wrap_future(future), budget.deadline)
     finally:
         budget.stop.set()
 
@@ -131,8 +136,14 @@ async def _identity(request: object, policy: ManagedPolicy) -> StageOneReady | D
     except (OSError, TypeError, ValueError, RecursionError, WorkerUnavailable) as error:
         return Decision("01", _failure_reason(error, "stage_one_evidence_unavailable"))
     if not isinstance(result, StageOneReady):
-        return Decision("01", getattr(result, "code", result.status))
+        return Decision("01", _admission_reason(getattr(result, "code", result.status)))
     return result
+
+
+def _admission_reason(reason: str) -> str:
+    if reason in {"capacity_exceeded", "plugin_quality_capacity_exceeded"}:
+        return "admission_capacity_exceeded"
+    return reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +154,9 @@ class _CheckedPlugin:
 
 def _mechanical(handoff: StageOnePluginHandoff, profile: Expectations) -> PluginInventory | None:
     quality = handoff.request
-    result, source = managed_report._inspect_with_inventory(handoff.root, quality.candidate.source_revision, profile)
+    result, source = managed_report._inspect_with_inventory(
+        handoff.root, quality.candidate.source_revision, profile, checkout=False
+    )
     report = result.root
     if report.status != "pass":
         return None
@@ -188,9 +201,9 @@ async def _quality(
     source = await _bounded(lambda _: _mechanical(handoff, policy.profile), policy.intake_timeout)
     if source is None:
         return Decision("02", "mechanical_checks_blocked")
-    result = await _check(handoff)
+    result = await _await_until(_check(handoff), monotonic() + policy.intake_timeout)
     if result.status != "local_checks_passed":
-        return Decision("02", result.blocker.code if result.blocker else "quality_incomplete")
+        return Decision("02", _admission_reason(result.blocker.code) if result.blocker else "quality_incomplete")
     assert result.final_capture is not None
     review = Review(identity, result, _quality_checks(result.final_capture))
     if missing := await _bounded(lambda budget: _missing(review, policy, budget), policy.intake_timeout):
@@ -332,11 +345,11 @@ def _fresh_decision(review: Review, scanner: SkillSpector) -> Decision:
     """The final inventory read must not extend any approval's lifetime."""
     scanner.check()
     now = datetime.now(UTC)
-    if any(not 0 <= (now - scan.observed_at).total_seconds() <= 3600 for scan in review.scans):
+    if any(plugin_freshness(scan.observed_at, now, now) for scan in review.scans):
         return Decision("03", "scan_expired")
     if review.safety is None:
         return Decision("03", "plugin_safety_evidence_required")
-    if blocker := _plugin_freshness(review.safety.observed_at, now, now, 3600):
+    if blocker := plugin_freshness(review.safety.observed_at, now, now):
         return Decision("03", blocker.code)
     return Decision("03", "evaluation_preparation")
 
@@ -371,6 +384,6 @@ def _failure_reason(error: Exception, default: str) -> str:
 
 async def _screen(quality: _CheckedPlugin, safety: object, policy: ManagedPolicy) -> Decision:
     try:
-        return await _bounded(lambda budget: _security(quality, safety, policy, budget), 3600)
+        return await _bounded(lambda budget: _security(quality, safety, policy, budget), _SCREENING_TIMEOUT_SECONDS)
     except (OSError, TypeError, ValueError, RecursionError, WorkerUnavailable) as error:
         return Decision("03", _failure_reason(error, "security_evidence_unavailable"))
