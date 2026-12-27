@@ -34,6 +34,12 @@ breaking contract change cannot remain compatible.
   package that passed with a longer value is now blocked and must be shortened.
   No schema, receipt field or status value changed.
 
+- Check the same file inventory for a skill folder, plugin child and package
+  ZIP. Reject reordered evidence, conflicting file roles and paths that would
+  collide on restore. Plugin quality now checks shared resources before child
+  work. Saved releases and recovery archives reject padded candidate fields.
+  Trim overlong frontmatter at the source, then capture fresh evidence.
+
 - Declare a skill's invocation route once with `metadata.invocation`
   (`implicit` by default, or `explicit`). The new `prepare-invocation` route
   writes the matching Claude `disable-model-invocation` frontmatter key and

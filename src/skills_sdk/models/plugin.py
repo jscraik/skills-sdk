@@ -10,8 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.models.inventory import PortablePath, Sha256, _ContractModel
-from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity, _candidate_package_id
-from skills_sdk.models.packaging import PackageFileRole, PackageManifestFile, _file_role
+from skills_sdk.models.package import (
+    _CANDIDATE_FIELDS,
+    PackageCandidateIdentity,
+    SkillIdentity,
+    _candidate_package_id,
+    _require_exact_identifiers,
+)
+from skills_sdk.models.packaging import PackageFileRole, PackageManifestFile, _require_integer_file_size
 from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
 
 PLUGIN_SCHEMA_URI: Final = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
@@ -37,16 +43,6 @@ def _model_members(value: BaseModel) -> dict[str, object]:
     return value.__dict__
 
 
-def _canonical_identifier(value: object) -> bool:
-    return type(value) is str and value == value.strip()
-
-
-def _check_identifiers(mapping: dict[str, object]) -> None:
-    for key in ("package_id", "source_revision", "content_sha256", "sha256", "name", "code"):
-        if key in mapping and not _canonical_identifier(mapping[key]):
-            raise ValueError("plugin evidence requires canonical identifiers without padding")
-
-
 def _check_authority_flags(mapping: dict[str, object]) -> None:
     for flag in ("mutation_performed", "execution_authorized", "release_ready"):
         if flag in mapping and mapping[flag] is not False:
@@ -56,13 +52,12 @@ def _check_authority_flags(mapping: dict[str, object]) -> None:
 def _check_mapping_shape(value: dict[str, object]) -> None:
     if any(type(key) is not str for key in value):
         raise ValueError("plugin evidence requires string keys")
-    if "size_bytes" in value and type(value["size_bytes"]) is not int:
-        raise ValueError("plugin evidence requires integer file sizes without coercion")
+    _require_integer_file_size(value)
 
 
 def _normalise_mapping(value: dict[str, object], budget: list[int], depth: int) -> dict[str, object]:
     _check_mapping_shape(value)
-    _check_identifiers(value)
+    _require_exact_identifiers(value, (*_CANDIDATE_FIELDS, "sha256", "name", "code"))
     _check_authority_flags(value)
     return {key: _normalise(item, budget, depth + 1) for key, item in value.items()}
 
@@ -169,35 +164,36 @@ class PluginValidationPolicy(_ContractModel):
         return _normalise(value, [128])
 
 
-def _child_has_captured_files(binding: PluginSkillBinding, files: tuple[PluginCapturedFile, ...]) -> bool:
-    prefix = binding.path + "/"
-    expected = tuple(
-        (path, item.sha256, item.size_bytes, _file_role(path))
-        for path, item in ((item.path[len(prefix) :], item) for item in files if item.path.startswith(prefix))
-    )
-    actual = tuple((item.path, item.sha256, item.size_bytes, item.role) for item in binding.validation.files)
-    return expected == actual
+def _captured_skill_paths(files: tuple[PluginCapturedFile, ...]) -> list[str]:
+    paths = sorted(item.path.rsplit("/", 1)[0] for item in files if _is_skill_entrypoint(item.path))
+    if len(paths) > 128:
+        raise ValueError("plugin skill count exceeds bound")
+    return paths
 
 
-def _validate_child(binding: PluginSkillBinding, files: tuple[PluginCapturedFile, ...], revision: str) -> None:
+def _child_inventories(files: tuple[PluginCapturedFile, ...]) -> dict[str, list[PackageManifestFile]]:
+    """Group a sorted capture by direct skill once, both at capture and on import."""
+    groups: dict[str, list[PackageManifestFile]] = {path: [] for path in _captured_skill_paths(files)}
+    for item in files:
+        parts = item.path.split("/", 2)
+        if len(parts) == 3 and (group := groups.get("/".join(parts[:2]))) is not None:
+            group.append(PackageManifestFile._from_capture(parts[2], item.sha256, item.size_bytes))
+    return groups
+
+
+def _validate_child(binding: PluginSkillBinding, files: list[PackageManifestFile], revision: str) -> None:
     child = binding.validation
-    if not _child_has_captured_files(binding, files) or child.candidate is None:
+    if child.candidate is None or child.files != tuple(files):
         raise ValueError("child validation must cover its entire captured subtree")
-    _validate_child_candidate(child.candidate, child.files, revision)
-    _validate_child_identity(child.candidate, child.identity, binding.path.split("/")[1])
-
-
-def _validate_child_candidate(
-    candidate: PackageCandidateIdentity, files: tuple[PackageManifestFile, ...], revision: str
-) -> None:
-    if candidate.source_revision != revision or candidate.content_sha256 != candidate_content_sha256(files):
+    if child.candidate.source_revision != revision:
         raise ValueError("child candidate must bind captured content and revision")
+    _validate_child_identity(child.candidate, child.identity, binding.path.split("/")[1])
 
 
 def _validate_child_identity(candidate: PackageCandidateIdentity, identity: SkillIdentity | None, leaf: str) -> None:
     if candidate.package_id != _candidate_package_id(leaf, candidate.content_sha256):
         raise ValueError("child candidate must match the direct skill directory")
-    if identity is not None and (identity.name != leaf or identity.package_id != candidate.package_id):
+    if identity is not None and identity.name != leaf:
         raise ValueError("child identity must bind the direct skill name")
 
 
@@ -302,17 +298,13 @@ def _validate_overlay_capture(source: str, captured_overlay: bool) -> None:
 
 
 def _validate_child_captures(
-    skills: tuple[PluginSkillBinding, ...], paths: set[str], files: tuple[PluginCapturedFile, ...], revision: str
+    skills: tuple[PluginSkillBinding, ...], files: tuple[PluginCapturedFile, ...], revision: str
 ) -> None:
-    expected = _captured_skill_paths(paths)
-    if tuple(item.path for item in skills) != expected:
+    groups = _child_inventories(files)
+    if tuple(item.path for item in skills) != tuple(groups):
         raise ValueError("retained children must equal all discovered immediate skills")
     for child in skills:
-        _validate_child(child, files, revision)
-
-
-def _captured_skill_paths(paths: set[str]) -> tuple[str, ...]:
-    return tuple(sorted(path.rsplit("/", 1)[0] for path in paths if _is_skill_entrypoint(path)))
+        _validate_child(child, groups[child.path], revision)
 
 
 class PluginPackageValidation(_ContractModel):
@@ -361,7 +353,7 @@ class PluginPackageValidation(_ContractModel):
         paths = _validate_capture_paths(tuple(item.path for item in self.files), self.findings)
         _validate_capture_digests(candidate, self.manifest, self.files, self.mode_manifest_sha256)
         _validate_manifest_capture(self.manifest, self.files, paths)
-        _validate_child_captures(self.skills, paths, self.files, candidate.source_revision)
+        _validate_child_captures(self.skills, self.files, candidate.source_revision)
         _validate_retained_findings(self.manifest, self.policy, paths, self.skills, self.findings)
 
 

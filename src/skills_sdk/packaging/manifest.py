@@ -128,7 +128,7 @@ def _built_receipt(
     validation: SkillPackageValidation, paths: tuple[str, ...], started_at: datetime, clock: Clock
 ) -> PackageReceiptV2:
     manifest = _package_manifest(validation)
-    package_digest = canonical_json_sha256(manifest.model_dump(mode="json"))
+    package_digest = manifest._bound_digest()
     fields = _receipt_fields(validation, paths, started_at, clock)
     return PackageReceiptV2(
         **fields, status="built", package_digest=package_digest, manifest=manifest, included_files=fields["evidence"]
@@ -243,7 +243,7 @@ def harden_skill_package(
     package_receipt: PackageReceipt | PackageReceiptV2, *, policy: PackageHardeningPolicy | None = None
 ) -> PackageHardeningReceipt:
     """Return a typed, read-only hardening decision for one build receipt."""
-    package_receipt = type(package_receipt).model_validate(package_receipt.model_dump(mode="json"))
+    package_receipt = type(package_receipt)._from_typed(package_receipt)
     active_policy = policy or PackageHardeningPolicy()
     files = _included_files(package_receipt)
     checks = _hardening_checks(package_receipt, active_policy, files)

@@ -7,77 +7,24 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
+from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.core.errors import ContractError
-from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity
-from skills_sdk.models.packaging import PackageManifestFile, _file_role
+from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.plugin import (
     PluginCapturedFile,
     PluginPackageValidation,
     PluginSkillBinding,
     PluginValidationPolicy,
     PortablePluginManifest,
+    _capture_mode_digest,
+    _child_inventories,
     _is_skill_entrypoint,
     plugin_candidate_id,
 )
-from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
+from skills_sdk.models.validation import SkillPackageFinding, ValidationSeverity
 from skills_sdk.validation.plugin_capture import capture_plugin_source
 from skills_sdk.validation.plugin_manifest import parse_plugin_manifest
-from skills_sdk.validation.skill_package import (
-    SkillValidationPolicy,
-    _candidate,
-    _captured_skill_identity,
-    _finding,
-    _package_policy_findings,
-)
-
-
-def _child(
-    path: str, files: tuple[PluginCapturedFile, ...], payloads: dict[str, bytes], revision: str
-) -> PluginSkillBinding:
-    """Validate one direct skill from captured bytes and bind its files to the supplied revision."""
-    captured = _child_payloads(path + "/", payloads)
-    records = _child_records(path + "/", files)
-    root = Path(path)
-    identity, findings = _child_findings(root, captured)
-    return PluginSkillBinding(path=path, validation=_child_validation(root, revision, identity, records, findings))
-
-
-def _child_validation(
-    root: Path,
-    revision: str,
-    identity: SkillIdentity | None,
-    records: tuple[PackageManifestFile, ...],
-    findings: list[SkillPackageFinding],
-) -> SkillPackageValidation:
-    return SkillPackageValidation(
-        candidate=_candidate(root, revision, list(records)),
-        identity=identity,
-        files=records,
-        status="blocked" if findings else "pass",
-        findings=tuple(findings),
-    )
-
-
-def _child_payloads(prefix: str, payloads: dict[str, bytes]) -> dict[str, bytes]:
-    return {name[len(prefix) :]: data for name, data in payloads.items() if name.startswith(prefix)}
-
-
-def _child_records(prefix: str, files: tuple[PluginCapturedFile, ...]) -> tuple[PackageManifestFile, ...]:
-    return tuple(_child_record(item, item.path[len(prefix) :]) for item in files if item.path.startswith(prefix))
-
-
-def _child_record(item: PluginCapturedFile, path: str) -> PackageManifestFile:
-    return PackageManifestFile(path=path, sha256=item.sha256, size_bytes=item.size_bytes, role=_file_role(path))
-
-
-def _child_findings(root: Path, captured: dict[str, bytes]) -> tuple[SkillIdentity | None, list[SkillPackageFinding]]:
-    policy = SkillValidationPolicy()
-    identity, findings = _captured_skill_identity(root, captured["SKILL.md"], policy)
-    findings.extend(_package_policy_findings(captured, policy))
-    if not re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", root.name):
-        findings.append(_finding("invalid_package_root", "skill directory must use a portable package identifier"))
-    return identity, findings
+from skills_sdk.validation.skill_package import SkillValidationPolicy, _finding, _validate_skill_files
 
 
 def _component_findings(payloads: dict[str, bytes], directories: tuple[str, ...]) -> list[SkillPackageFinding]:
@@ -191,10 +138,13 @@ def _initial_capture(inspection: _PluginInspection, root: Path, revision: str) -
 
 
 def _validate_children(capture: _PluginCapture, revision: str) -> tuple[PluginSkillBinding, ...]:
-    paths = sorted(path.rsplit("/", 1)[0] for path in capture.payloads if _is_skill_entrypoint(path))
-    if len(paths) > 128:
-        raise ValueError("plugin skill count exceeds bound")
-    return tuple(_child(path, capture.files, capture.payloads, revision) for path in paths)
+    policy = SkillValidationPolicy()
+    children = []
+    for path, files in _child_inventories(capture.files).items():
+        payloads = {item.path: capture.payloads[f"{path}/{item.path}"] for item in files}
+        validation = _validate_skill_files(Path(path), revision, policy, (files, [], payloads))
+        children.append(PluginSkillBinding(path=path, validation=validation))
+    return tuple(children)
 
 
 def _plugin_policy_findings(
@@ -241,7 +191,7 @@ def _changed_source_result(policy: PluginValidationPolicy) -> PluginPackageValid
 def _bound_plugin_result(proof: _PluginProof, policy: PluginValidationPolicy) -> PluginPackageValidation:
     status: Literal["blocked", "pass"] = "blocked" if _has_blocker(proof.findings) else "pass"
     candidate = _plugin_candidate(proof.manifest.name, proof.revision, proof.files)
-    mode_digest = canonical_json_sha256([item.model_dump(mode="json") for item in proof.files])
+    mode_digest = _capture_mode_digest(proof.files)
     return PluginPackageValidation(
         status=status,
         candidate=candidate,

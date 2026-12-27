@@ -203,10 +203,10 @@ def _validate_ir(
     policy: SkillValidationPolicy,
 ) -> tuple[SkillIdentity | None, list[SkillPackageFinding]]:
     findings = _identity_field_findings(package_root, ir)
-    findings.extend(_unknown_frontmatter_findings(ir, policy))
     findings.extend(_frontmatter_type_findings(ir.frontmatter))
+    identity = None if findings else _entrypoint_identity(ir, findings)
+    findings.extend(_unknown_frontmatter_findings(ir, policy))
     findings.extend(_entrypoint_budget_findings(skill_text, policy.max_entrypoint_lines))
-    identity = _entrypoint_identity(package_root, ir, findings)
     return identity, findings
 
 
@@ -220,18 +220,18 @@ def _identity_field_findings(package_root: Path, ir: SkillIR) -> list[SkillPacka
     return findings
 
 
-def _declared_description(ir: SkillIR) -> str:
-    """Return the parsed description unstripped, as the reference validator counts it."""
-    value = ir.frontmatter.get("description")
-    return value if isinstance(value, str) and ir.description else ""
+def _declared_text(ir: SkillIR, field: str) -> str:
+    """Charge the parsed YAML value before trimming, never a directory fallback."""
+    value = ir.frontmatter.get(field)
+    return value if isinstance(value, str) and value.strip() else ""
 
 
 def _length_findings(ir: SkillIR) -> list[SkillPackageFinding]:
     findings = [
         _finding(code, f"skill {field} has {len(value)} characters; the portable limit is {limit}", "SKILL.md")
         for code, field, value, limit in (
-            ("name_too_long", "name", ir.name if ir.name_declared else "", _MAX_SKILL_NAME_CHARS),
-            ("description_too_long", "description", _declared_description(ir), _MAX_SKILL_DESCRIPTION_CHARS),
+            ("name_too_long", "name", _declared_text(ir, "name"), _MAX_SKILL_NAME_CHARS),
+            ("description_too_long", "description", _declared_text(ir, "description"), _MAX_SKILL_DESCRIPTION_CHARS),
         )
         if len(value) > limit
     ]
@@ -266,17 +266,12 @@ def _entrypoint_budget_findings(text: str, limit: int | None) -> list[SkillPacka
     ]
 
 
-def _entrypoint_identity(package_root: Path, ir: SkillIR, findings: list[SkillPackageFinding]) -> SkillIdentity | None:
-    if _identity_is_declared(package_root, ir):
-        try:
-            return SkillIdentity(package_id=ir.name, name=ir.name, version=ir.version)
-        except ValueError:
-            findings.append(_finding("invalid_identity", "skill name or version is invalid", "SKILL.md"))
-    return None
-
-
-def _identity_is_declared(package_root: Path, ir: SkillIR) -> bool:
-    return ir.name_declared and bool(ir.name) and bool(ir.description) and ir.name == package_root.name
+def _entrypoint_identity(ir: SkillIR, findings: list[SkillPackageFinding]) -> SkillIdentity | None:
+    try:
+        return SkillIdentity(package_id=ir.name, name=ir.name, version=ir.version)
+    except ValueError:
+        findings.append(_finding("invalid_identity", "skill name or version is invalid", "SKILL.md"))
+        return None
 
 
 type _SkillIdentityResult = tuple[SkillIdentity | None, list[SkillPackageFinding]]

@@ -89,6 +89,44 @@ values, semantic invariants, or schema meaning requires a new schema version,
 updated fixtures, and a compatibility note. Tests and the generated schemas
 are the executable compatibility proof.
 
+### Candidate identity across package formats
+
+Keep the same package ID, revision and content digest when moving an unchanged
+skill between a folder and an archive. The content digest still covers each
+path and file hash in path order. The manifest digest, ZIP checksum and
+plugin permissions digest have separate meanings. The wire fields and
+schema versions are unchanged.
+
+- Capture sorts files. Validation evidence, manifests and runtime locks must
+  already be in that order. A recomputed digest cannot legitimise a reordered
+  list. File and parent directory names must stay distinct on restore.
+- A passing skill validation, built v2 receipt or verified package ZIP needs
+  the literal `SKILL.md`. File roles must match paths and manifest provenance
+  must refer to included files. Historical v1 receipts keep their original
+  digest rules. A blocked validation can retain a partial capture for diagnosis.
+- Count declared name and description lengths before trimming. Invalid
+  frontmatter cannot supply a skill identity. A separate policy failure can
+  retain a valid identity and its candidate.
+- Supply exact candidate fields, file hashes and integer byte counts in
+  validation, v2 build and ZIP evidence. A JSON number such as `1.0` counts
+  as one byte. Strings, booleans and fractional counts are invalid.
+  Check typed receipts before serialising them. Conversion to JSON can turn
+  a boolean into an integer. A reader cannot recover discarded input.
+- Supply candidate fields without surrounding whitespace in intake receipts
+  and install plans. Install plans also reject padding in package names and
+  digests. The Python models trim surrounding spaces and line feeds from
+  `version` on the plan and its proposed entry, and from plan and receipt IDs.
+  For those IDs, the SDK’s `SchemaRegistry` rejects surrounding spaces but
+  accepts a single trailing line feed (`\n`). To detect padding, check
+  `value == value.strip()` on each raw ID before constructing a Python model.
+- For saved releases and recovery archives, the selected path must be
+  `skills/<package_id>` and its revision must match the root. Correct the
+  source and capture it again before reusing a request.
+
+The [cross-format tests](../tests/test_package_identity.py) exercise the
+models, schema registry and services. Structural JSON Schema alone cannot
+recompute a content digest or check a tree for restore collisions.
+
 ### Contract family details
 
 `package-archive-verification/v1` is an additive, read-only verification

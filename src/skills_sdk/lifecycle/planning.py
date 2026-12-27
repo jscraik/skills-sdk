@@ -39,7 +39,7 @@ class _PlanningInputs:
         evidence: tuple[str, ...],
     ) -> _PlanningInputs:
         return cls(
-            PackageReceiptV2.model_validate(package.model_dump(mode="json")),
+            PackageReceiptV2._from_typed(package),
             RegistryPreparationReceipt.model_validate(registry.model_dump(mode="json")),
             RuntimeLock.model_validate(lock.model_dump(mode="json")),
             RuntimeTarget.model_validate(target.model_dump(mode="json")),

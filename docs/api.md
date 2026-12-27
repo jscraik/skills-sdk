@@ -1207,6 +1207,28 @@ evidence view. Call `close()` when finished to close submissions while active
 workers finish. A deadline bounds the caller's wait. A blocked synchronous
 dependency can keep running, including during interpreter shutdown.
 
+### Check the same skill across sources
+
+Use `validate_skill_package` for a folder. For a standalone package ZIP,
+pass the built v2 receipt as `expected_package_receipt` to
+`verify_package_archive`. This checks the bytes against the expected
+manifest and revision. Without that receipt the verifier can establish
+internal consistency only. It does not run authoring checks on the ZIP.
+
+For a restored plugin, give `intake_skill_package` the selected child folder
+and its repository, saved-release or recovery context. Compare the resulting
+candidate with the corresponding child of the plugin. The whole plugin has
+its own candidate and permissions digest. Use `check_plugin_quality` to check
+the complete tree, including shared resources. A restore conflict stops
+quality with `plugin_quality_root_mismatch` before child checks. Correct the
+paths and refresh the request and its evidence.
+
+When passing a successful quality capture to `screen_plugin_security` and
+`assess_plugin_pre_execution_safety`, supply the same operator policy to
+both calls. Quality requires `PluginValidationPolicy(require_version=True,
+require_description=True)`. A different policy can invalidate a comparison
+even when the source bytes are unchanged.
+
 ### Local recovery archive candidate
 
 The local repair adds explicit archive-source families for user-supplied recovery

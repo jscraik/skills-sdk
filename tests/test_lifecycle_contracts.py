@@ -191,6 +191,49 @@ def _reject_model_and_registry(model: type[BaseModel], schema: str, payload: dic
         SchemaRegistry().validate(schema, payload)
 
 
+@pytest.mark.parametrize(
+    "field",
+    ["source_revision", "package_name", "entry_name", "package_digest", "current_lock_sha256", "proposed_lock_sha256"],
+)
+def test_install_plan_checks_bindings_before_normalization(field: str) -> None:
+    changed = _pad_plan(InstallPlan.model_validate(_planned_payload()), field)
+    with pytest.raises(ValidationError):
+        InstallPlan.model_validate(changed)
+    raw = changed.model_dump(mode="json")
+    with pytest.raises(ValidationError):
+        InstallPlan.model_validate(raw)
+    with pytest.raises(ContractError):
+        SchemaRegistry().validate("install-plan.v1", raw)
+
+
+def _pad_plan(plan: InstallPlan, field: str) -> InstallPlan:
+    assert plan.candidate is not None and plan.proposed_entry is not None
+    if field == "source_revision":
+        identity = plan.candidate.model_copy(update={field: plan.candidate.source_revision + " "})
+        return plan.model_copy(update={"candidate": identity})
+    if field == "entry_name":
+        entry = plan.proposed_entry.model_copy(update={"package_name": plan.package_name + " "})
+        return plan.model_copy(update={"proposed_entry": entry})
+    return plan.model_copy(update={field: getattr(plan, field) + " "})
+
+
+def test_runtime_lock_rejects_reordered_files_even_with_a_recomputed_digest() -> None:
+    entry = _entry()
+    files = (*entry.files, RuntimeFile(path="README.md", sha256="d" * 64))
+    forged = entry.model_copy(update={"files": files, "candidate": _fixture_identity(files)})
+    with pytest.raises(ValidationError, match="sorted"):
+        RuntimeLockEntry.model_validate(forged.model_dump(mode="json"))
+    lock = RuntimeLock(entries=(entry,)).model_copy(update={"entries": (forged,)})
+    with pytest.raises(ValidationError, match="sorted"):
+        RuntimeLock.model_validate(lock)
+    payload = lock.model_dump(mode="json")
+    with pytest.raises(ContractError):
+        SchemaRegistry().validate("runtime-lock.v1", payload)
+    plan = InstallPlan.model_validate(_planned_payload())
+    with pytest.raises(ValidationError, match="sorted"):
+        InstallPlan.model_validate(plan.model_copy(update={"proposed_entry": forged}))
+
+
 def test_runtime_lock_rejects_duplicate_entries_and_files_across_boundaries() -> None:
     lock_payload = RuntimeLock(entries=(_entry(),)).model_dump(mode="json")
     lock_payload["entries"].append(deepcopy(lock_payload["entries"][0]))

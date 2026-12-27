@@ -9,7 +9,6 @@ from typing import Annotated, Generic, Literal, cast
 from pydantic import ConfigDict, Field, JsonValue, field_validator, model_validator
 from typing_extensions import TypeVar
 
-from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.core.paths import require_portable_relative_path
 from skills_sdk.core.schema_registry import MAX_JSON_NESTING_DEPTH
 from skills_sdk.models.inventory import (
@@ -21,6 +20,7 @@ from skills_sdk.models.inventory import (
     _model_field,
 )
 from skills_sdk.models.package import (
+    _CANDIDATE_FIELDS,
     ArchivePackageSource,
     ArchiveSourceProvenance,
     IntakeChecks,
@@ -36,6 +36,7 @@ from skills_sdk.models.package import (
     PackageSourceKind,
     SavedReleasePackageSource,
     SavedReleaseProvenance,
+    _require_exact_identifiers,
 )
 from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
@@ -106,7 +107,9 @@ def _copy_intake_collection(
     if isinstance(value, _ContractModel):
         value = dict(value)
     if isinstance(value, Mapping):
-        return {key: _intake_evidence_data(item, active, depth) for key, item in value.items()}
+        copied = {key: _intake_evidence_data(item, active, depth) for key, item in value.items()}
+        _require_exact_identifiers(copied, (*_CANDIDATE_FIELDS, "revision", "name"))
+        return copied
     return tuple(_intake_evidence_data(item, active, depth) for item in value)
 
 
@@ -325,26 +328,12 @@ class SkillPackageIntakeReceipt(_ContractModel):
         return self
 
     def _require_validated_candidate(self, candidate: PackageCandidateIdentity) -> None:
-        self._require_validation_identity(candidate)
-        if self.decision is None:
-            raise ValueError("resolved intake candidate requires a decision")
-        if candidate.content_sha256 != candidate_content_sha256(self.validation.files):
-            raise ValueError("intake candidate digest must match validation files")
-        if self.context.source_revision != candidate.source_revision:
-            raise ValueError("intake context revision must match the candidate")
-
-    def _require_validation_identity(self, candidate: PackageCandidateIdentity) -> None:
-        self._require_sorted_validation_paths()
         if candidate != self.validation.candidate:
             raise ValueError("intake receipt candidate must match validation")
-        identity = self.validation.identity
-        if identity is not None and identity.package_id != candidate.package_id:
-            raise ValueError("intake validation identity must match the candidate")
-
-    def _require_sorted_validation_paths(self) -> None:
-        paths = tuple(item.path for item in self.validation.files)
-        if paths != tuple(sorted(paths)):
-            raise ValueError("intake validation files must be sorted by path")
+        if self.decision is None:
+            raise ValueError("resolved intake candidate requires a decision")
+        if self.context.source_revision != candidate.source_revision:
+            raise ValueError("intake context revision must match the candidate")
 
     def _require_normalized_intake(self, candidate: PackageCandidateIdentity) -> None:
         if self.validation.status != "pass":

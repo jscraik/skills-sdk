@@ -5,9 +5,14 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from test_installation_planning import _plan
+from test_pre_execution_safety_contracts import NOW, synthetic_safety_evidence
+from test_provider_execution_contracts import _request
+from test_registry_preparation import _prepare
 
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.schema_registry import SchemaRegistry
+from skills_sdk.models.lifecycle import RuntimeLock
 from skills_sdk.models.packaging import (
     PackageFileRole,
     PackageHardeningCheck,
@@ -16,7 +21,11 @@ from skills_sdk.models.packaging import (
     PackageManifestFile,
     PackageReceiptV2,
 )
+from skills_sdk.models.pre_execution_safety import PreExecutionSafetyEvidence
+from skills_sdk.models.provider_execution import ProviderExecutionRequest
+from skills_sdk.models.safety import PackageSafetyBlocker
 from skills_sdk.packaging import build_skill_package, harden_skill_package
+from skills_sdk.validation.security_screening import assess_pre_execution_safety, screen_package_security
 
 REVISION = "1" * 40
 
@@ -233,3 +242,79 @@ def test_hardening_revalidates_copied_receipt_before_use(tmp_path: Path) -> None
 
     with pytest.raises(ValidationError, match="digest must match"):
         harden_skill_package(stale_receipt)
+
+
+def _one_byte_readme(root: Path) -> tuple[PackageReceiptV2, PackageReceiptV2]:
+    _skill(root)
+    (root / "README.md").write_bytes(b"x")
+    built = build_skill_package(root, source_revision=REVISION, clock=_clock)
+    assert built.manifest is not None and built.status == "built"
+    readme, entry = built.manifest.files
+    assert readme.path == "README.md" and readme.size_bytes == 1
+    bad_size = readme.model_copy(update={"size_bytes": True})
+    forged = built.manifest.model_copy(update={"files": (bad_size, entry)})
+    return built, built.model_copy(update={"manifest": forged})
+
+
+def test_screening_validates_the_original_file_size(tmp_path: Path) -> None:
+    root = tmp_path / "synthetic-skill"
+    built, forged = _one_byte_readme(root)
+    result = screen_package_security(root, built)
+    assert not isinstance(result, PackageSafetyBlocker) and result.status == "pass"
+    blocked = screen_package_security(root, forged)
+    assert isinstance(blocked, PackageSafetyBlocker) and blocked.code == "invalid_security_source"
+
+
+@pytest.mark.parametrize("stage", ["hardening", "preparation", "plan"])
+def test_receipt_consumers_revalidate_before_json_can_coerce_a_file_size(tmp_path: Path, stage: str) -> None:
+    built, forged = _one_byte_readme(tmp_path / "synthetic-skill")
+    assert built.manifest is not None
+    hardening = harden_skill_package(built)
+    prepared = _prepare(built, version=built.manifest.version, hardening=hardening)
+    assert prepared.status == "prepared"
+    assert _plan(built, prepared, RuntimeLock()).status == "planned"
+    with pytest.raises(ValidationError):
+        if stage == "hardening":
+            harden_skill_package(forged)
+        elif stage == "preparation":
+            _prepare(forged, version=built.manifest.version, hardening=hardening)
+        else:
+            _plan(forged, prepared, RuntimeLock())
+
+
+def _bound_review(root: Path, built: PackageReceiptV2) -> tuple[ProviderExecutionRequest, PreExecutionSafetyEvidence]:
+    screening = screen_package_security(root, built)
+    assert not isinstance(screening, PackageSafetyBlocker)
+    evidence = synthetic_safety_evidence(built, screening, NOW)
+    safety = evidence.safety_receipt
+    request = _request()
+    request.update(
+        candidate=built.candidate,
+        package_safety_receipt_id=safety.receipt_id,
+        package_safety_receipt_sha256=canonical_json_sha256(safety.model_dump(mode="json")),
+    )
+    return ProviderExecutionRequest.model_validate(request), evidence
+
+
+@pytest.mark.parametrize("form", ["typed", "mixed", "wire"])
+def test_pre_execution_rechecks_the_original_receipt(tmp_path: Path, form: str) -> None:
+    root = tmp_path / "synthetic-skill"
+    built, forged = _one_byte_readme(root)
+    request, evidence = _bound_review(root, built)
+    assert assess_pre_execution_safety(request, evidence, checked_at=NOW, package_root=root) is None
+    changed = _alter_review(evidence, forged, form)
+    with pytest.raises(ValidationError):
+        PreExecutionSafetyEvidence.model_validate(changed)
+    blocker = assess_pre_execution_safety(request, changed, checked_at=NOW, package_root=root)
+    assert blocker is not None and blocker.code == "invalid_package_safety_evidence"
+
+
+def _alter_review(evidence: PreExecutionSafetyEvidence, forged: PackageReceiptV2, form: str) -> object:
+    if form == "typed":
+        return evidence.model_copy(update={"package_receipt": forged})
+    raw = evidence.model_dump(mode="json")
+    if form == "mixed":
+        raw["package_receipt"] = forged
+    else:
+        raw["package_receipt"]["manifest"]["files"][0]["size_bytes"] = True
+    return raw

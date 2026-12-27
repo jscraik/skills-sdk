@@ -16,6 +16,7 @@ from skills_sdk.models.packaging import (
     PackageManifestProvenance,
     PackageReceiptBlocker,
     PackageReceiptV2,
+    _require_integer_file_size,
 )
 from skills_sdk.models.risk import SecurityFinding, SecurityScreeningResult
 from skills_sdk.models.safety import (
@@ -250,6 +251,7 @@ class _EvidenceInput:
 
 
 def _validate_mapping(item: Mapping) -> None:
+    _require_integer_file_size(item)
     if any(type(key) is not str for key in item):
         raise ValueError("pre-execution evidence requires string dictionary keys")
     if "mutation_performed" in item and item["mutation_performed"] is not False:

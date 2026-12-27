@@ -2,20 +2,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 from operator import attrgetter
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
+from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import (
-    require_distinct_portable_restore_paths,
+    _require_inventory_paths,
     require_portable_relative_path,
     require_portable_restore_path,
 )
 from skills_sdk.models.inventory import NonEmptyText, PortablePath, Sha256, _ContractModel, _literal_field
-from skills_sdk.models.package import PackageCandidateIdentity
+from skills_sdk.models.package import (
+    PackageCandidateIdentity,
+    _BoundCandidate,
+    _exact_candidate,
+    _require_exact_identifiers,
+)
 
 ReceiptId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
 BlockerCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+$")]
@@ -52,10 +67,16 @@ def _file_role(relative: str) -> PackageFileRole:
 class PackageManifestFile(_ContractModel):
     """One immutable file entry in a package manifest."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     path: PortablePath
     sha256: Sha256
     size_bytes: int = Field(ge=0)
     role: PackageFileRole
+
+    @classmethod
+    def _from_capture(cls, path: str, sha256: str, size_bytes: int) -> PackageManifestFile:
+        """Derive the role from the skill-relative path only for newly observed files."""
+        return cls(path=path, sha256=sha256, size_bytes=size_bytes, role=_file_role(path))
 
     @field_validator("path")
     @classmethod
@@ -73,6 +94,7 @@ class PackageManifestFile(_ContractModel):
 class PackageManifestProvenance(_ContractModel):
     """Portable provenance references used to build a package manifest."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     source: tuple[PortablePath, ...] = Field(min_length=1)
     builder: NonEmptyText
 
@@ -84,9 +106,15 @@ class PackageManifestProvenance(_ContractModel):
         return values
 
 
+def _require_entrypoint(paths: tuple[str, ...]) -> None:
+    if "SKILL.md" not in paths:
+        raise ContractError("missing_skill_md", "skill manifest must include SKILL.md")
+
+
 class PackageManifest(_ContractModel):
     """Candidate-bound package contents before distribution or installation."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["package-manifest/v1"]
     candidate: PackageCandidateIdentity
     version: NonEmptyText
@@ -94,19 +122,60 @@ class PackageManifest(_ContractModel):
     provenance: PackageManifestProvenance
 
     @model_validator(mode="after")
-    def file_paths_are_unique(self) -> PackageManifest:
-        paths = [item.path for item in self.files]
-        if len(paths) != len(set(paths)):
-            raise ValueError("package manifest paths must be unique")
-        if paths != sorted(paths):
-            raise ValueError("package manifest paths must be sorted")
-        require_distinct_portable_restore_paths(tuple(paths), include_parents=True)
+    def canonical_inventory(self) -> PackageManifest:
+        _require_inventory_paths(tuple(item.path for item in self.files), "package manifest paths")
         return self
+
+    def _bound_digest(self) -> str:
+        """Check the skill inventory before issuing a v2 build or archive proof."""
+        paths = tuple(item.path for item in self.files)
+        _require_entrypoint(paths)
+        if not set(self.provenance.source) <= set(paths):
+            raise ContractError("missing_provenance_source", "package provenance sources must be manifested")
+        if self.candidate.content_sha256 != candidate_content_sha256(self.files):
+            raise ContractError("candidate_digest_mismatch", "package candidate digest must match manifest files")
+        return canonical_json_sha256(self.model_dump(mode="json"))
+
+
+def _require_integer_file_size(fields: object) -> None:
+    """JSON Schema integers include whole numbers such as 1.0, but never booleans."""
+    if not isinstance(fields, Mapping) or "size_bytes" not in fields:
+        return
+    size = fields["size_bytes"]
+    if type(size) not in (int, float) or not size.is_integer():
+        raise ValueError("package evidence requires integer file sizes without coercion")
+
+
+def _exact_files(value: object) -> object:
+    """Reject coercion before the historical file parser can change a binding."""
+    if not isinstance(value, list | tuple):
+        raise ValueError("a bound file inventory requires a list or tuple")
+    for item in value:
+        fields = vars(item) if isinstance(item, PackageManifestFile) else item
+        _require_exact_identifiers(fields, ("sha256",))
+        _require_integer_file_size(fields)
+    return value
+
+
+def _exact_manifest(value: object) -> object:
+    """Apply the same input rules to expected receipts and ZIP manifests."""
+    fields = vars(value) if isinstance(value, PackageManifest) else value
+    if not isinstance(fields, dict):
+        raise ValueError("a bound manifest requires an object")
+    _exact_candidate(fields.get("candidate"))
+    _exact_files(fields.get("files"))
+    return value
+
+
+_BoundManifest = Annotated[PackageManifest, BeforeValidator(_exact_manifest)]
+_BoundFiles = Annotated[tuple[PackageManifestFile, ...], BeforeValidator(_exact_files)]
+_BoundDigest = Annotated[Sha256, StringConstraints(strip_whitespace=False, strict=True)]
 
 
 class PackageReceiptBlocker(_ContractModel):
     """Stable typed blocker details for a package proof receipt."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     code: BlockerCode
     message: NonEmptyText
     evidence_refs: tuple[PortablePath, ...] = ()
@@ -122,6 +191,7 @@ class PackageReceiptBlocker(_ContractModel):
 class PackageReceipt(_ContractModel):
     """Candidate-bound package result with stable proof-receipt fields."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: _PackageReceiptVersionV1
     receipt_id: ReceiptId
     candidate: PackageCandidateIdentity | None = None
@@ -136,6 +206,13 @@ class PackageReceipt(_ContractModel):
     included_files: tuple[PortablePath, ...] = ()
     excluded_files: tuple[PortablePath, ...] = ()
     mutation_performed: Literal[False] = False
+
+    @classmethod
+    def _from_typed(cls, receipt: object) -> Self:
+        """Revalidate before a JSON serializer can turn a copied boolean size into an integer."""
+        if not isinstance(receipt, cls):
+            raise ValueError("expected a typed package receipt of the required version")
+        return cls.model_validate(receipt)
 
     @field_validator("evidence", "included_files", "excluded_files")
     @classmethod
@@ -209,29 +286,17 @@ class PackageReceiptV2(PackageReceipt):
     """Digest-bound package result that preserves the v1 receipt shape."""
 
     schema_version: _PackageReceiptVersionV2
+    candidate: _BoundCandidate | None = None
+    manifest: _BoundManifest | None = None
+    package_digest: _BoundDigest | None = None
 
     @model_validator(mode="after")
     def package_digest_matches_manifest(self) -> PackageReceiptV2:
         if self.status == "built":
             assert self.manifest is not None
-            assert self.candidate is not None
-            _check_manifest_provenance(self.manifest)
-            self._bind_built_digests(self.manifest, self.candidate)
+            if self.package_digest != self.manifest._bound_digest():
+                raise ValueError("built package receipt digest must match the canonical manifest")
         return self
-
-    def _bind_built_digests(self, manifest: PackageManifest, candidate: PackageCandidateIdentity) -> None:
-        if candidate.content_sha256 != candidate_content_sha256(manifest.files):
-            raise ValueError("built package receipt candidate digest must match manifest files")
-        if self.package_digest != canonical_json_sha256(manifest.model_dump(mode="json")):
-            raise ValueError("built package receipt digest must match the canonical manifest")
-
-
-def _check_manifest_provenance(manifest: PackageManifest) -> None:
-    paths = _manifest_paths(manifest)
-    if "SKILL.md" not in paths:
-        raise ValueError("built v2 package receipt manifest must include SKILL.md")
-    if not set(manifest.provenance.source) <= paths:
-        raise ValueError("built v2 package receipt provenance sources must be manifested")
 
 
 class PackageArchiveVerificationPolicy(_ContractModel):
@@ -245,12 +310,13 @@ class PackageArchiveVerificationPolicy(_ContractModel):
 class PackageArchiveVerificationReceipt(_ContractModel):
     """Typed proof that an immutable package archive matches its manifest."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["package-archive-verification/v1"] = "package-archive-verification/v1"
     status: Literal["pass", "blocked"]
-    archive_sha256: Sha256 | None = None
-    candidate: PackageCandidateIdentity | None = None
-    package_digest: Sha256 | None = None
-    manifest: PackageManifest | None = None
+    archive_sha256: _BoundDigest | None = None
+    candidate: _BoundCandidate | None = None
+    package_digest: _BoundDigest | None = None
+    manifest: _BoundManifest | None = None
     verified_files: tuple[PortablePath, ...] = ()
     blocker: PackageReceiptBlocker | None = None
     mutation_performed: Literal[False] = False
@@ -287,9 +353,7 @@ class PackageArchiveVerificationReceipt(_ContractModel):
     def _validate_verified_digests(self, manifest: PackageManifest) -> None:
         if self.candidate != manifest.candidate:
             raise ValueError("archive verification candidate must match the manifest")
-        if manifest.candidate.content_sha256 != candidate_content_sha256(manifest.files):
-            raise ValueError("archive verification candidate digest must match manifest files")
-        if self.package_digest != canonical_json_sha256(manifest.model_dump(mode="json")):
+        if self.package_digest != manifest._bound_digest():
             raise ValueError("archive verification package digest must match the canonical manifest")
 
     def _validate_verification_blocker(self) -> None:
