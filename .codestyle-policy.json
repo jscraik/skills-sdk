@@ -803,7 +803,7 @@
         "reference": "CODESTYLE.md",
         "expires": "2027-03-12",
         "files": {
-          "CODESTYLE.md": "aa98a41a80a5d548e7bdc0ba688422f3d3998b26590cf9ba5a0c9d1b879df158",
+          "CODESTYLE.md": "934fe2109e0aca3cea108cac7575a9b21b9a11d7c7529efabbdc236bcb44dd70",
           ".python-version": "a05e0074505ce29f25abf3aebe4f7218d28e98411822f199e3272740be4e363c",
           ".mise.toml": "f0e8a15f22a3772459aa0fe210daa3a0920e47dd5816d3ace4d3d9bd7f80cea5",
           "pyproject.toml": "22e84e7b782619bb50c0026b22e2fb34d5f87ebb4205297dc4c558bd55dd75cf",
@@ -850,7 +850,7 @@
         ],
         "control": "reject",
         "repair": "repair",
-        "binding_sha256": "6f45e114f593559c58c1896cfe126b03d20fb5dccda61a47d8892248fdcd08d2"
+        "binding_sha256": "42fa8c378cdf9bd943543b5f33f8b457b24da58845447126fcaaeb7078206de1"
       },
       {
         "id": "standards",
@@ -860,7 +860,7 @@
         "reference": "CODESTYLE.md",
         "expires": "2027-03-12",
         "files": {
-          "CODESTYLE.md": "aa98a41a80a5d548e7bdc0ba688422f3d3998b26590cf9ba5a0c9d1b879df158",
+          "CODESTYLE.md": "934fe2109e0aca3cea108cac7575a9b21b9a11d7c7529efabbdc236bcb44dd70",
           "scripts/adoption.sh": "eaf1e9bd15814d95582efa5cac95c9af7097a22409202ca5a34b4846efc52342",
           "scripts/repository_python_standards.py": "96a98515769b1c1e8cdb3f7ec43e62c6c50282740ff9033adb1b28dbd881fd63",
           "scripts/check_repository_standards.py": "6da616d278091c773254ede1ff479e1e7750e3c90622a506770c9488548a9af2",
@@ -882,7 +882,7 @@
         ],
         "control": "reject-shape",
         "repair": "repair-shape",
-        "binding_sha256": "c6eb7e4e86e5813165ee236915ad8a9c034572bbbc1d713f848adbca3f07683e"
+        "binding_sha256": "f2b99294f8369e476fc4af11a87704f2984043003437934f8b4defa63b5aa004"
       }
     ]
   },

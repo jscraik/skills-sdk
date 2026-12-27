@@ -131,6 +131,13 @@ to check failure propagation and recovery. Only real tools prove their
 individual results. Review changed pins, scripts, settings and expected
 rejections before updating file hashes and the corresponding binding digest.
 
+For the PyYAML 6.0.5 binding review on 27 December 2026, we used Codestyle
+0.17.4 (receipt format 0.17.2) because 0.17.0 was unavailable. It reproduced
+both decision digests at `969e052666f9`, `64007c4553eb` and `54eb71397eab`.
+At each revision it rejected a stale guide and a changed gate timeout.
+This substitution applies only to that binding review. Community checks
+and full adoption still require 0.17.0.
+
 Follow the [account review procedure](docs/standards.md#community-verification)
 before claiming that the repository meets the shared requirements.
 Run `bash scripts/verify-community.sh check` with the reviewed values and
