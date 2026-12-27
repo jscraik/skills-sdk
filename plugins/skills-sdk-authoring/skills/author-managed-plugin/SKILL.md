@@ -28,6 +28,10 @@ When recording a finding, consult `references/findings.md` (about 220 words). Re
 
 Use only these SDK checks from the trusted checkout. ROOT is the plugin directory. Bind results to the exact candidate, including its full source revision SHA and content digest. An edit invalidates earlier results. Never use a prior commit as proof for uncommitted changes.
 
+Run `skills-sdk check-managed-plugin ROOT --source-revision SHA --author NAME --email EMAIL --url URL --category CATEGORY --json --robot` with the independently approved profile. By default the category covers every skill. If categories differ, add `--skill-category SKILL_PATH CATEGORY` once per skill, using paths such as `skills/build`. Add `--delivered-root COPY` to compare a supplied directory.
+
+Match the candidate and mode digest in the version 1 report on stdout. A pass requires `mechanical` to cover rows 1–4 and 8–11 with the same child paths in rows 1 and 4. A blocked report can retain extra row 4 paths to show which requested categories did not match a skill. Use the table for missing checks or an older SDK. Keep blockers visible. Always complete rows 5–7 separately and record the reviews for rows 8, 9 and 11.
+
 | Row | Check | Command |
 | --- | ----- | ------- |
 | 1 | Manifest declares `$schema` and validates | `skills-sdk validate-plugin ROOT --source-revision SHA --require-version --require-description --json --robot` |
@@ -44,7 +48,7 @@ Use independently recorded expectations for rows 3 and 4. If the manifest is inv
 
 Read each command’s own result contract. For the managed script, match JSON findings on stdout to their rows and check coverage on stderr. Exit 2 alone can be a usage error. Missing or truncated results cannot clear a row. For `manifest_unreadable`, record row 1, leave row 2 unassessed and keep independent findings.
 
-A clean script run covers only mechanical checks. Record the reviewer, date and candidate for each judgement.
+A clean inspection covers only mechanical checks. Use `reference_words` when reviewing sizes. The report always leaves `staging_ready` false. Record the reviewer, date and candidate for each judgement.
 
 * **Row 8** — record as not run until every shipped file maps to source, archive closure is checked and the README is reviewed or recorded absent. A shipped README with release history fails. It must describe the current version only.
 * **Row 9** — record whether the licence permits the intended distribution route. Presence alone cannot pass this row.
@@ -55,5 +59,5 @@ A clean script run covers only mechanical checks. Record the reviewer, date and 
 Report each row as pass, fail, blocked or not run. Include the command and exit code for runs, missing evidence for gaps, and the file and field for each finding.
 
 * **Draft:** at least one row has not run. Include known failures.
-* **Blocked:** all rows ran and at least one failed or was blocked.
+* **Blocked:** all rows ran and at least one failed, was blocked or is stale.
 * **Ready for staging:** every row passed on this candidate. Release approval is separate.

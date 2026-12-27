@@ -9,6 +9,7 @@ truth for route capability; tests assert every argparse route is classified.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -62,6 +63,7 @@ ROUTE_CAPABILITIES: Final[dict[str, RouteCapability]] = {
     "review-content": RouteCapability.IMPLEMENTED,
     "compare-copy": RouteCapability.IMPLEMENTED,
     "validate-plugin": RouteCapability.IMPLEMENTED,
+    "check-managed-plugin": RouteCapability.IMPLEMENTED,
     "check-developer-metadata": RouteCapability.IMPLEMENTED,
     "normalize-plugin": RouteCapability.IMPLEMENTED,
     "check-plugin-presentation": RouteCapability.IMPLEMENTED,
@@ -224,16 +226,43 @@ def _add_package_commands(commands: argparse._SubParsersAction[argparse.Argument
     _add_intake(commands)
     _add_local_check(commands)
     _add_developer_metadata(commands)
+    _add_managed_plugin(commands)
+
+
+def _revision(value: str) -> str:
+    if not re.fullmatch("[a-f0-9]{40}", value):
+        raise argparse.ArgumentTypeError("expected a full lowercase source revision")
+    return value
+
+
+def _add_profile(parser: argparse.ArgumentParser, *, require_category: bool) -> None:
+    for field in ("author", "email", "url"):
+        parser.add_argument("--" + field, required=True)
+    parser.add_argument("--category", required=require_category, help="expected category for skills and OpenAI plugins")
+
+
+def _add_managed_plugin(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = commands.add_parser("check-managed-plugin", help="report mechanical managed checks as JSON")
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--delivered-root", type=Path, help="compare a supplied extracted or installed file tree")
+    parser.add_argument("--source-revision", required=True, type=_revision)
+    _add_profile(parser, require_category=True)
+    parser.add_argument(
+        "--skill-category",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("SKILL_PATH", "CATEGORY"),
+        help="supply once per skill when categories differ, using paths such as skills/example",
+    )
+    _add_output_options(parser)
 
 
 def _add_developer_metadata(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     check = commands.add_parser("check-developer-metadata", help="check package metadata against an explicit profile")
     check.add_argument("package_root", type=Path)
     check.add_argument("--format", required=True, choices=("skill", "agent-plugin", "openai-plugin"))
-    check.add_argument("--author", required=True)
-    check.add_argument("--email", required=True)
-    check.add_argument("--url", required=True)
-    check.add_argument("--category", help="expected category, required for skills and OpenAI plugins")
+    _add_profile(check, require_category=False)
 
 
 def _add_intake(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

@@ -13,7 +13,7 @@ from scripts import check_checklist_parity as parity
 
 SOP_TEXT = parity.SOP.read_text(encoding="utf-8")
 SKILL_TEXT = parity.SKILL.read_text(encoding="utf-8")
-SCRIPT_TEXT = parity.SCRIPT.read_text(encoding="utf-8")
+SCRIPT_TEXT = parity.checker_source()
 
 
 def _codes(sop: str = SOP_TEXT, skill: str = SKILL_TEXT, script: str = SCRIPT_TEXT) -> list[str]:

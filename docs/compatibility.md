@@ -494,6 +494,34 @@ parent observation does not restart it. Child invocation and failed-metadata
 completion timestamps preserve timeout classification even when packets are
 already queued. Timely startup and short callbacks remain valid.
 
+## Managed plugin inspection
+
+The [installed command](cli.md#check-managed-plugin) adds the
+`managed-plugin-report.v1` schema. Use `SchemaRegistry.validate` to check
+the structure and cross-row rules. A blocked structure needs a blocker on
+the plugin or a child. Each numbered finding must agree with its row. The SDK
+checks report keys and values for sensitive text before export. A pass
+requires exact child coverage. Delivery compares
+root permissions separately from paths. A mismatch can have empty path lists
+when `root_mode_changed` is true.
+The report is an observation. Existing candidate identities, receipts and
+the individual validation commands keep their contracts.
+
+The checkout script `scripts/check_managed_plugin.py --json` still prints
+flat findings and reports the rows checked on stderr. A missing check
+prevents a pass even when the findings list is empty. New callers can use
+the installed command to read coverage and findings together on stdout.
+[Admission](api.md#managed-plugin-admission) requires fresh source and
+independent evidence, even after a successful inspection. Each attempt
+retains its own inventory until handoff. Replacing the root or changing
+directory permissions during review blocks that attempt. The inventory
+stays out of reports and receipts.
+
+The in-process intake and plugin quality callers keep their existing
+`RuntimeError` boundary for a rejected executor submission. Managed admission
+returns `admission_worker_unavailable` for that failure. Retrying cannot run
+the rejected operation. Already accepted work retains its slot until it ends.
+
 ## Skill invocation field
 
 Additive. `metadata.invocation` is read only by `prepare-invocation` and

@@ -44,7 +44,7 @@ The gate letters follow the [approved algorithm](#algorithm). Each requirement n
 | FR-A | A · Route | Check the request shape, explicit intent, declared kind, source family and baseline presence against the [supported routes](#first-version-routes). Reject an invalid request or a known unsupported route before capture. |
 | FR-B | B · Current capture | Use the declared route to capture the current source and compare its identity with the caller’s pin. For a plugin, also match the mode digest and the complete ordered list of immediate child paths and candidate identities. Return the capture findings or mismatch if the check fails. |
 | FR-C | C · Consumer profile | Check that the captured package fits the selected local check. Return an unsupported-route blocker if the consumer cannot process it. |
-| FR-D | D · Update baseline | For a standalone update, recapture the baseline at its supplied revision. Require its expected identity and the current package ID. A change between baseline and current content is allowed. Skip this gate on other supported intents. |
+| FR-D | D · Update baseline | For a skill or plugin update, recapture the baseline at its supplied revision. Require its expected identity and the current package ID. Require a supported baseline profile. Content may differ. Skip this gate on other supported intents. |
 | FR-E | E · Evidence | Use one coherent verifier view to check identity, provenance and rights. Apply the [root and child evidence rules](#gate-e--plugin-wide-rights-and-evidence-conflicts). Missing authority, insufficient rights or incompatible claims on the same material block the request. |
 | FR-F | F · Ownership | Apply the [decision and retry rules](#gate-f--ownership-decision-and-retry) to every subject in E’s view. A refusal or invalid decision takes precedence over a pending subject. Return `needs_owner_decision` for an unresolved subject if none blocks. Require `admit` for every downstream skill context before handoff. |
 | FR-G | G · Local-check inputs | Validate the selected consumer’s versioned request, supplied inputs and bindings. Block on a missing input or failed contract or binding check. |
@@ -73,13 +73,14 @@ The gate letters follow the [approved algorithm](#algorithm). Each requirement n
 | --- | --- | --- |
 | Repository-backed standalone skill | `create`, `update`, `external-check` | `check-quality` with `local-check-request/v2` and supplied review evidence. Updates also pass the observed baseline identity and baseline directory. |
 | Repository-backed skill-only plugin with canonical root `plugin.json` | `create`, `external-check` | `check-plugin-quality` with `plugin-quality-request/v1`, supplied child reviews and the presentation request. |
+| Repository-backed skill-only plugin with a verified prior version | `update` | Pass the v4 quality request, child assessments, presentation request and `baseline_root=handoff.baseline_root` to `check_plugin_quality`. |
 
-A plugin update, a plugin outside the skill-only profile, or a saved-release or recovery-archive source returns a typed unsupported-route blocker in this version. The [existing source-specific contracts](../../../../api.md#read-only-intake) still apply on their own routes. A malformed plugin stays on the plugin inspection route. A standalone skill can enter local checks, and preparing it for managed release is a separate operation that produces a complete plugin candidate. [Managed release format](../../../../workflow.md#managed-release-format)
+A plugin update without its baseline stops at A. A plugin outside the skill-only profile stops at C. Saved releases and recovery archives remain unsupported intake sources. The [existing source-specific contracts](../../../../api.md#read-only-intake) still apply on their own routes. A malformed plugin stays on the plugin inspection route. A standalone skill can enter local checks, and preparing it for managed release is a separate operation that produces a complete plugin candidate. [Managed release format](../../../../workflow.md#managed-release-format)
 
 ## Evidence and handoff
 
 - **Pin the inputs.** The caller supplies the prepared directory, explicit intent and kind, the expected candidate identity and repository-backed source context. The expected identity comprises package ID, source revision and content digest. For a plugin, also pin the mode manifest digest and bind each immediate child by path and candidate identity. Match the complete set of captured children, in capture order.
-- **Check the baseline independently.** For a standalone update, the caller supplies the known comparison directory and its expected candidate identity from a prior capture. Recapture using the baseline's revision and require exact identity agreement and the same package ID as the current package. The current and baseline digests may match or differ. Reject a baseline on other intents. Before extending this design to plugin updates, require the expected and observed mode manifest digests for **both** captures and cover mode-only drift on either side.
+- **Check the baseline independently.** For an update, the caller supplies the known comparison directory and its expected candidate identity from a prior capture. Recapture using the baseline's revision and require exact identity agreement and the same package ID as the current package. The current and baseline digests may match or differ. Reject a baseline on other intents. For plugins, bind the observed baseline mode digest alongside the current mode digest. Keep the ordered child paths unchanged.
 - **Assign evidence ownership.** The caller establishes the repository-to-revision mapping and supplies the existing repository-backed context for a standalone skill and each plugin child. The caller also supplies an evidence verifier configured by the workflow operator outside the intake request. The verifier supplies versioned owner records keyed by repository, logical package path and package ID, and verifies issuer identity, delegation and decision history against those records. A request's declared owner, maintainer and check booleans are claims for Stage 1 to check. Capture binds the files and revision label. Repository provenance and rights depend on the supplied evidence. [Repository-backed intake](../../../../api.md#repository-backed-intake) · [Revision semantics](../../../../cli.md#revision-metadata-and-captured-content)
 - **Use one versioned evidence view.** At E, ask the verifier for an immutable view covering the captured package and each applicable child. It includes the relevant provenance and rights evidence, issuer authority, owner records, delegations, revocations and effective decisions. The verifier returns an opaque version and evaluation time. E and F use only that view. If the verifier cannot supply a coherent view, return `blocked`.
 
@@ -173,7 +174,7 @@ These are hand traces of the proposal. Each case varies only the named input.
 | Update a standalone skill with new content | A–C pass → D matches the expected baseline and package ID → E–H pass | `ready` for `check-quality` with the current and baseline identities. The two content digests differ. |
 | Update omits its baseline | A fails | `blocked` before capture. |
 | Baseline bytes change after selection | D fails on recapture | `blocked` with baseline mismatch evidence. |
-| Update a whole plugin | A rejects the route | `blocked` as unsupported, even with a valid baseline. |
+| Update a whole plugin | A–C accept a supported repository plugin → D recaptures the prior plugin → E–H confirm the evidence and v4 inputs | `ready` carries the baseline directory to plugin quality. A changed prior capture stops at D. |
 | External check of a saved-release or recovery-archive source | A rejects the source family | `blocked` as unsupported by this shared entry point. |
 | External check of a repository-backed skill-only plugin | B matches candidate and modes → C fits the consumer → skip D → E validates root and all child evidence → F–H pass | `ready` for `check-plugin-quality` with the exact child set. |
 | External check of a declared plugin with malformed root `plugin.json` | B rejects structural capture | `blocked` with plugin findings, even if a child skill is valid. |
@@ -205,7 +206,7 @@ Each row uses the case name from the [approved hand traces](#worked-checks) and 
 | Update a standalone skill with new content | FR-D, FR-G, FR-H, NFR-2 |
 | Update omits its baseline | FR-A |
 | Baseline bytes change after selection | FR-D, NFR-2, NFR-4 |
-| Update a whole plugin | FR-A |
+| Update a whole plugin | FR-A, FR-D, FR-G, FR-H |
 | External check of a saved-release or recovery-archive source | FR-A |
 | External check of a repository-backed skill-only plugin | FR-B, FR-C, FR-E, FR-G, FR-H, NFR-2 |
 | External check of a declared plugin with malformed root `plugin.json` | FR-B |
@@ -292,6 +293,6 @@ Later stages cover [matched evaluation](../s4/matched-evaluation-state-map.md), 
 
 Use the [stage state map](s1-candidate-intake-state-map.md) for the attempt outcomes and recovery paths.
 
-SDK intake maintainers own the next build step. Extend the supported intake route to existing-plugin updates with a bound baseline and current ownership evidence.
+SDK intake maintainers support repository plugin updates with a bound baseline and current ownership evidence. Other source families remain planned.
 
-**Completion evidence.** Show the same update halts without a baseline, reaches `ready` with a confirmed baseline and withholds a late result after cancellation.
+**Completion evidence.** The [plugin update tests](../../../../../tests/test_stage_one_update.py) cover rejection of a changed baseline, a successful handoff after restoration and rejection of an unsupported prior profile. Cancellation remains a separate caller check.
