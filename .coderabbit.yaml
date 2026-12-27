@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+inheritance: true
+reviews:
+  path_filters:
+    # Cancel the default lockfile exclusion so review covers uv.lock.
+    - "**/*.lock"
