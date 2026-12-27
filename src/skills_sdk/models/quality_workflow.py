@@ -26,7 +26,6 @@ from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.packaging import PackageReceiptBlocker
 from skills_sdk.models.quality_evidence import (
     _review_types_are_canonical,
-    _validation_manifest_matches,
     _verify_quality_result,
 )
 from skills_sdk.models.scorer_quality import ScorerCalibrationReceipt, ScorerQualityReceipt
@@ -180,13 +179,9 @@ class LocalQualityStage(_ContractModel):
 
     @model_validator(mode="after")
     def receipt_matches_name(self) -> LocalQualityStage:
-        """Require the stage's canonical receipt type and consistent validation manifests."""
+        """Select the receipt family after the nested models have checked their own evidence."""
         if type(self.receipt) not in self._stage_types[self.name]:
             raise ValueError("quality stage must use its canonical receipt type")
-        if isinstance(self.receipt, SkillPackageValidation):
-            _validation_manifest_matches(self.receipt)
-        elif isinstance(self.receipt, SkillPackageIntakeReceipt):
-            _validation_manifest_matches(self.receipt.validation)
         return self
 
     def passed(self) -> bool:
@@ -273,16 +268,7 @@ class LocalQualityStageV2(LocalQualityStage):
         | ContentReviewExecutionResult
     )
 
-    @model_validator(mode="after")
-    def receipt_matches_name(self) -> LocalQualityStageV2:
-        """Reuse all existing stage kinds except the explicitly versioned intake."""
-        expected = (SkillPackageIntakeReceiptV2,) if self.name == "intake" else _QUALITY_TYPES[self.name]
-        if type(self.receipt) not in expected:
-            raise ValueError("quality stage must use its canonical receipt type")
-        capture = self.receipt.validation if isinstance(self.receipt, SkillPackageIntakeReceiptV2) else self.receipt
-        if isinstance(capture, SkillPackageValidation):
-            _validation_manifest_matches(capture)
-        return self
+    _stage_types: ClassVar[dict] = {**_QUALITY_TYPES, "intake": (SkillPackageIntakeReceiptV2,)}
 
 
 class LocalCheckResultV3(LocalCheckResultV2):
@@ -315,16 +301,7 @@ class LocalQualityStageV3(LocalQualityStageV2):
         | ContentReviewExecutionResult
     )
 
-    @model_validator(mode="after")
-    def receipt_matches_name(self) -> LocalQualityStageV3:
-        """Keep canonical receipt checks and captured manifest consistency."""
-        expected = (SkillPackageIntakeReceiptV3,) if self.name == "intake" else _QUALITY_TYPES[self.name]
-        if type(self.receipt) not in expected:
-            raise ValueError("quality stage must use its canonical receipt type")
-        capture = self.receipt.validation if isinstance(self.receipt, SkillPackageIntakeReceiptV3) else self.receipt
-        if isinstance(capture, SkillPackageValidation):
-            _validation_manifest_matches(capture)
-        return self
+    _stage_types: ClassVar[dict] = {**_QUALITY_TYPES, "intake": (SkillPackageIntakeReceiptV3,)}
 
 
 class LocalCheckResultV4(LocalCheckResultV3):

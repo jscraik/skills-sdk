@@ -20,7 +20,7 @@ from skills_sdk.core.paths import (
     require_portable_restore_path,
 )
 from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity, _candidate_package_id
-from skills_sdk.models.packaging import PackageFileRole, PackageManifestFile, _file_role
+from skills_sdk.models.packaging import PackageManifestFile
 from skills_sdk.models.validation import SkillPackageFinding, SkillPackageValidation, ValidationSeverity
 from skills_sdk.validation._skill_policy import (
     SkillValidationPolicy,
@@ -140,9 +140,7 @@ type _CapturedFile = tuple[PackageManifestFile | None, SkillPackageFinding | Non
 type _CapturedSkill = tuple[list[PackageManifestFile], list[SkillPackageFinding], dict[str, bytes]]
 
 
-def _regular_file(
-    parent_fd: int, relative: Path, role: PackageFileRole, *, byte_limit: int | None = None
-) -> _CapturedFile:
+def _regular_file(parent_fd: int, relative: Path, *, byte_limit: int | None = None) -> _CapturedFile:
     relative_text = relative.as_posix()
     if not _portable_capture_path(relative_text):
         return _invalid_capture_path()
@@ -152,7 +150,7 @@ def _regular_file(
             _finding("unsafe_package_file", "credential-like files cannot enter a package", relative_text),
             None,
         )
-    return _capture_file(parent_fd, relative.name, relative_text, role, byte_limit)
+    return _capture_file(parent_fd, relative.name, relative_text, byte_limit)
 
 
 def _portable_capture_path(path: str) -> bool:
@@ -168,7 +166,7 @@ def _invalid_capture_path() -> _CapturedFile:
     return None, _finding("invalid_package_path", "package filenames must be portable POSIX paths"), None
 
 
-def _capture_file(parent: int, name: str, path: str, role: PackageFileRole, limit: int | None) -> _CapturedFile:
+def _capture_file(parent: int, name: str, path: str, limit: int | None) -> _CapturedFile:
     try:
         payload, stable = _read_capture_bytes(parent, name, limit)
     except _CaptureBudgetExceeded:
@@ -177,19 +175,13 @@ def _capture_file(parent: int, name: str, path: str, role: PackageFileRole, limi
         return None, _finding("unreadable_package_file", "package file must remain a readable regular file", path), None
     if not stable:
         return None, _finding("source_changed", "package source changed during validation", path), None
-    return _manifest_file(path, payload, role), None, payload
+    return PackageManifestFile._from_capture(path, hashlib.sha256(payload).hexdigest(), len(payload)), None, payload
 
 
 def _read_capture_bytes(parent: int, name: str, limit: int | None) -> tuple[bytes, bool]:
     if limit is not None and limit < _MAX_PACKAGE_FILE_BYTES:
         return _read_regular_bytes(parent, name, byte_limit=limit)
     return _read_regular_bytes(parent, name)
-
-
-def _manifest_file(path: str, payload: bytes, role: PackageFileRole) -> PackageManifestFile:
-    return PackageManifestFile(
-        path=path, sha256=hashlib.sha256(payload).hexdigest(), size_bytes=len(payload), role=role
-    )
 
 
 def _scan_files(package_root: Path, policy: SkillValidationPolicy) -> _CapturedSkill:
@@ -285,11 +277,8 @@ class _SkillCapture:
     def _capture_leaf(self, parent: int, path: Path) -> None:
         if depth_finding := _reference_depth_finding(path, self.policy.max_reference_depth):
             self.findings.append(depth_finding)
-        relative = path.as_posix()
-        result = _regular_file(
-            parent, path, _file_role(relative), byte_limit=_MAX_PACKAGE_TOTAL_BYTES - self.total_bytes
-        )
-        self._retain_file(relative, result)
+        result = _regular_file(parent, path, byte_limit=_MAX_PACKAGE_TOTAL_BYTES - self.total_bytes)
+        self._retain_file(path.as_posix(), result)
 
     def _retain_file(self, path: str, result: _CapturedFile) -> None:
         record, finding, payload = result
@@ -372,32 +361,30 @@ def _validate_captured_package(
     package_root: Path, revision: str, policy: SkillValidationPolicy
 ) -> SkillPackageValidation:
     root = package_root.absolute()
-    inspection = _SkillInspection()
-    revision_is_valid = bool(_SOURCE_REVISION_RE.fullmatch(revision))
-    if not revision_is_valid:
-        inspection.findings.append(_invalid_source_revision())
-    if _plain_directory(package_root):
-        _inspect_entrypoint(root, policy, inspection)
-    else:
-        inspection.findings.append(_finding("invalid_package_root", "package root must be a regular directory"))
-    candidate = _candidate(root, revision, inspection.files) if revision_is_valid else None
-    return inspection._result(candidate)
+    if not _plain_directory(package_root):
+        invalid = _finding("invalid_package_root", "package root must be a regular directory")
+        return _skill_result(root, revision, [], [invalid])
+    if not _plain_entrypoint(root / "SKILL.md"):
+        missing = _finding("missing_skill_md", "package requires a regular SKILL.md", "SKILL.md")
+        return _skill_result(root, revision, [], [*_root_name_findings(root), missing])
+    return _validate_skill_files(root, revision, policy, _scan_files(root, policy))
 
 
-@dataclass
-class _SkillInspection:
-    files: list[PackageManifestFile] = field(default_factory=list)
-    findings: list[SkillPackageFinding] = field(default_factory=list)
-    identity: SkillIdentity | None = None
-
-    def _result(self, candidate: PackageCandidateIdentity | None) -> SkillPackageValidation:
-        return SkillPackageValidation(
-            candidate=candidate,
-            status=_validation_status(self.findings),
-            identity=self.identity,
-            files=tuple(self.files),
-            findings=tuple(self.findings),
-        )
+def _skill_result(
+    root: Path,
+    revision: str,
+    files: list[PackageManifestFile],
+    findings: list[SkillPackageFinding],
+    identity: SkillIdentity | None = None,
+) -> SkillPackageValidation:
+    valid_revision = _SOURCE_REVISION_RE.fullmatch(revision)
+    return SkillPackageValidation(
+        candidate=_candidate(root, revision, files) if valid_revision else None,
+        status=_validation_status(findings) if valid_revision else "blocked",
+        identity=identity,
+        files=tuple(files),
+        findings=tuple(findings) if valid_revision else (_invalid_source_revision(), *findings),
+    )
 
 
 def _validation_status(findings: list[SkillPackageFinding]) -> Literal["pass", "blocked"]:
@@ -416,14 +403,6 @@ def _plain_entrypoint(path: Path) -> bool:
     return path.exists() and path.is_file() and not path.is_symlink()
 
 
-def _inspect_entrypoint(root: Path, policy: SkillValidationPolicy, inspection: _SkillInspection) -> None:
-    inspection.findings.extend(_root_name_findings(root))
-    if not _plain_entrypoint(root / "SKILL.md"):
-        inspection.findings.append(_finding("missing_skill_md", "package requires a regular SKILL.md", "SKILL.md"))
-        return
-    _inspect_package_files(root, policy, inspection)
-
-
 def _root_name_findings(root: Path) -> list[SkillPackageFinding]:
     findings: list[SkillPackageFinding] = []
     try:
@@ -435,17 +414,19 @@ def _root_name_findings(root: Path) -> list[SkillPackageFinding]:
     return findings
 
 
-def _inspect_package_files(root: Path, policy: SkillValidationPolicy, inspection: _SkillInspection) -> None:
-    files, file_findings, captured = _scan_files(root, policy)
-    inspection.files = files
-    inspection.findings.extend(file_findings)
-    inspection.findings.extend(_restore_path_findings(files))
-    capture_complete = not any(map(_capture_failed, file_findings))
-    inspection.findings.extend(_package_policy_findings(captured, policy, capture_complete=capture_complete))
-    if "SKILL.md" in captured or capture_complete:
-        identity, ir_findings = _captured_skill_identity(root, captured.get("SKILL.md"), policy)
-        inspection.identity = identity
-        inspection.findings.extend(ir_findings)
+def _validate_skill_files(
+    root: Path, revision: str, policy: SkillValidationPolicy, capture: _CapturedSkill
+) -> SkillPackageValidation:
+    """Validate a folder or a captured plugin subtree without reopening the source."""
+    files, issues, payloads = capture
+    findings = [*_root_name_findings(root), *issues, *_restore_path_findings(files)]
+    complete = not any(map(_capture_failed, issues))
+    findings.extend(_package_policy_findings(payloads, policy, capture_complete=complete))
+    identity = None
+    if "SKILL.md" in payloads or complete:
+        identity, ir_findings = _captured_skill_identity(root, payloads.get("SKILL.md"), policy)
+        findings.extend(ir_findings)
+    return _skill_result(root, revision, files, findings, identity)
 
 
 __all__ = ["SkillValidationPolicy", "validate_skill_package"]

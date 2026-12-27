@@ -6,12 +6,18 @@ from collections.abc import Set
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from skills_sdk.core.paths import require_portable_relative_path
+from skills_sdk.core.digests import candidate_content_sha256
+from skills_sdk.core.paths import _require_inventory_paths, require_portable_relative_path
 from skills_sdk.models.inventory import NonEmptyText, PortablePath, _ContractModel
-from skills_sdk.models.package import PackageCandidateIdentity, SkillIdentity
-from skills_sdk.models.packaging import BlockerCode, PackageManifestFile
+from skills_sdk.models.package import (
+    PackageCandidateIdentity,
+    SkillIdentity,
+    _BoundCandidate,
+    _require_exact_identifiers,
+)
+from skills_sdk.models.packaging import BlockerCode, _BoundFiles, _require_entrypoint
 
 
 class RiskSensor(_ContractModel):
@@ -187,6 +193,7 @@ class ValidationSeverity(StrEnum):
 class SkillPackageFinding(_ContractModel):
     """One stable, evidence-bound standalone-skill finding."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     code: BlockerCode
     severity: ValidationSeverity
     message: NonEmptyText
@@ -203,36 +210,50 @@ class SkillPackageFinding(_ContractModel):
 class SkillPackageValidation(_ContractModel):
     """Read-only structural result for one standalone skill candidate."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["skill-package-validation/v1"] = "skill-package-validation/v1"
-    candidate: PackageCandidateIdentity | None = None
+    candidate: _BoundCandidate | None = None
     status: Literal["pass", "blocked"]
     identity: SkillIdentity | None = None
-    files: tuple[PackageManifestFile, ...] = ()
+    files: _BoundFiles = ()
     findings: tuple[SkillPackageFinding, ...] = ()
     mutation_performed: Literal[False] = False
 
+    @field_validator("identity", mode="before")
+    @classmethod
+    def exact_skill_identity(cls, value: object) -> object:
+        if value is not None:
+            fields = vars(value) if isinstance(value, SkillIdentity) else value
+            _require_exact_identifiers(fields, ("name", "package_id"))
+        return value
+
     @model_validator(mode="after")
     def status_matches_findings(self) -> SkillPackageValidation:
+        paths = tuple(item.path for item in self.files)
+        passed = self.status == "pass"
+        _require_inventory_paths(paths, "intake validation files", restorable=passed)
         has_blocker = _has_validation_blocker(self.findings)
-        if self.status == "pass":
-            self._require_passing_validation(has_blocker)
+        if passed:
+            self._require_passing_validation(paths, has_blocker)
         elif not has_blocker:
             raise ValueError("blocked skill validation requires at least one blocker")
-        paths = tuple(item.path for item in self.files)
-        if len(paths) != len(set(paths)):
-            raise ValueError("skill validation file paths must be unique")
+        self._require_content_binding()
         return self
 
-    def _require_passing_validation(self, has_blocker: bool) -> None:
+    def _require_content_binding(self) -> None:
+        if self.candidate is None:
+            return
+        if self.candidate.content_sha256 != candidate_content_sha256(self.files):
+            raise ValueError("intake candidate digest must match validation files")
+        if self.identity is not None and self.identity.package_id != self.candidate.package_id:
+            raise ValueError("skill validation identity must match the capture identity in candidate.package_id")
+
+    def _require_passing_validation(self, paths: tuple[str, ...], has_blocker: bool) -> None:
         if has_blocker:
             raise ValueError("passing skill validation cannot contain blockers")
-        self._require_candidate_binding()
-
-    def _require_candidate_binding(self) -> None:
         if self.candidate is None or self.identity is None or not self.files:
             raise ValueError("passing skill validation requires candidate, identity, and files")
-        if self.identity.package_id != self.candidate.package_id:
-            raise ValueError("skill validation identity must bind the same candidate package")
+        _require_entrypoint(paths)
 
 
 def _has_validation_blocker(findings: tuple[SkillPackageFinding, ...]) -> bool:

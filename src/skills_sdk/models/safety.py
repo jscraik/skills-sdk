@@ -402,7 +402,7 @@ class PackageSafetyEvidenceReceipt(_SafetyContractModel):
 def _built_upstream_receipt(receipt: PackageReceiptV2) -> PackageReceiptV2:
     if not isinstance(receipt, PackageReceiptV2):
         raise ValueError("safety evidence requires a built v2 upstream package receipt")
-    receipt = PackageReceiptV2.model_validate(receipt.model_dump(mode="python"))
+    receipt = PackageReceiptV2.model_validate(receipt)
     if receipt.status != "built" or receipt.candidate is None or receipt.package_digest is None:
         raise ValueError("safety evidence requires a built upstream package receipt")
     return receipt

@@ -44,6 +44,17 @@ The builder uses the validator's path-sorted file records to compose the
 manifest. A second scan could read a file changed after validation and put
 those bytes in a manifest under the earlier candidate identity.
 
+A plugin capture groups files by direct skill and passes those records and
+their captured bytes to the same validator. Each child uses paths relative to
+its own root. The plugin keeps the full paths and a separate permissions
+digest. Importing a claim repeats the inventory checks without reopening
+source files. Quality stages select the applicable receipt type and compare
+successive captures. A freshness check still needs a new capture.
+
+The [identity checks](tests/test_package_identity.py) follow a skill from a
+folder through a standalone ZIP and a restored plugin. They also exercise
+saved-release and recovery provenance and the quality-to-safety handoff.
+
 ### Package, schema and integration paths
 
 The first map shows three independent calls. Each uses the same validation

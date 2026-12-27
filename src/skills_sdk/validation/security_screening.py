@@ -33,7 +33,7 @@ type _Indicators = Callable[[str, bytes], tuple[SecurityFinding, ...]]
 def screen_package_security(package_root: Path, package_receipt: PackageReceiptV2) -> _Screening:
     """Screen bytes bound to a built skill-package receipt."""
     try:
-        receipt = PackageReceiptV2.model_validate(package_receipt.model_dump(mode="json"))
+        receipt = PackageReceiptV2._from_typed(package_receipt)
         return _screen_skill_capture(package_root, receipt)
     except (AttributeError, TypeError, ValueError, OSError, RuntimeError, ValidationError, PydanticSerializationError):
         return PackageSafetyBlocker(

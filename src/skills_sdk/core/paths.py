@@ -61,6 +61,16 @@ def _reserved_component(component: str) -> bool:
     return stem in _WINDOWS_RESERVED_NAMES or numbered_device
 
 
+def _require_inventory_paths(paths: tuple[str, ...], label: str, *, restorable: bool = True) -> None:
+    """Capture sorts files. Evidence must preserve that order, including after a round trip."""
+    if len(paths) != len(set(paths)):
+        raise ValueError(f"{label} must be unique")
+    if restorable:
+        require_distinct_portable_restore_paths(paths, include_parents=True)
+    if paths != tuple(sorted(paths)):
+        raise ValueError(f"{label} must be sorted by path")
+
+
 def require_distinct_portable_restore_paths(paths: tuple[str, ...], *, include_parents: bool = False) -> None:
     """Reject paths that identify the same file or directory on supported hosts."""
 

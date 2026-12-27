@@ -15,9 +15,7 @@ from typing import IO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from pydantic import ValidationError
-from pydantic_core import PydanticSerializationError
 
-from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.paths import require_distinct_portable_restore_paths, require_portable_restore_path
 from skills_sdk.core.schema_registry import SchemaRegistry
@@ -29,6 +27,7 @@ from skills_sdk.models.packaging import (
     PackageManifestFile,
     PackageReceiptBlocker,
     PackageReceiptV2,
+    _exact_manifest,
 )
 from skills_sdk.packaging.archive_input import (
     _open_archive_descriptor,
@@ -89,7 +88,7 @@ def _read_manifest(archive: ZipFile, info: ZipInfo) -> PackageManifest | None:
             return None
         payload = json.loads(data, object_pairs_hook=_reject_duplicate_keys)
         SchemaRegistry().validate("package-manifest.v1", payload)
-        return PackageManifest.model_validate(payload)
+        return PackageManifest.model_validate(_exact_manifest(payload))
     except (ContractError, KeyError, UnicodeDecodeError, json.JSONDecodeError, ValidationError, ValueError):
         return None
 
@@ -205,22 +204,26 @@ def _payload_size_blocker(path: str) -> PackageArchiveVerificationReceipt:
 def _verify_bindings(
     manifest: PackageManifest, expected_receipt: PackageReceiptV2 | None
 ) -> tuple[str | None, PackageArchiveVerificationReceipt | None]:
-    if candidate_content_sha256(manifest.files) != manifest.candidate.content_sha256:
-        return None, _blocked("archive_candidate_digest_mismatch", "manifest files do not match the candidate digest")
-    package_digest = canonical_json_sha256(manifest.model_dump(mode="json"))
-    if expected_receipt is not None:
-        failure = _verify_expected_receipt(manifest, expected_receipt, package_digest)
-        if failure is not None:
-            return None, failure
-    return package_digest, None
+    try:
+        package_digest = manifest._bound_digest()
+    except ContractError as error:
+        if error.code == "candidate_digest_mismatch":
+            return None, _blocked(
+                "archive_candidate_digest_mismatch", "manifest files do not match the candidate digest"
+            )
+        return None, _blocked("archive_manifest_invalid", "manifest does not bind a skill package", (_MANIFEST_PATH,))
+    if expected_receipt is None:
+        return package_digest, None
+    failure = _verify_expected_receipt(manifest, expected_receipt, package_digest)
+    return (None, failure) if failure else (package_digest, None)
 
 
 def _verify_expected_receipt(
     manifest: PackageManifest, expected: PackageReceiptV2, package_digest: str
 ) -> PackageArchiveVerificationReceipt | None:
     try:
-        verified = PackageReceiptV2.model_validate(expected.model_dump(mode="json"))
-    except (ValidationError, PydanticSerializationError):
+        verified = PackageReceiptV2._from_typed(expected)
+    except ValueError:
         return _blocked("archive_receipt_invalid", "expected receipt violates its contract")
     if not _receipt_matches(manifest, verified):
         return _blocked("archive_receipt_mismatch", "expected receipt does not bind this package archive")

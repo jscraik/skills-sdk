@@ -17,7 +17,7 @@ from skills_sdk.core.digests import canonical_json_sha256
 from skills_sdk.core.errors import ContractError
 from skills_sdk.core.schema_registry import SchemaRegistry
 from skills_sdk.evaluation.plugin_safety import assess_plugin_pre_execution_safety, screen_plugin_security
-from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI
+from skills_sdk.models.plugin import PLUGIN_SCHEMA_URI, PluginPackageValidation
 from skills_sdk.models.plugin_safety import PluginPreExecutionSafetyEvidence
 from skills_sdk.models.pre_execution_safety import SAFETY_CHECK_IDS, CapabilitySafetyReview
 from skills_sdk.models.risk import SecurityScreeningResult
@@ -91,6 +91,12 @@ def _evidence(root: Path, *, risky: bool = False) -> PluginPreExecutionSafetyEvi
     screening = screen_plugin_security(root, validation)
     assert isinstance(screening, SecurityScreeningResult)
     assert (screening.status == "needs_review") is risky
+    return _assessment_for_capture(validation, screening)
+
+
+def _assessment_for_capture(
+    validation: PluginPackageValidation, screening: SecurityScreeningResult
+) -> PluginPreExecutionSafetyEvidence:
     payload = {
         "validation": validation.model_dump(mode="json"),
         "screening": screening.model_dump(mode="json"),

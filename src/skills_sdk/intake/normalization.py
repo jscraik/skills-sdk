@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Literal
 
 from skills_sdk.models.intake import (
     SkillPackageIntakeContext,
@@ -41,11 +41,27 @@ class _IntakeFamily:
     context: type[_IntakeContext]
     receipt: type[_IntakeReceipt]
     normalized: type[_NormalizedSkill]
+    source: type[_IntakeSource]
+    kind: Literal["Repository", "Saved-release", "Archive-source"]
 
 
-_REPOSITORY = _IntakeFamily(SkillPackageIntakeContext, SkillPackageIntakeReceipt, NormalizedPackage)
-_SAVED_RELEASE = _IntakeFamily(SkillPackageIntakeContextV2, SkillPackageIntakeReceiptV2, NormalizedPackageV2)
-_ARCHIVE = _IntakeFamily(SkillPackageIntakeContextV3, SkillPackageIntakeReceiptV3, NormalizedPackageV3)
+_REPOSITORY = _IntakeFamily(
+    SkillPackageIntakeContext, SkillPackageIntakeReceipt, NormalizedPackage, PackageSource, "Repository"
+)
+_SAVED_RELEASE = _IntakeFamily(
+    SkillPackageIntakeContextV2,
+    SkillPackageIntakeReceiptV2,
+    NormalizedPackageV2,
+    SavedReleasePackageSource,
+    "Saved-release",
+)
+_ARCHIVE = _IntakeFamily(
+    SkillPackageIntakeContextV3,
+    SkillPackageIntakeReceiptV3,
+    NormalizedPackageV3,
+    ArchivePackageSource,
+    "Archive-source",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,16 +99,10 @@ def _uses_intake_version(context: object, model: type[_IntakeContext], version: 
 
 
 def _source_candidate_mismatch(context: _IntakeContext, validation: SkillPackageValidation) -> bool:
-    candidate = validation.candidate
-    if not isinstance(context, SkillPackageIntakeContextV2) or validation.status != "pass" or candidate is None:
+    """The validated provenance already binds the child's exact path and root revision."""
+    if isinstance(context, SkillPackageIntakeContext):
         return False
-    return _stored_source_mismatch(context, candidate)
-
-
-def _stored_source_mismatch(
-    context: SkillPackageIntakeContextV2 | SkillPackageIntakeContextV3, candidate: PackageCandidateIdentity
-) -> bool:
-    return candidate != context.source.candidate or context.source.path != f"skills/{candidate.package_id}"
+    return validation.status == "pass" and validation.candidate != context.source.candidate
 
 
 def _block_mismatched_source(validation: SkillPackageValidation, family: _IntakeFamily) -> SkillPackageValidation:
@@ -102,11 +112,10 @@ def _block_mismatched_source(validation: SkillPackageValidation, family: _Intake
 
 
 def _source_mismatch_finding(family: _IntakeFamily) -> SkillPackageFinding:
-    kind = "Archive-source" if family is _ARCHIVE else "Saved-release"
     return SkillPackageFinding(
         code="saved_source_candidate_mismatch",
         severity=ValidationSeverity.BLOCKER,
-        message=f"{kind} provenance does not bind the freshly captured child.",
+        message=f"{family.kind} provenance does not bind the freshly captured child.",
     )
 
 
@@ -137,7 +146,7 @@ def _blocked_decision(review: _IntakeReview, primary_code: str) -> IntakeDecisio
 def _normalized_intake(review: _IntakeReview) -> _IntakeReceipt:
     candidate = review.validation.candidate
     assert candidate is not None and review.validation.identity is not None
-    source = _intake_source(review.context, candidate)
+    source = _intake_source(review, candidate)
     payload = {
         "status": "normalized",
         "context": review.context,
@@ -150,13 +159,11 @@ def _normalized_intake(review: _IntakeReview) -> _IntakeReceipt:
     return review.family.receipt.model_validate(payload)
 
 
-def _intake_source(context: _IntakeContext, candidate: PackageCandidateIdentity) -> _IntakeSource:
-    if isinstance(context, SkillPackageIntakeContextV3):
-        return ArchivePackageSource(package_id=candidate.package_id, provenance=context.source)
-    if isinstance(context, SkillPackageIntakeContextV2):
-        saved = cast(SkillPackageIntakeContextV2, context)
-        return SavedReleasePackageSource(package_id=candidate.package_id, provenance=saved.source)
-    return _repository_source(context, candidate)
+def _intake_source(review: _IntakeReview, candidate: PackageCandidateIdentity) -> _IntakeSource:
+    context = review.context
+    if isinstance(context, SkillPackageIntakeContext):
+        return _repository_source(context, candidate)
+    return review.family.source.model_validate({"package_id": candidate.package_id, "provenance": context.source})
 
 
 def _repository_source(context: SkillPackageIntakeContext, candidate: PackageCandidateIdentity) -> PackageSource:

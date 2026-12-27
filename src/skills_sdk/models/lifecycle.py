@@ -4,21 +4,22 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, field_validator, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from skills_sdk.core.digests import candidate_content_sha256, canonical_json_sha256
 from skills_sdk.core.paths import (
-    require_distinct_portable_restore_paths,
+    _require_inventory_paths,
     require_portable_relative_path,
     require_portable_restore_path,
 )
-from skills_sdk.models.inventory import NonEmptyText, PortablePath, Sha256, _ContractModel
-from skills_sdk.models.package import PackageCandidateIdentity
-from skills_sdk.models.packaging import ReceiptId
+from skills_sdk.models.inventory import NonEmptyText, PortablePath, _ContractModel
+from skills_sdk.models.package import PackageCandidateIdentity, _BoundCandidate
+from skills_sdk.models.packaging import ReceiptId, _BoundDigest
 from skills_sdk.models.registry import RegistryIdentity, RegistryPreparationBlocker
 from skills_sdk.models.safety import _public_text_is_redaction_safe
 
 RuntimeIdentifier = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
+_RuntimePackageName = Annotated[RuntimeIdentifier, StringConstraints(strip_whitespace=False, strict=True)]
 
 
 def lifecycle_text_is_public_safe(value: str) -> bool:
@@ -57,8 +58,9 @@ class RuntimeTarget(_ContractModel):
 class RuntimeFile(_ContractModel):
     """Expected package-relative file identity in an intended projection."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     path: PortablePath
-    sha256: Sha256
+    sha256: _BoundDigest
 
     @field_validator("path")
     @classmethod
@@ -70,10 +72,11 @@ class RuntimeFile(_ContractModel):
 class RuntimeLockEntry(_ContractModel):
     """One candidate-bound intended runtime package entry."""
 
-    package_name: RuntimeIdentifier
+    model_config = ConfigDict(revalidate_instances="always")
+    package_name: _RuntimePackageName
     version: NonEmptyText
-    candidate: PackageCandidateIdentity
-    package_digest: Sha256
+    candidate: _BoundCandidate
+    package_digest: _BoundDigest
     registry: RegistryIdentity
     package_receipt_id: ReceiptId
     registry_preparation_receipt_id: ReceiptId
@@ -94,10 +97,7 @@ class RuntimeLockEntry(_ContractModel):
     def identity_and_files_are_consistent(self) -> RuntimeLockEntry:
         if self.package_name != self.candidate.package_id:
             raise ValueError("runtime lock package name must match candidate package_id")
-        paths = tuple(item.path for item in self.files)
-        if len(paths) != len(set(paths)):
-            raise ValueError("runtime lock file paths must be unique")
-        require_distinct_portable_restore_paths(paths, include_parents=True)
+        _require_inventory_paths(tuple(item.path for item in self.files), "runtime lock file paths")
         if candidate_content_sha256(self.files) != self.candidate.content_sha256:
             raise ValueError("runtime lock candidate digest must match runtime files")
         return self
@@ -106,6 +106,7 @@ class RuntimeLockEntry(_ContractModel):
 class RuntimeLock(_ContractModel):
     """Portable intended runtime state; a future host adapter owns persistence."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["runtime-lock/v1"] = "runtime-lock/v1"
     entries: tuple[RuntimeLockEntry, ...] = ()
 
@@ -120,12 +121,13 @@ class RuntimeLock(_ContractModel):
 class InstallPlan(_ContractModel):
     """Deterministic proposed runtime-lock transition that performs no mutation."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["install-plan/v1"] = "install-plan/v1"
     plan_id: ReceiptId
-    candidate: PackageCandidateIdentity | None = None
-    package_name: RuntimeIdentifier
+    candidate: _BoundCandidate | None = None
+    package_name: _RuntimePackageName
     version: NonEmptyText
-    package_digest: Sha256 | None = None
+    package_digest: _BoundDigest | None = None
     package_receipt_id: ReceiptId
     status: Literal["planned", "blocked"]
     operation: Literal["install", "update", "no_change"] | None = None
@@ -133,9 +135,9 @@ class InstallPlan(_ContractModel):
     registry: RegistryIdentity
     registry_preparation_receipt_id: ReceiptId
     registry_input_receipt_id: ReceiptId
-    current_lock_sha256: Sha256
-    rollback_lock_sha256: Sha256
-    proposed_lock_sha256: Sha256 | None = None
+    current_lock_sha256: _BoundDigest
+    rollback_lock_sha256: _BoundDigest
+    proposed_lock_sha256: _BoundDigest | None = None
     proposed_entry: RuntimeLockEntry | None = None
     evidence: tuple[PortablePath, ...] = Field(min_length=1)
     blocker: RegistryPreparationBlocker | None = None

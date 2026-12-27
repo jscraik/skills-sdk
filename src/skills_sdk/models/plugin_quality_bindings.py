@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from skills_sdk.core.errors import ContractError
+from skills_sdk.core.paths import require_distinct_portable_restore_paths
 from skills_sdk.models.package import PackageCandidateIdentity
 from skills_sdk.models.plugin import PluginPackageValidation, PluginSkillBinding, PluginValidationPolicy
 from skills_sdk.models.plugin_presentation import PluginPresentationCheck
@@ -35,8 +37,18 @@ def supported_quality_root(request: PluginQualityRequest, capture: PluginPackage
         capture.status == "pass"
         and _skill_only_policy(capture)
         and _matches_quality_capture(request, capture)
+        and _restorable_inventory(capture)
         and _supported_root_manifest(request, capture)
     )
+
+
+def _restorable_inventory(capture: PluginPackageValidation) -> bool:
+    """The full release must preserve shared resources as well as each skill."""
+    try:
+        require_distinct_portable_restore_paths(tuple(item.path for item in capture.files), include_parents=True)
+    except ContractError:
+        return False
+    return True
 
 
 def _plugin_quality_capture_policy() -> PluginValidationPolicy:

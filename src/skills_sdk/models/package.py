@@ -7,7 +7,7 @@ import re
 from enum import StrEnum
 from typing import Annotated, Generic, Literal, Self
 
-from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from typing_extensions import TypeVar
 
 from skills_sdk.core.digests import canonical_json_sha256
@@ -87,9 +87,36 @@ class PackageCandidateIdentity(_ContractModel):
     content_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
+_CANDIDATE_FIELDS = ("package_id", "source_revision", "content_sha256")
+
+
+def _require_exact_identifiers(value: object, fields: tuple[str, ...]) -> None:
+    if type(value) is not dict:
+        raise ValueError("candidate evidence requires a canonical object")
+    for field, item in value.items():
+        if field in fields and not _canonical_identifier(item):
+            raise ValueError("evidence requires canonical identifiers without padding")
+
+
+def _canonical_identifier(value: object) -> bool:
+    return type(value) is str and value == value.strip()
+
+
+def _exact_candidate(value: object) -> object:
+    """Check supplied identifiers before the legacy standalone parser trims text."""
+    if isinstance(value, PackageCandidateIdentity):
+        value = vars(value)
+    _require_exact_identifiers(value, _CANDIDATE_FIELDS)
+    return value
+
+
+_BoundCandidate = Annotated[PackageCandidateIdentity, BeforeValidator(_exact_candidate)]
+
+
 class SkillIdentity(_ContractModel):
     """Agent Skills identity, independent of runtime installation."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["skill-identity/v1"] = "skill-identity/v1"
     package_type: Literal["skill"] = "skill"
     package_id: PackageId
@@ -176,7 +203,7 @@ class SavedReleaseSnapshot(_ContractModel):
     release_id: Annotated[str, StringConstraints(strip_whitespace=False, max_length=200)]
     version: Annotated[str, StringConstraints(strip_whitespace=False, max_length=200)]
     archive_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-    root_candidate: PackageCandidateIdentity
+    root_candidate: _BoundCandidate
     root_mode_manifest_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     binding_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -225,7 +252,7 @@ class ArchiveSourceSnapshot(_ContractModel):
     upstream_release: None = None
     version: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")]
     archive_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-    root_candidate: PackageCandidateIdentity
+    root_candidate: _BoundCandidate
     root_mode_manifest_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     binding_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -261,7 +288,7 @@ class SavedReleaseProvenance(_ContractModel, Generic[_Snapshot]):
     )
     snapshot: Annotated[_Snapshot, _model_field(SavedReleaseSnapshot)]
     path: PortablePath
-    candidate: PackageCandidateIdentity
+    candidate: _BoundCandidate
 
     @model_validator(mode="after")
     def child_matches_snapshot(self) -> Self:

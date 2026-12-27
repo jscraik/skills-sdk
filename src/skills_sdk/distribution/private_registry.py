@@ -239,7 +239,7 @@ def prepare_private_registry_candidate(
 ) -> RegistryPreparationReceipt:
     """Prepare a secret-free local registry receipt without network or filesystem mutation."""
 
-    package_receipt = PackageReceiptV2.model_validate(package_receipt.model_dump(mode="json"))
+    package_receipt = PackageReceiptV2._from_typed(package_receipt)
     hardening_receipt = PackageHardeningReceipt.model_validate(hardening_receipt.model_dump(mode="json"))
     request = RegistryPreparationRequest.model_validate(request.model_dump(mode="json"))
     blockers = _input_blockers(package_receipt, hardening_receipt, request)

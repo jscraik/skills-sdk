@@ -6,7 +6,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from skills_sdk.core.digests import candidate_content_sha256
 from skills_sdk.models.content_review import (
     ContentReviewAssessment,
     ContentReviewExecutionResult,
@@ -68,23 +67,6 @@ def _evidence_children(item: object) -> Iterable[object]:
     if isinstance(item, (list, tuple)):
         return item
     return ()
-
-
-def _validation_manifest_matches(validation: SkillPackageValidation) -> None:
-    """Check internal manifest consistency without authenticating source execution."""
-    candidate = validation.candidate
-    _require_capture_identity(validation, candidate)
-    paths = tuple(item.path for item in validation.files)
-    if paths != tuple(sorted(paths)):
-        raise ValueError("quality capture file paths must be sorted")
-    if candidate is not None and candidate_content_sha256(validation.files) != candidate.content_sha256:
-        raise ValueError("quality capture digest must match its manifest files")
-
-
-def _require_capture_identity(validation: SkillPackageValidation, candidate: PackageCandidateIdentity | None) -> None:
-    identity = validation.identity
-    if candidate is not None and identity is not None and identity.package_id != candidate.package_id:
-        raise ValueError("quality capture identity must bind its candidate package")
 
 
 def _calibration_matches_declaration(calibration: ScorerCalibrationReceipt, declaration: QualityStageReceipt) -> None:
@@ -332,7 +314,6 @@ def _verify_capture_candidate(
 ) -> None:
     if capture is None:
         return
-    _validation_manifest_matches(capture)
     if (
         capture.candidate is not None
         and expected is not None
