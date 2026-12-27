@@ -2,9 +2,9 @@
 
 Use the [Stage 1 Python API](../../../../api.md#shared-stage-1-intake) to
 prepare a verified handoff to an existing local quality check. It accepts
-repository-backed standalone skill create, update and external checks, plus
-repository-backed skill-only plugin create and external checks. Updates to
-complete plugins and saved-release or recovery-archive sources are outside
+create, update and external checks for repository-backed standalone skills
+and skill-only plugins. Plugin updates require a bound prior version and
+unchanged child paths. Saved releases and recovery archives remain outside
 this API's supported routes.
 
 ## Shared intake for local quality
@@ -37,11 +37,11 @@ stateDiagram-v2
 
 | State or result | Evidence and next action |
 | --- | --- |
-| Source selection bound | Match the captured `package_id`, `source_revision` and `content_sha256` to the request. Include the mode digest and ordered child pins for a plugin, and recapture the same-package baseline for a skill update. The caller establishes repository provenance. |
+| Source selection bound | Match the captured `package_id`, `source_revision` and `content_sha256` to the request. Include the mode digest and ordered child pins for a plugin, and recapture the same-package baseline for any update. The caller establishes repository provenance. |
 | Admission evidence accepted | The operator-provided verifier supplies one versioned view of identity, provenance, per-file rights and ownership. The SDK derives the downstream intake decisions from that view. |
 | `needs_owner_decision` | Retain the pending subjects and evidence view. Once the trusted owner record reflects an approved decision, submit a fresh attempt with fresh capture and evidence. |
 | `blocked` | Inspect the first stopped gate and any retained evidence references. Correct the responsible input or obtain current evidence and start a fresh attempt. |
-| `ready` | Retain the confirmed evidence version and time. Pass the returned arguments to `check_local_quality` for a skill or `check_plugin_quality` for a plugin. The quality service recaptures source and applies the [S2 checks](../s2/s2-package-quality-state-map.md). Release authority is assessed separately. |
+| `ready` | Retain the confirmed evidence version and time. Pass the returned arguments to `check_local_quality` for a skill or `check_plugin_quality` for a plugin. For plugin updates, pass the v4 request and `baseline_root=handoff.baseline_root`. The quality service recaptures source and applies the [S2 checks](../s2/s2-package-quality-state-map.md). Release authority is assessed separately. |
 
 ## Caller deadline and cancellation
 

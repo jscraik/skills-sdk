@@ -13,7 +13,7 @@ outcomes. **Planned** marks the managed release steps beyond local quality.
 | ID | Trigger | Required observable behaviour |
 | --- | --- | --- |
 | FR1 | The caller requests structural validation. | Inspect the source under the selected policy and return a validation result with findings and resolved identity where available. |
-| FR2 | The caller requests local quality. | Validate the request and compare each relevant capture with its expected binding. For a standalone update, check the supplied baseline. For a whole plugin, check the root candidate, mode digest and ordered child pins. |
+| FR2 | The caller requests local quality. | Validate the request and compare each relevant capture with its expected binding. For any update, check the supplied baseline. For a whole plugin, check the root candidate, mode digest and ordered child pins. |
 | FR3 | A quality check fails or receives mismatched evidence. | Stop at the first blocker and retain the evidence the route safely collected. Run the remaining checks only after the earlier checks pass on that attempt. |
 | FR4 | A supported plugin's child checks pass. | Require presentation evidence bound to the same candidate and mode digest. Missing presentation yields `plugin_quality_presentation_missing`. |
 | FR5 | All applicable quality checks pass. | Recapture the source and block drift. Return `local_checks_passed` only when the required captures still agree. |
@@ -32,7 +32,7 @@ outcomes. **Planned** marks the managed release steps beyond local quality.
 | --- | --- | --- |
 | [Structural validation](../../../../cli.md#command-reference) | Package directory and source revision, with applicable policy. Use `validate` for a standalone skill and `validate-plugin` for a complete plugin. Inspect the captured entrypoint or manifest, resources and applicable child packages. | Structural pass or findings, with captured identity where resolved. |
 | [Standalone quality](../../../../cli.md#explicit-local-quality-workflow) | Standalone request with candidate, intent, intake context, selected policy, coverage inputs and content assessment. Supply a bound baseline for updates. | Local quality result with ordered stage receipts and a final capture on the passing route. |
-| [Whole-plugin quality](../../../../cli.md#whole-plugin-quality-composition) | Supported skill-only plugin for create or external-check intent, with root and child pins, keyed child assessments and a presentation request. | Plugin quality result with root capture, completed child results, presentation evidence and final capture as far as the attempt progressed. |
+| [Whole-plugin quality](../../../../cli.md#whole-plugin-quality-composition) | Supported skill-only plugin for create, update or external-check intent, with root and child pins, keyed child assessments and a presentation request. Updates require the v4 request and prior plugin root. | Plugin quality result with root capture, completed child results, presentation evidence and final capture as far as the attempt progressed. |
 
 ## Algorithm
 
@@ -41,7 +41,7 @@ V   For structural validation, capture and inspect under the selected policy.
     Return the structural result.
 
 Q1  Parse the quality request and select the standalone or plugin route.
-    For a standalone update, validate and bind the supplied baseline.
+    For an update, validate and bind the supplied baseline.
     For a plugin, capture the root and compare candidate, mode digest and
     ordered child pins. Check that the supplied assessments match the request.
     Return a blocker if the route or its inputs do not agree.
@@ -89,14 +89,16 @@ from the root capture without editing the plugin. [Plugin retry test](../../../.
 | Source changes at final capture · FR3, FR5 | Withhold local success even after child and presentation checks pass. | `plugin_quality_source_changed`. Restoring the fixture and rerunning recovers. [Capture drift test](../../../../../tests/test_plugin_quality.py#L215) |
 | Standalone quality · FR1, FR2, FR3, FR5, NFR2 | Validate capture and run checks in order, including the baseline for an update. | `local_checks_passed` for create, update and external-check fixtures, with matching final candidate and no promotion authority. [Standalone order test](../../../../../tests/test_quality_workflow.py#L190) |
 
-## Planned managed handoff
+<a id="planned-managed-handoff"></a>
 
-- **Planned:** assemble the local results with independent rights and visual
-  approval, broader semantic and reference accuracy evidence, and applicable
-  release evidence for the exact candidate. Archive coverage is a separate
-  release gate. [Managed release gates](../../../../product-acceptance.md#managed-release-gates)
-- **Planned:** pass the joined evidence into managed S3 admission once the
-  required proof and authority are in place. [S3 admission map](../s3/s3-pre-execution-admission-state-map.md)
+## Managed handoff
+
+- **Implemented:** Managed admission checks the repository plugin against
+  its mechanical report and local quality result. The trusted verifier
+  authenticates the required quality reviews before [S3 admission](../s3/s3-pre-execution-admission-state-map.md).
+  Missing approvals stop the handoff. Updates also require the prior root.
+- **Planned:** Assemble the remaining release evidence for the exact
+  candidate. Archive coverage remains a separate [release gate](../../../../product-acceptance.md#managed-release-gates).
 
 The [standalone service](../../../../../src/skills_sdk/evaluation/quality_workflow.py)
 and [whole-plugin service](../../../../../src/skills_sdk/evaluation/plugin_quality.py)
@@ -107,6 +109,6 @@ tracks completion of the wider stage.
 
 Use the [stage state map](s2-package-quality-state-map.md) for the attempt outcomes and recovery paths.
 
-SDK validation maintainers own the next build step. Join whole-plugin local quality with preparation and independent rights, presentation and semantic review.
+SDK validation maintainers own the remaining release preparation work. Admission permits evaluation preparation only.
 
 **Completion evidence.** Run a representative complete plugin with missing, matching and refreshed evidence. Retain its candidate identity, mode digest and child bindings.

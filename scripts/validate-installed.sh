@@ -42,6 +42,7 @@ run_timed codex-judge "$smoke_venv_dir/bin/python" tests/installed_provider_smok
 run_timed fm-advisory "$smoke_venv_dir/bin/python" tests/installed_provider_smoke.py fm-advisory
 run_timed package-quality "$smoke_venv_dir/bin/python" tests/installed_package_quality_smoke.py
 run_timed plugin-intake "$smoke_venv_dir/bin/python" tests/installed_plugin_intake_smoke.py
+run_timed managed-plugin "$smoke_venv_dir/bin/python" tests/installed_managed_plugin_smoke.py
 run_timed plugin-presentation-without-images "$smoke_venv_dir/bin/python" tests/installed_plugin_presentation_smoke.py --without-images
 run_timed scenario-coverage "$smoke_venv_dir/bin/python" tests/installed_scenario_coverage_smoke.py
 run_timed content-review "$smoke_venv_dir/bin/python" tests/installed_content_review_smoke.py

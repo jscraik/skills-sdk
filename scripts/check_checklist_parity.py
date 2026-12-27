@@ -1,7 +1,7 @@
 """Check that the managed plugin checklist agrees with the files that restate it.
 
 The SOP-03 checklist is restated in the author-managed-plugin skill and in the
-row numbers of scripts/check_managed_plugin.py. This read-only check compares
+row numbers of its packaged checklist. This read-only check compares
 the three, so a row changed in one place fails here instead of drifting.
 It compares row numbers, the command each row names and which rows use the
 repository script. It does not compare prose. Exit 0 means they agree; exit 2
@@ -21,6 +21,7 @@ SOP = ROOT / "gitbook" / "skills-sdk-sop-library" / "author" / "check-package.md
 SKILL = ROOT / "plugins" / "skills-sdk-authoring" / "skills" / "author-managed-plugin" / "SKILL.md"
 SCRIPT = ROOT / "scripts" / "check_managed_plugin.py"
 
+CHECKLIST = ROOT / "src" / "skills_sdk" / "host" / "managed_checklist.py"
 SCRIPT_NAME = "check_managed_plugin.py"
 ROW_LINE = re.compile(r"^\| *(\d+(?:, *\d+)*) *\|", re.MULTILINE)
 BACKTICKED = re.compile(r"`([^`]*)`")
@@ -149,9 +150,14 @@ def disagreements(sop_text: str, skill_text: str, script_text: str) -> list[Disa
     ]
 
 
+def checker_source() -> str:
+    """Include the legacy command help and the implementation that emits findings."""
+    return SCRIPT.read_text(encoding="utf-8") + "\n" + CHECKLIST.read_text(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     argparse.ArgumentParser(description="Check the managed plugin checklist against its restatements.").parse_args(argv)
-    found = disagreements(*(path.read_text(encoding="utf-8") for path in (SOP, SKILL, SCRIPT)))
+    found = disagreements(SOP.read_text(encoding="utf-8"), SKILL.read_text(encoding="utf-8"), checker_source())
     for item in found:
         print(f"{item.code}: {item.detail}")
     print(f"check-checklist-parity: {'blocked' if found else 'pass'}", file=sys.stderr)

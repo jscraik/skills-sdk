@@ -31,6 +31,7 @@ from skills_sdk.models.intake import (
 from skills_sdk.models.lifecycle import InstallPlan, RuntimeLock
 from skills_sdk.models.local_check import LocalCheckResult
 from skills_sdk.models.maintenance import EntrypointMaintenanceResult, RuntimeCopyComparison
+from skills_sdk.models.managed_plugin_report import ManagedPluginReport
 from skills_sdk.models.matched_calibration import MatchedCalibrationReceipt
 from skills_sdk.models.matched_comparison import MatchedComparisonPlan, MatchedPairAssessment
 from skills_sdk.models.matched_execution import MatchedExecutionReceipt
@@ -183,6 +184,7 @@ PROVIDER_CALL_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
 
 
 INTAKE_SCHEMA_MODELS: tuple[tuple[type[Any], str], ...] = (
+    (ManagedPluginReport, "managed-plugin-report.v1.schema.json"),
     (PluginPackageValidation, "plugin-package-validation.v1.schema.json"),
     (PluginImageApproval, "plugin-image-approval.v1.schema.json"),
     (PluginPresentationCopyApproval, "plugin-presentation-copy-approval.v1.schema.json"),

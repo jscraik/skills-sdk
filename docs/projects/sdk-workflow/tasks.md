@@ -142,6 +142,16 @@ protocol blocker and rejects conflicting/unknown events instead. Live provider
 execution, provider spending and authentication use are outside this recovery.
 S2–S5 and parent programme acceptance remain partial.
 
+## Local managed plugin checks
+
+The [installed inspection route](../../cli.md#check-managed-plugin) and
+[managed admission service](../../api.md#managed-plugin-admission) join
+the local S1–S3 checks. The [two-skill fixture](../../../tests/test_managed_plugin_handoff.py)
+uses controlled verifier and scanner responses. It exercises the handoff
+through evaluation preparation, including missing evidence and source drift.
+Live provider results and release decisions still need separate proof.
+The accepted delivery ledger below records merged work only.
+
 ## Ordered checklist
 
 | Slice | Work | Completion proof | State |

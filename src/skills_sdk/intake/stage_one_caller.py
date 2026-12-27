@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import Future, ThreadPoolExecutor
-from contextvars import copy_context
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from math import isfinite
-from threading import BoundedSemaphore, Event
+from threading import Event
 from time import monotonic
 from typing import Literal, Protocol
 
+from skills_sdk.core._workers import BoundedWorkers
 from skills_sdk.intake.stage_one import stage_one_intake
 from skills_sdk.intake.stage_one_contracts import (
     StageOneEvidenceConfirmation,
@@ -73,8 +73,7 @@ class StageOneCaller:
     def __init__(self, *, max_workers: int = 2) -> None:
         if type(max_workers) is not int or max_workers < 1:
             raise ValueError("max_workers must be a positive integer")
-        self._slots = BoundedSemaphore(max_workers)
-        self._workers = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="stage-one")
+        self._workers = BoundedWorkers(max_workers, "stage-one")
 
     async def run(
         self,
@@ -94,21 +93,10 @@ class StageOneCaller:
 
     def close(self) -> None:
         """Close submissions and let running work finish without waiting for it."""
-        self._workers.shutdown(wait=False)
+        self._workers.close()
 
     def _submit(self, request: object, verifier: _AttemptVerifier) -> Future[StageOneAttemptResult] | None:
-        if not self._slots.acquire(blocking=False):
-            return None
-        try:
-            future = self._workers.submit(copy_context().run, _run_attempt, request, verifier)
-        except RuntimeError:
-            self._slots.release()
-            raise
-        future.add_done_callback(self._release)
-        return future
-
-    def _release(self, _: Future[StageOneAttemptResult]) -> None:
-        self._slots.release()
+        return self._workers.submit(lambda: _run_attempt(request, verifier))
 
 
 def _attempt_budget(timeout_seconds: float, cancel: asyncio.Future[None] | None) -> _AttemptBudget:
