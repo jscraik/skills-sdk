@@ -110,10 +110,13 @@ schema versions are unchanged.
 - Supply exact candidate fields, file hashes and integer byte counts in
   validation, v2 build and ZIP evidence. A JSON number such as `1.0` counts
   as one byte. Strings, booleans and fractional counts are invalid.
-  Intake receipts and install plans reject padding even when another copy
-  of the same identifier is correct.
   Check typed receipts before serialising them. Conversion to JSON can turn
   a boolean into an integer. A reader cannot recover discarded input.
+- Supply candidate fields without surrounding whitespace in intake receipts
+  and install plans. Install plans also reject padding in package names and
+  digests. The Python models trim `version` on both the plan and its proposed
+  entry. They also trim plan and receipt IDs, but the schema rejects padding
+  in those IDs. Validate the original JSON before converting it to a model.
 - For saved releases and recovery archives, the selected path must be
   `skills/<package_id>` and its revision must match the root. Correct the
   source and capture it again before reusing a request.
