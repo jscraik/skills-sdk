@@ -806,8 +806,8 @@
           "CODESTYLE.md": "aa98a41a80a5d548e7bdc0ba688422f3d3998b26590cf9ba5a0c9d1b879df158",
           ".python-version": "a05e0074505ce29f25abf3aebe4f7218d28e98411822f199e3272740be4e363c",
           ".mise.toml": "f0e8a15f22a3772459aa0fe210daa3a0920e47dd5816d3ace4d3d9bd7f80cea5",
-          "pyproject.toml": "8f11d6d02b5aeffe56b79d6359625e2df946ba0e6baecfe9fd1eddcd7a8a414d",
-          "uv.lock": "aff9d425c3d2b0f89fa2007b372c4c3a8dc46567eee144f4002c177fd25c6c72",
+          "pyproject.toml": "22e84e7b782619bb50c0026b22e2fb34d5f87ebb4205297dc4c558bd55dd75cf",
+          "uv.lock": "5e7569598be39fa11d0e22e9bfe0949f95816f5602287c381c1b33158e1c3931",
           ".pre-commit-config.yaml": "7b6afcac9c3f68f99228a57b5659059762324e6a05145ae815a37734c69f1aed",
           ".vale.ini": "8451cc34240d2012197934cf9b72db012645f9734c12959a23b8fcbe5f854f10",
           ".vale/styles/SkillsSDK/BritishEnglish.yml": "214e2c3d41cbb682217784c70148c05f8e68b7ab07161f4834b3976543dd6756",
@@ -824,8 +824,8 @@
           "scripts/validation-environment.sh": "cc71b0f168a2c8d2ab59d685d5cd2c41af0cb70b753a1f27f8096856f51d2264",
           "tests/test_validation_pipeline.py": "5d275040d8ef7a927370e6665fbb2b286e964ea79471698fa391cb6551c40b3b",
           "tests/test_repository_config_standards.py": "02db12eb5fafab6b6b5736ccfba5467fcfa03c7d05731b3fbb631acddf94adcc",
-          "scripts/ci_test_shards.py": "1a8487f0f0d91cbf13900fa08d136ab3581f4f201c892384549031c99f73cf74",
-          "tests/test_ci_test_shards.py": "ce823637b496cab100dfe95f68e47da5916140b138cc41053a1c0b193e6ca96c",
+          "scripts/ci_test_shards.py": "23ec53cbbce824a11fa874f5ed9408591a12de067b8958d8d392cfbe85d406b5",
+          "tests/test_ci_test_shards.py": "aa5b57724d3f09935bfd2935887610f9e858df32eed67027e04e9cadfd2d5461",
           "tests/test_python_shape.py": "6653b74ff0990d874731cd310dcce6459f6fc08630ad5366662f1085b1b619c9",
           "scripts/ci_dynamic.py": "13f1fa29950d032543e8c08e4fcd1ca2dcbfe73a92a3803ac759781d81188ec3",
           ".circleci/config.yml": "9a1fed4f4780abb235719eba3a0da8bda922dd370e25dc2c80f1c7be258fc76a",
@@ -850,7 +850,7 @@
         ],
         "control": "reject",
         "repair": "repair",
-        "binding_sha256": "f250a43d43f9fbfc61d8090a133544ee54757ca1e0d7a01344e8b82a1458b527"
+        "binding_sha256": "6f45e114f593559c58c1896cfe126b03d20fb5dccda61a47d8892248fdcd08d2"
       },
       {
         "id": "standards",
@@ -864,14 +864,14 @@
           "scripts/adoption.sh": "eaf1e9bd15814d95582efa5cac95c9af7097a22409202ca5a34b4846efc52342",
           "scripts/repository_python_standards.py": "96a98515769b1c1e8cdb3f7ec43e62c6c50282740ff9033adb1b28dbd881fd63",
           "scripts/check_repository_standards.py": "6da616d278091c773254ede1ff479e1e7750e3c90622a506770c9488548a9af2",
-          "scripts/repository_config_standards.py": "275c35f3d81b8b02cedaf89b12197a16d3c779fa29b9308ec9eb3e5a7c68b30e",
+          "scripts/repository_config_standards.py": "4cdb0bad804e63e984d5ee0ddcdb4037bdcdb9b1a0b5146b20fcb83462404062",
           "tests/test_python_shape.py": "6653b74ff0990d874731cd310dcce6459f6fc08630ad5366662f1085b1b619c9",
           "scripts/validation-environment.sh": "cc71b0f168a2c8d2ab59d685d5cd2c41af0cb70b753a1f27f8096856f51d2264",
           "scripts/foundation-tools.sh": "7db77b16a69c435001f0c757021eb4febe91d34002022ada574f2c2196557fa6",
           "tests/test_validation_pipeline.py": "5d275040d8ef7a927370e6665fbb2b286e964ea79471698fa391cb6551c40b3b",
           "tests/test_repository_config_standards.py": "02db12eb5fafab6b6b5736ccfba5467fcfa03c7d05731b3fbb631acddf94adcc",
-          "scripts/ci_test_shards.py": "1a8487f0f0d91cbf13900fa08d136ab3581f4f201c892384549031c99f73cf74",
-          "tests/test_ci_test_shards.py": "ce823637b496cab100dfe95f68e47da5916140b138cc41053a1c0b193e6ca96c",
+          "scripts/ci_test_shards.py": "23ec53cbbce824a11fa874f5ed9408591a12de067b8958d8d392cfbe85d406b5",
+          "tests/test_ci_test_shards.py": "aa5b57724d3f09935bfd2935887610f9e858df32eed67027e04e9cadfd2d5461",
           "scripts/validate-codestyle.sh": "e3059f5e15e83b6c936d11c0351270f259cffabc3128cab75e708006b8416566",
           "scripts/ci_dynamic.py": "13f1fa29950d032543e8c08e4fcd1ca2dcbfe73a92a3803ac759781d81188ec3"
         },
@@ -882,7 +882,7 @@
         ],
         "control": "reject-shape",
         "repair": "repair-shape",
-        "binding_sha256": "e1b717b0c87cf35619ace71dbb1fad187ad1a57d58eaca2e4f069db3655b648e"
+        "binding_sha256": "c6eb7e4e86e5813165ee236915ad8a9c034572bbbc1d713f848adbca3f07683e"
       }
     ]
   },
