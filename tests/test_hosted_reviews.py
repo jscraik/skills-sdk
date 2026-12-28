@@ -97,7 +97,7 @@ def test_coverage_requires_every_path(evidence: gate.Row) -> None:
 
 def test_only_verified_deletions_may_lack_reviewable_changes(evidence: gate.Row) -> None:
     report = evidence["issues"][1]
-    extra = "<strong>Files with no reviewable changes: 1</strong></summary>\n<dd>\n* source.py\n</dd>\n"
+    extra = "<summary><strong>Files with no reviewable changes: 1</strong></summary>\n<dd>\n* source.py\n</dd>\n"
     report["body"] = report["body"].replace("<!-- recent_review_end", extra + "<!-- recent_review_end")
     assert gate._decision(PR)[0] == "failure"
     evidence["files"][0].update(additions=0, deletions=19)
@@ -289,7 +289,15 @@ def test_commented_deletion_inventory_requires_actual_deletions(evidence: gate.R
     assert not gate.reason(PR)
 
 
-@pytest.mark.parametrize("name", ["tests/test_recent_review_history.py", "docs/review in progress.md"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tests/test_recent_review_history.py",
+        "docs/review in progress.md",
+        "docs/Files selected for processing: notes.md",
+        "docs/Files with no reviewable changes: notes.md",
+    ],
+)
 def test_formal_path_is_not_a_verdict(evidence: gate.Row, name: str) -> None:
     review = _review(evidence)
     evidence["pulls"].append(review)
@@ -300,3 +308,12 @@ def test_formal_path_is_not_a_verdict(evidence: gate.Row, name: str) -> None:
     assert gate.reason(PR)
     review["body"] = review["body"].replace("Review in progress", "<!-- recent_review_end -->")
     assert gate.reason(PR)
+
+
+@pytest.mark.parametrize("count", ["two", "-1", "2", "1"])
+def test_rejects_malformed_or_duplicate_inventory(count: str) -> None:
+    label = "Files selected for processing: "
+    heading = f"<summary>{label}{count}</summary>\n"
+    panel = heading * (2 if count == "1" else 1) + "<dd>\n* `file`\n</dd>"
+    with pytest.raises(ValueError):
+        gate.providers._files(panel, label)

@@ -370,15 +370,25 @@ def _unwrapped(body: str) -> bool:
 
 
 def _files(panel: str, label: str) -> tuple[set[str], str]:
-    if label not in panel:
+    headings = [m for m in re.finditer(r"(?m)^[ \t]*<summary>[^\n]*", panel) if label in m[0]]
+    if not headings:
         return set(), panel
-    before, _, tail = panel.partition(label)
-    count, _, section = tail.partition("</summary>")
-    count = count.removesuffix("</strong>")
-    if not before.endswith((" ", "<strong>", "<summary>")) or label in tail or not count.isdecimal():
+    if len(headings) != 1:
         raise ValueError("ambiguous CodeRabbit file list")
-    names, prose = _paths(section, int(count))
-    return names, panel.removesuffix(section) + prose
+    heading = headings[0]
+    count = _file_count(heading[0].strip(), label)
+    names, prose = _paths(panel[heading.end() :], count)
+    return names, panel[: heading.end()] + prose
+
+
+def _file_count(heading: str, label: str) -> int:
+    before, _, tail = heading.partition(label)
+    if not before.endswith((" ", "<strong>", "<summary>")) or not tail.endswith("</summary>"):
+        raise ValueError("ambiguous CodeRabbit file list")
+    count = tail.removesuffix("</summary>").removesuffix("</strong>")
+    if not count.isdecimal():
+        raise ValueError("invalid CodeRabbit file count")
+    return int(count)
 
 
 def _paths(section: str, count: int) -> tuple[set[str], str]:
