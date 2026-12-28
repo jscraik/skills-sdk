@@ -230,6 +230,8 @@ until the hosted pilot passes.
 1. Use one disposable PR into `main`. Keep CircleCI and thread resolution
    enabled. Record the head, base, status source, rule insights and review
    evidence at each step. Never merge the probe.
+   Record the GitHub status URL alongside the candidate commit so the
+   next revision can be checked against the same rule.
 2. With passing CI, verify in the browser and API that GitHub blocks a
    ready PR while required reviews are absent or incomplete. Check that
    all three providers can clear it. A draft or a local test cannot prove
