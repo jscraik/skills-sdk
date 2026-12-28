@@ -290,6 +290,8 @@ def _inventory_line(line: str) -> bool:
         r"<summary>(?:<strong>)?Files (?:selected for processing|with no reviewable changes): "
         r"\d+(?:</strong>)?</summary>|</?dd>"
     )
+    if not line.strip():
+        return True
     return line.startswith(("- **Commit**: ", "Reviewing files")) or re.fullmatch(pattern, line) is not None
 
 
