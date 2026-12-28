@@ -215,3 +215,27 @@ def test_clean_commented_inventory_does_not_invalidate_own_run(evidence: gate.Ro
     assert not gate.reason(PR)
     review["body"] += "\nUnresolved correctness finding"
     assert gate.reason(PR)
+
+
+def test_commented_deletion_inventory_requires_actual_deletions(evidence: gate.Row) -> None:
+    review = _review(evidence)
+    review["state"] = "COMMENTED"
+    review["body"] = review["body"].replace("-->\n", "-->\nNo actionable comments were generated.\n")
+    review["body"] += "<summary>Files with no reviewable changes: 1</summary>\n<dd>\n* `source.py`\n</dd>\n"
+    evidence["pulls"].append(review)
+    assert gate.reason(PR)
+    evidence["files"][0].update(additions=0, deletions=19)
+    assert not gate.reason(PR)
+
+
+@pytest.mark.parametrize("name", ["tests/test_recent_review_history.py", "docs/review in progress.md"])
+def test_formal_path_is_not_a_verdict(evidence: gate.Row, name: str) -> None:
+    review = _review(evidence)
+    evidence["pulls"].append(review)
+    evidence["files"][0]["filename"] = name
+    review["body"] = review["body"].replace("source.py", name)
+    assert not gate.reason(PR)
+    review["body"] += "\nReview in progress"
+    assert gate.reason(PR)
+    review["body"] = review["body"].replace("Review in progress", "<!-- recent_review_end -->")
+    assert gate.reason(PR)

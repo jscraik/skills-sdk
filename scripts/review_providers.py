@@ -287,7 +287,8 @@ def clean_inventory(verdict: str, base: str, head: str) -> bool:
 def _inventory_line(line: str) -> bool:
     pattern = (
         r"- \*\*Run ID\*\*: `[a-f0-9-]{36}`|\* `[^`]+`|"
-        r"<summary>(?:<strong>)?Files selected for processing: \d+(?:</strong>)?</summary>|</?dd>"
+        r"<summary>(?:<strong>)?Files (?:selected for processing|with no reviewable changes): "
+        r"\d+(?:</strong>)?</summary>|</?dd>"
     )
     return line.startswith(("- **Commit**: ", "Reviewing files")) or re.fullmatch(pattern, line) is not None
 
@@ -311,32 +312,44 @@ def formal(reviews: list[Row], run: Row, base: str, verify: Callable[[Row], str]
 
 def _formal_body(report: Row, run: Row, base: str, verify: Callable[[Row], str]) -> str:
     body = report["body"].replace("\r\n", "\n")
-    if verify(report) != report["submitted_at"] or not body.startswith("<!-- coderabbit-ai-generated:v1 -->"):
-        return ""
-    if "recent_review_" in body:
+    if verify(report) != report["submitted_at"] or not _unwrapped(body):
         return ""
     wrapped = f"<!-- recent_review_start -->{body}<!-- recent_review_end -->"
     rows = [{"editedAt": report["submitted_at"], "diff": wrapped}]
     return wrapped if publication(rows, run, base, wrapped) else ""
 
 
-def _files(panel: str, label: str) -> set[str]:
+def _unwrapped(body: str) -> bool:
+    return (
+        body.startswith("<!-- coderabbit-ai-generated:v1 -->")
+        and "<!-- recent_review_start -->" not in body
+        and "<!-- recent_review_end -->" not in body
+    )
+
+
+def _files(panel: str, label: str) -> tuple[set[str], str]:
     if label not in panel:
-        return set()
+        return set(), panel
     before, _, tail = panel.partition(label)
     count, _, section = tail.partition("</summary>")
     count = count.removesuffix("</strong>")
     if not before.endswith((" ", "<strong>", "<summary>")) or label in tail or not count.isdecimal():
         raise ValueError("ambiguous CodeRabbit file list")
-    return _paths(section, int(count))
+    names, prose = _paths(section, int(count))
+    return names, panel.removesuffix(section) + prose
 
 
-def _paths(section: str, count: int) -> set[str]:
-    paths, end, _ = section.partition("</dd>")
-    names = [line[2:].removeprefix("`").removesuffix("`") for line in paths.splitlines() if line.startswith("* ")]
+def _paths(section: str, count: int) -> tuple[set[str], str]:
+    paths, end, rest = section.partition("</dd>")
     if not end:
         raise ValueError("truncated file list")
-    return _distinct(names, count)
+    names, prose = [], []
+    for line in paths.splitlines():
+        if line.startswith("* "):
+            names.append(line[2:].removeprefix("`").removesuffix("`"))
+        else:
+            prose.append(line)
+    return _distinct(names, count), "\n".join(prose) + end + rest
 
 
 def _distinct(names: list[str], count: int) -> set[str]:
@@ -347,24 +360,23 @@ def _distinct(names: list[str], count: int) -> set[str]:
 
 def coverage(body: str, files: list[Row], head: str) -> bool:
     start, end = "<!-- recent_review_start -->", "<!-- recent_review_end -->"
-    if body.count(start) != 1 or body.count(end) != 1 or body.index(end) < body.index(start):
+    if (body.count(start), body.count(end)) != (1, 1) or body.index(end) < body.index(start):
         return False
-    panel = body.split(start)[1].split(end)[0]
-    selected = _files(panel, "Files selected for processing: ")
-    skipped = _files(panel, "Files with no reviewable changes: ")
-    return _checked_panel(files, selected, skipped, _commit(panel, head), body)
+    before, _, tail = body.partition(start)
+    panel, _, after = tail.partition(end)
+    selected, prose = _files(panel, "Files selected for processing: ")
+    skipped, prose = _files(prose, "Files with no reviewable changes: ")
+    if not _commit(panel, head):
+        return False
+    if not _matches_inventory(files, selected, skipped):
+        return False
+    return not conflict("\n".join((before, prose, after)))
 
 
 def _commit(panel: str, head: str) -> bool:
     prefix = "- **Commit**: "
     rows = _rows(panel, prefix)
     return len(rows) == 1 and _links(rows[0], head, head) == prefix + head
-
-
-def _checked_panel(files: list[Row], selected: set[str], skipped: set[str], bound: bool, body: str) -> bool:
-    if not bound or conflict(body):
-        return False
-    return _matches_inventory(files, selected, skipped)
 
 
 def _matches_inventory(files: list[Row], selected: set[str], skipped: set[str]) -> bool:
