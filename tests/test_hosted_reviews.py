@@ -134,6 +134,22 @@ def test_panel_time_survives_metadata_edits(evidence: gate.Row) -> None:
     assert not gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
 
 
+@pytest.mark.parametrize("change", ["inventory", "run", "empty"])
+def test_restored_panel_cannot_reuse_publication(evidence: gate.Row, change: str) -> None:
+    body = evidence["issues"][1]["body"]
+    middle = {
+        "inventory": body.replace("source.py", "extra.py"),
+        "run": body.replace("aaaaaaaa-aaaa-", "bbbbbbbb-bbbb-"),
+        "empty": "<!-- recent_review_start --><!-- recent_review_end -->",
+    }
+    rows = [
+        {"editedAt": "2027-01-02T00:00:00Z", "diff": body},
+        {"editedAt": "2027-01-01T00:00:00Z", "diff": middle[change]},
+        {"editedAt": "2026-12-27T01:42:45Z", "diff": body},
+    ]
+    assert not gate.providers.publication(rows, evidence["commits"][0], PR.base, body)
+
+
 def test_tessl_body_finding_survives_later_approval(evidence: gate.Row) -> None:
     old = dict(evidence["approvals"][0], state="COMMENTED", body="Missing check", submitted_at="2026-01-02T00:00:00Z")
     evidence["pulls"].append(old)

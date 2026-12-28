@@ -234,10 +234,25 @@ def _introduced(rows: list[Row], panel: str) -> str:
     keys = re.findall(r"^- \*\*Run ID\*\*: `([0-9a-f-]{36})`$", panel, re.MULTILINE)
     if len(keys) != 1:
         return ""
-    for row in reversed(rows):
-        if keys[0] in _panel(row["diff"]):
-            return str(row["editedAt"]) if _panel(row["diff"]) == panel else ""
+    for index in reversed(range(len(rows))):
+        if keys[0] in _panel(rows[index]["diff"]):
+            return _continuous(rows[: index + 1], panel)
     return ""
+
+
+def _continuous(rows: list[Row], panel: str) -> str:
+    # Newest first. A restored panel cannot borrow its previous timestamp.
+    for row in rows:
+        if _panel_changed(row["diff"], panel):
+            return ""
+    return str(rows[-1]["editedAt"])
+
+
+def _panel_changed(diff: str, panel: str) -> bool:
+    start, end = "<!-- recent_review_start -->", "<!-- recent_review_end -->"
+    if start not in diff and end not in diff:
+        return False
+    return (diff.count(start), diff.count(end)) != (1, 1) or start + panel + end not in diff
 
 
 def publication(rows: list[Row], run: Row, base: str, body: str) -> bool:
