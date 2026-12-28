@@ -263,6 +263,7 @@ def test_workflow_checks_out_only_main() -> None:
     checkout, run = job["steps"]
     assert checkout["with"]["ref"] == "refs/heads/main"
     assert checkout["with"]["persist-credentials"] is False
+    assert "/scripts/review_controls.py" in checkout["with"]["sparse-checkout"].splitlines()
     assert run["run"] == 'python3 -I -B scripts/review_readiness.py --pr "$NUMBER" --publish'
     assert [key for key, value in job["permissions"].items() if value == "write"] == ["statuses"]
 

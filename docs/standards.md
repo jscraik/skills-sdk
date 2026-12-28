@@ -128,6 +128,14 @@ reviewer (`tessl-reviewer[bot]`) and the app ID `4850038`. The
 that app ID on check events.
 Cubic is advisory. A quota notice supplies no review credit.
 
+[CodeRabbit controls](../scripts/review_controls.py) can appear in edit
+summaries before a review. Accept a manual review request, an Autofix
+selection, or both in that order from one user between authenticated bot
+edits. Require matching generated summaries with the expected boundaries
+and only the corresponding unchecked-to-checked changes after CRLF
+normalisation. Partial summaries cannot prove the transition. These edits
+never supply a review panel, a timestamp for a verdict or approval.
+
 For PRs targeting `main`, run
 `python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
 authenticated for this repository. Exit 0 means the observed head has all

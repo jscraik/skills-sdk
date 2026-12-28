@@ -86,6 +86,7 @@ jobs:
           sparse-checkout: |
             /scripts/review_readiness.py
             /scripts/review_providers.py
+            /scripts/review_controls.py
           sparse-checkout-cone-mode: false
       - name: Publish the review decision on the current PR head
         env:
