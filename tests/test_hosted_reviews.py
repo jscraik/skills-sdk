@@ -211,6 +211,18 @@ def _page(rows: list[gate.Row], more: bool) -> gate.Row:
     return {"data": {"node": node}}
 
 
+def test_old_timestamp_tie_does_not_block_current_panel(evidence: gate.Row) -> None:
+    body = evidence["issues"][1]["body"]
+    run = evidence["commits"][0]
+    rows = [_edit(i) for i in (3, 2, 1)]
+    rows[0].update(diff=body, editedAt="2026-12-27T01:42:45Z")
+    rows[1]["editedAt"] = rows[2]["editedAt"]
+    gate.providers._check_edits(rows)
+    assert gate.providers.publication(rows, run, PR.base, body)
+    rows[1]["editedAt"] = rows[0]["editedAt"]
+    assert not gate.providers.publication(rows, run, PR.base, body)
+
+
 def test_full_paginated_history_uses_comment_body(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [_edit(i) for i in range(100, -1, -1)]
     report = {"body": "current", "node_id": "example", "updated_at": rows[0]["editedAt"]}

@@ -45,7 +45,7 @@ def _fill_field(match: re.Match[str]) -> str:
     label = match.group("label")
     if label == "Command" or match.group("value").strip():
         return match.group(0)
-    return f"- {label}: repo-relative evidence"
+    return f"{match.group(0)} repo-relative evidence"
 
 
 def test_accepts_filled_sdk_template() -> None:
@@ -189,13 +189,12 @@ def test_rejects_missing_required_field() -> None:
     assert "Missing required field in ## Readiness: Update readiness:" in errors
 
 
-def test_checklist_does_not_fill_empty_readiness_field() -> None:
+@pytest.mark.parametrize("label", ["Unresolved findings", "Tessl approval", "Code review", "Security review"])
+def test_rejects_empty_readiness_field(label: str) -> None:
     validator = _load_validator()
-    body = _filled_body().replace("- Unresolved findings: repo-relative evidence", "- Unresolved findings:", 1)
+    body = _filled_body().replace(f"- {label}: repo-relative evidence", f"- {label}:", 1)
 
-    assert "Required field in ## Readiness is empty: Unresolved findings:" in validator.validate_pr_body(
-        _template(), body
-    )
+    assert f"Required field in ## Readiness is empty: {label}:" in validator.validate_pr_body(_template(), body)
 
 
 def test_commands_in_other_sections_do_not_satisfy_evidence() -> None:

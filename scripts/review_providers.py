@@ -214,7 +214,7 @@ def _check_edits(rows: list[Row]) -> None:
 
 def _edit_order(rows: list[Row]) -> None:
     times = [row["editedAt"] for row in rows]
-    if times != sorted(set(times), reverse=True):
+    if times != sorted(times, reverse=True):
         raise ValueError("ambiguous edit order")
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("duplicate edit")
@@ -236,16 +236,19 @@ def _introduced(rows: list[Row], panel: str) -> str:
         return ""
     for index in reversed(range(len(rows))):
         if keys[0] in _panel(rows[index]["diff"]):
-            return _continuous(rows[: index + 1], panel)
+            return _continuous(rows, index, panel)
     return ""
 
 
-def _continuous(rows: list[Row], panel: str) -> str:
+def _continuous(rows: list[Row], index: int, panel: str) -> str:
     # Newest first. A restored panel cannot borrow its previous timestamp.
-    for row in rows:
+    stamp = str(rows[index]["editedAt"])
+    if index + 1 < len(rows) and rows[index + 1]["editedAt"] == stamp:
+        return ""
+    for row in rows[: index + 1]:
         if _panel_changed(row["diff"], panel):
             return ""
-    return str(rows[-1]["editedAt"])
+    return stamp
 
 
 def _panel_changed(diff: str, panel: str) -> bool:

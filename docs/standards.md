@@ -533,8 +533,9 @@ It rejects other targets. Review SOP changes on `main` first, then carry only
 the approved SOP changes into a pull request targeting `gitbook-sync`.
 
 The evaluator and publisher target `main` only. For the carry-over PR,
-verify both providers manually against the review criteria above.
-Record both review links and the carry-over head SHA with the PR receipts.
+manually verify Codex code and security reviews, CodeRabbit coverage
+and Tessl approval against the review criteria above. Record links to all
+required reviews and the carry-over head SHA with the PR receipts.
 Check discussions, change requests, review freshness and CI again before
 merge. Stop on missing or ambiguous evidence. A review of the original
 PR cannot clear the carry-over commit. Repeat after every push.

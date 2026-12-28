@@ -14,7 +14,10 @@ from pathlib import Path
 
 SECTION_RE = re.compile(r"^## (?P<title>.+?)\s*$", re.MULTILINE)
 CHECKBOX_RE = re.compile(r"^- \[(?P<state>[ xX])\] (?P<label>.+?)\s*$", re.MULTILINE)
-FIELD_LINE_RE = re.compile(r"^- (?P<label>[^:\n]+):(?P<value>.*)$", re.MULTILINE)
+FIELD_LINE_RE = re.compile(
+    r"^(?:  (?=- (?:Tessl approval|Code review|Security review):))?- (?P<label>[^:\n]+):(?P<value>.*)$",
+    re.MULTILINE,
+)
 STATUS_RE = re.compile(r"^\*\*\((?:pending|n\.a\.|n/a|not applicable)\)\*\*\s*", re.IGNORECASE)
 BARE_NOT_APPLICABLE_RE = re.compile(r"^(?:n\.a\.|n/a|not applicable)\.?$", re.IGNORECASE)
 FENCE_START_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*$")
