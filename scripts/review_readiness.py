@@ -453,7 +453,7 @@ def _evaluate(pr: Candidate, publish: bool) -> bool:
         state, message = _decision(pr)
     except (KeyError, IndexError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         print(f"Review evidence error: {type(exc).__name__}", file=sys.stderr)
-        state, message = "error", "Review evidence unavailable or malformed"
+        state, message = "error", providers.error_message(exc)
     finally:
         _deadline.reset(token)
     print(f"{pr.number} {pr.head} {message}")

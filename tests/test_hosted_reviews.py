@@ -25,6 +25,25 @@ def test_256_check_started_before_last_edit(evidence: gate.Row, monkeypatch: pyt
     assert gate._decision(PR)[0] == "success"
 
 
+@pytest.mark.parametrize("section", ["code_review", "security_review"])
+@pytest.mark.parametrize("key", ["", "commit_sha", "status", "has_any_findings", "has_unresolved_findings"])
+def test_missing_codex_field_is_specific_error(
+    evidence: gate.Row, monkeypatch: pytest.MonkeyPatch, section: str, key: str
+) -> None:
+    report = evidence["issues"][0]
+    before, marker, after = report["body"].partition(f'"{section}":')
+    if key:
+        after = after.replace(f'"{key}"', '"private-value"', 1)
+    else:
+        marker = '"private-value":'
+    report["body"] = before + marker + after
+    statuses: list[tuple[str, str]] = []
+    monkeypatch.setattr(gate, "_publish", lambda _, state, message: statuses.append((state, message)))
+    assert not gate._evaluate(PR, True)
+    field = f"{section}.{key}" if key else section
+    assert statuses == [("error", f"Missing Codex field {field}")]
+
+
 def test_259_stale_security_with_clean_code(evidence: gate.Row) -> None:
     report = evidence["issues"][0]
     prefix, marker, security = report["body"].partition('"security_review":')

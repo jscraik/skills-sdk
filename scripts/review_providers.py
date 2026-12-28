@@ -18,6 +18,26 @@ def unique(pairs: list[tuple[str, Any]]) -> Row:
     return result
 
 
+class MissingCodexField(ValueError):
+    """An absent review field identified by a fixed schema label."""
+
+
+def error_message(error: Exception) -> str:
+    if isinstance(error, MissingCodexField):
+        return f"Missing Codex field {error}"
+    return "Review evidence unavailable or malformed"
+
+
+def _review_state(record: Row, section: str) -> Row:
+    state = record.get(section)
+    if not isinstance(state, dict):
+        raise MissingCodexField(section)
+    for key in ("commit_sha", "status", "has_any_findings", "has_unresolved_findings"):
+        if key not in state:
+            raise MissingCodexField(f"{section}.{key}")
+    return state
+
+
 def _clean(state: Row, head: str) -> bool:
     return (
         state["commit_sha"] == head
@@ -60,8 +80,8 @@ def codex(body: str, head: str, after: str, number: int, repo: str) -> str:
     code = "Waiting for clean Codex code review"
     if not body.startswith("<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "):
         return code
-    state = _marker(body, "codex-review-state")
-    if not _clean(state["code_review"], head) or not completed(body, "📝 **Code Review**", head, after):
+    state = _review_state(_marker(body, "codex-review-state"), "code_review")
+    if not _clean(state, head) or not completed(body, "📝 **Code Review**", head, after):
         return code
     return _security(body, head, after, number, repo)
 
@@ -71,7 +91,8 @@ def _security(body: str, head: str, after: str, number: int, repo: str) -> str:
     state = _marker(body, "codex-review-state")
     if not _security_matches(security, number, repo, head):
         return "Waiting for current Codex Security metadata"
-    if not _clean(state["security_review"], head) or not completed(body, "🔒 **Security Review**", head, after):
+    review = _review_state(state, "security_review")
+    if not _clean(review, head) or not completed(body, "🔒 **Security Review**", head, after):
         return "Waiting for clean Codex Security review"
     return ""
 
