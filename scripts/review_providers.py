@@ -139,12 +139,48 @@ def _clean_output(check: Row) -> bool:
     )
 
 
-EDITS = """query($id:ID!) {node(id:$id) {... on IssueComment {
-    body isMinimized includesCreatedEdit userContentEdits(first:100) {
-      totalCount pageInfo { hasNextPage }
+EDITS = """query($id:ID!, $cursor:String) {node(id:$id) {... on IssueComment {
+    body isMinimized includesCreatedEdit userContentEdits(first:100,after:$cursor) {
+      totalCount pageInfo { hasNextPage endCursor }
       nodes { id editedAt deletedAt diff editor { ... on Bot { databaseId } } }
     }
 }}}"""
+
+
+def _page(api: Callable[..., Any], report: Row, cursor: str = "") -> Row:
+    args = ["graphql", "-f", f"query={EDITS}", "-f", f"id={report['node_id']}"]
+    if cursor:
+        args.extend(["-f", f"cursor={cursor}"])
+    result = api(*args)
+    if result.get("errors"):
+        raise ValueError("missing CodeRabbit publication history")
+    node: Row = result["data"]["node"]
+    if node["isMinimized"] is not False or node["body"] != report["body"]:
+        raise ValueError("CodeRabbit summary changed")
+    return node
+
+
+def fetch_history(api: Callable[..., Any], report: Row) -> list[Row]:
+    node = _page(api, report)
+    edits = node["userContentEdits"]
+    seen: set[str] = set()
+    while edits["pageInfo"]["hasNextPage"] is True:
+        cursor = edits["pageInfo"]["endCursor"]
+        if not cursor or cursor in seen:
+            raise ValueError("missing or repeated edit cursor")
+        seen.add(cursor)
+        page = _page(api, report, cursor)["userContentEdits"]
+        _append_page(edits, page)
+    return history(node, report)
+
+
+def _append_page(edits: Row, page: Row) -> None:
+    if not page["nodes"] or page["totalCount"] != edits["totalCount"]:
+        raise ValueError("edit history changed during pagination")
+    edits["nodes"].extend(page["nodes"])
+    edits["pageInfo"] = page["pageInfo"]
+    if len(edits["nodes"]) > edits["totalCount"]:
+        raise ValueError("extra edit records")
 
 
 def history(node: Row, report: Row) -> list[Row]:
@@ -165,7 +201,9 @@ def _complete(node: Row, edits: Row, rows: list[Row]) -> None:
 
 
 def _same_source(latest: Row, node: Row, report: Row) -> bool:
-    return latest["diff"] == node["body"] == report["body"] and latest["editedAt"] == report["updated_at"]
+    # GitHub describes diff as a change summary. Only the current body
+    # comes from the comment itself. Edits witness publication of its panel.
+    return node["body"] == report["body"] and latest["editedAt"] == report["updated_at"]
 
 
 def _check_edits(rows: list[Row]) -> None:
@@ -196,37 +234,99 @@ def _introduced(rows: list[Row], panel: str) -> str:
     keys = re.findall(r"^- \*\*Run ID\*\*: `([0-9a-f-]{36})`$", panel, re.MULTILINE)
     if len(keys) != 1:
         return ""
-    index = 0
-    while index + 1 < len(rows) and _panel(rows[index + 1]["diff"]) == panel:
-        index += 1
-    return _first_use(rows, index, keys[0])
+    for row in reversed(rows):
+        if keys[0] in _panel(row["diff"]):
+            return str(row["editedAt"]) if _panel(row["diff"]) == panel else ""
+    return ""
 
 
-def _first_use(rows: list[Row], index: int, key: str) -> str:
-    if any(key in _panel(row["diff"]) for row in rows[index + 1 :]):
-        return ""
-    return str(rows[index]["editedAt"])
-
-
-def publication(rows: list[Row], run: Row, base: str) -> bool:
+def publication(rows: list[Row], run: Row, base: str, body: str) -> bool:
     # The check and review panel have different identifiers. Time the
     # introduction of this run, never a metadata refresh of the comment.
     head = run["head_sha"]
     span = f"Reviewing files that changed from the base of the PR and between {base} and {head}."
-    panel = _panel(rows[0]["diff"])
+    panel = _panel(body)
     return (
         run["started_at"] < _introduced(rows, panel) <= run["completed_at"]
-        and panel.splitlines().count(span) == 1
+        and _range(panel, span, base, head)
         and run["output"]["annotations_count"] == 0
     )
+
+
+def _range(panel: str, span: str, base: str, head: str) -> bool:
+    rows = _rows(panel, "Reviewing files")
+    if len(rows) != 1:
+        return False
+    return _links(rows[0], base, head) == span
+
+
+def _links(line: str, base: str, head: str) -> str:
+    for sha in (base, head):
+        url = f"https://github.com/jscraik/skills-sdk/commit/{sha}"
+        for target in (url, f"<{url}>"):
+            pattern = r"\[(`?)([a-f0-9]{7,40})\1\]\(" + re.escape(target) + r"\)"
+            line = _expand(pattern, line, sha)
+    return line
+
+
+def _expand(pattern: str, line: str, sha: str) -> str:
+    return re.sub(pattern, lambda m: sha if sha.startswith(m[2]) else m[0], line)
+
+
+def clean_inventory(verdict: str, base: str, head: str) -> bool:
+    # Only the explicit no-findings verdict plus inventory is informational.
+    clean, _, inventory = verdict.partition("\n")
+    if clean != "No actionable comments were generated.":
+        return False
+    span = f"Reviewing files that changed from the base of the PR and between {base} and {head}."
+    if not _commit(inventory, head) or not _range(inventory, span, base, head):
+        return False
+    return all(_inventory_line(line) for line in inventory.splitlines())
+
+
+def _inventory_line(line: str) -> bool:
+    pattern = (
+        r"- \*\*Run ID\*\*: `[a-f0-9-]{36}`|\* `[^`]+`|"
+        r"<summary>(?:<strong>)?Files selected for processing: \d+(?:</strong>)?</summary>|</?dd>"
+    )
+    return line.startswith(("- **Commit**: ", "Reviewing files")) or re.fullmatch(pattern, line) is not None
+
+
+def _formal_target(review: Row, run: Row) -> bool:
+    user = review["user"]
+    return (
+        (user.get("login"), user.get("id"), user.get("type")) == ("coderabbitai[bot]", 136622811, "Bot")
+        and review["state"] in ("APPROVED", "COMMENTED")
+        and review["commit_id"] == run["head_sha"]
+        and run["started_at"] < review["submitted_at"] <= run["completed_at"]
+    )
+
+
+def formal(reviews: list[Row], run: Row, base: str, verify: Callable[[Row], str]) -> str:
+    reports = [review for review in reviews if _formal_target(review, run)]
+    if len(reports) != 1:
+        return ""
+    return _formal_body(reports[0], run, base, verify)
+
+
+def _formal_body(report: Row, run: Row, base: str, verify: Callable[[Row], str]) -> str:
+    body = report["body"].replace("\r\n", "\n")
+    if verify(report) != report["submitted_at"] or not body.startswith("<!-- coderabbit-ai-generated:v1 -->"):
+        return ""
+    if "recent_review_" in body:
+        return ""
+    wrapped = f"<!-- recent_review_start -->{body}<!-- recent_review_end -->"
+    rows = [{"editedAt": report["submitted_at"], "diff": wrapped}]
+    return wrapped if publication(rows, run, base, wrapped) else ""
 
 
 def _files(panel: str, label: str) -> set[str]:
     if label not in panel:
         return set()
     before, _, tail = panel.partition(label)
-    count, _, section = tail.partition("</strong></summary>")
-    if not before.endswith((" ", "<strong>")) or label in tail or not count.isdecimal():
+    count, _, section = tail.partition("</summary>")
+    count = count.removesuffix("</strong>")
+    if not before.endswith((" ", "<strong>", "<summary>")) or label in tail or not count.isdecimal():
         raise ValueError("ambiguous CodeRabbit file list")
     return _paths(section, int(count))
 
@@ -252,11 +352,17 @@ def coverage(body: str, files: list[Row], head: str) -> bool:
     panel = body.split(start)[1].split(end)[0]
     selected = _files(panel, "Files selected for processing: ")
     skipped = _files(panel, "Files with no reviewable changes: ")
-    return _checked_panel(files, selected, skipped, f"/commit/{head}>" in panel, body)
+    return _checked_panel(files, selected, skipped, _commit(panel, head), body)
+
+
+def _commit(panel: str, head: str) -> bool:
+    prefix = "- **Commit**: "
+    rows = _rows(panel, prefix)
+    return len(rows) == 1 and _links(rows[0], head, head) == prefix + head
 
 
 def _checked_panel(files: list[Row], selected: set[str], skipped: set[str], bound: bool, body: str) -> bool:
-    if not bound or _conflict(body):
+    if not bound or conflict(body):
         return False
     return _matches_inventory(files, selected, skipped)
 
@@ -272,7 +378,7 @@ def _deletions(files: list[Row]) -> set[str]:
     return {row["filename"] for row in files if row["additions"] == 0 and row["deletions"] > 0}
 
 
-def _conflict(body: str) -> bool:
+def conflict(body: str) -> bool:
     pattern = (
         r"no coderabbit verdict|(?:sdk|full|coderabbit) review[^\n]{0,160}\bpending\b|"
         r"files (?:skipped|ignored|excluded)|review (?:skipped|in progress)|"

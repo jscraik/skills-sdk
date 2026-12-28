@@ -112,6 +112,7 @@ def test_tessl_edited_approval_is_rejected(monkeypatch: pytest.MonkeyPatch) -> N
     node = {"body": "approved", "submittedAt": stamp, "lastEditedAt": stamp}
     review = {"node_id": "example", "user": {"login": "tessl-reviewer[bot]"}, "body": "approved", "submitted_at": stamp}
     monkeypatch.setattr(gate, "_api", lambda *args: {"data": {"node": node}})
+    review["state"] = "APPROVED"
     with pytest.raises(ValueError, match="edited Tessl approval"):
         gate._comment_time(review)
 
@@ -123,9 +124,94 @@ def test_panel_time_survives_metadata_edits(evidence: gate.Row) -> None:
         {"editedAt": "2027-01-01T00:00:00Z", "diff": body + "\nmetadata"},
         {"editedAt": "2026-12-27T01:42:45Z", "diff": body},
     ]
-    assert gate.providers.publication(rows, check, PR.base)
-    check["started_at"] = "2026-12-28T00:00:00Z"
-    check["completed_at"] = "2027-01-01T00:01:00Z"
-    assert not gate.providers.publication(rows, check, PR.base)
+    rows.append({"editedAt": "2025-12-31T23:59:59Z", "diff": "Starting aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"})
+    assert gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
+    rows[0]["diff"] = "metadata only"
+    assert gate.providers.publication(rows, check, PR.base, body)
+    check.update(started_at="2026-12-28T00:00:00Z", completed_at="2027-01-01T00:01:00Z")
+    assert not gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
     rows[0]["diff"] = body.replace("source.py", "extra.py")
-    assert not gate.providers.publication(rows, check, PR.base)
+    assert not gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
+
+
+def test_tessl_body_finding_survives_later_approval(evidence: gate.Row) -> None:
+    old = dict(evidence["approvals"][0], state="COMMENTED", body="Missing check", submitted_at="2026-01-02T00:00:00Z")
+    evidence["pulls"].append(old)
+    assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
+    evidence["commits"][0]["started_at"] = "2026-01-03T00:00:00Z"
+    assert not gate.reason(PR)
+
+
+def _review(evidence: gate.Row) -> gate.Row:
+    summary = evidence["issues"][1]
+    summary["body"], _, panel = summary["body"].partition("<!-- recent_review_start -->")
+    body = "<!-- coderabbit-ai-generated:v1 -->" + panel.split("<!-- recent_review_end -->")[0]
+    return {
+        "user": summary["user"],
+        "state": "APPROVED",
+        "commit_id": HEAD,
+        "submitted_at": summary["updated_at"],
+        "body": body.replace("<strong>", "").replace("</strong>", ""),
+    }
+
+
+def test_formal_inventory_still_requires_current_summary(evidence: gate.Row) -> None:
+    review = _review(evidence)
+    evidence["pulls"].append(review)
+    assert not gate.reason(PR)
+    review["user"] = dict(review["user"], id=1)
+    assert gate.reason(PR)
+    review["user"]["id"] = 136622811
+    evidence["issues"][1]["body"] += "No CodeRabbit verdict exists"
+    assert gate.reason(PR)
+
+
+def test_linked_range_uses_exact_target(evidence: gate.Row) -> None:
+    review = _review(evidence)
+    evidence["pulls"].append(review)
+    prefix = "https://github.com/jscraik/skills-sdk/commit/"
+    review["body"] = review["body"].replace("](<", "](").replace(">)", ")")
+    links = [f"[`{sha[:7]}`]({prefix}{sha})" for sha in (PR.base, HEAD)]
+    review["body"] = review["body"].replace(f"{PR.base} and {HEAD}", " and ".join(links))
+    assert not gate.reason(PR)
+    review["body"] = review["body"].replace(prefix + PR.base, prefix + PR.base[:-1] + "c")
+    assert gate.reason(PR)
+
+
+def _edit(index: int) -> gate.Row:
+    return {
+        "diff": f"change {index}",
+        "editedAt": f"2026-01-02T00:{index // 60:02d}:{index % 60:02d}Z",
+        "editor": {"databaseId": 136622811},
+        "deletedAt": None,
+        "id": str(index),
+    }
+
+
+def _page(rows: list[gate.Row], more: bool) -> gate.Row:
+    page = {"hasNextPage": more, "endCursor": "cursor"}
+    edits = {"totalCount": 101, "nodes": rows, "pageInfo": page}
+    node = {"body": "current", "isMinimized": False, "includesCreatedEdit": True, "userContentEdits": edits}
+    return {"data": {"node": node}}
+
+
+def test_full_paginated_history_uses_comment_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [_edit(i) for i in range(100, -1, -1)]
+    report = {"body": "current", "node_id": "example", "updated_at": rows[0]["editedAt"]}
+    pages = iter([_page(rows[:100], True), _page(rows[100:], False)])
+    monkeypatch.setattr(gate, "_api", lambda *args: next(pages))
+    assert gate._history(report) == rows
+    rows[-1]["deletedAt"] = rows[-1]["editedAt"]
+    pages = iter([_page(rows[:100], True), _page(rows[100:], False)])
+    with pytest.raises(ValueError, match="untrusted"):
+        gate._history(report)
+
+
+def test_clean_commented_inventory_does_not_invalidate_own_run(evidence: gate.Row) -> None:
+    review = _review(evidence)
+    review["state"] = "COMMENTED"
+    review["body"] = review["body"].replace("-->\n", "-->\nNo actionable comments were generated.\n")
+    evidence["pulls"].append(review)
+    assert not gate.reason(PR)
+    review["body"] += "\nUnresolved correctness finding"
+    assert gate.reason(PR)

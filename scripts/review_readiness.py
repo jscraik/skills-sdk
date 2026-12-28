@@ -231,17 +231,19 @@ def _summaries(pr: Candidate, comments: list[Row], run: Row, after: str) -> str:
 
 
 def _history(report: Row) -> list[Row]:
-    result = _api("graphql", "-f", f"query={providers.EDITS}", "-f", f"id={report['node_id']}")
-    if result.get("errors"):
-        raise ValueError("missing CodeRabbit publication history")
-    return providers.history(result["data"]["node"], report)
+    return providers.fetch_history(_api, report)
 
 
 def _coverage(pr: Candidate, report: Row, run: Row) -> str:
-    if not providers.publication(_history(report), run, pr.base):
-        return "CodeRabbit report does not match the current check"
+    body = report["body"].replace("\r\n", "\n")
+    if "<!-- recent_review_start -->" in body:
+        if not providers.publication(_history(report), run, pr.base, body):
+            return "CodeRabbit report does not match the current check"
+    elif not providers.conflict(body):
+        reviews = list(_pages(f"pulls/{pr.number}/reviews?per_page=100"))
+        body = providers.formal(reviews, run, pr.base, _comment_time)
     files = list(_pages(f"pulls/{pr.number}/files?per_page=100"))
-    if not providers.coverage(report["body"].replace("\r\n", "\n"), files, pr.head):
+    if not providers.coverage(body, files, pr.head):
         return "CodeRabbit coverage incomplete or contradictory"
     return ""
 
@@ -278,7 +280,7 @@ def _valid_check(run: Row, pr: Candidate, after: str) -> bool:
 
 
 def _provider_comment(review: Row, pr: Candidate, login: str) -> bool:
-    if login not in (CODEX, RABBIT) or review["commit_id"] != pr.head:
+    if login not in (CODEX, RABBIT, providers.TESSL) or review["commit_id"] != pr.head:
         return False
     return review["state"] == "COMMENTED" and not _clean_comment(review, pr)
 
@@ -290,6 +292,8 @@ def _clean_comment(review: Row, pr: Candidate) -> bool:
         return False
     if review["user"]["login"] == RABBIT:
         body = _rabbit_verdict(body)
+        if providers.clean_inventory(body, pr.base, pr.head):
+            return True
     return body.strip() in ("", f"No findings for {pr.head}.", "No actionable comments were generated.")
 
 
@@ -324,7 +328,8 @@ def _comment_time(review: Row) -> str:
 
 
 def _verified_time(review: Row, node: Row) -> str:
-    if (review.get("user") or {}).get("login") == providers.TESSL and node["lastEditedAt"] is not None:
+    login = (review.get("user") or {}).get("login")
+    if login == providers.TESSL and node["lastEditedAt"] is not None and review.get("state") == "APPROVED":
         raise ValueError("edited Tessl approval")
     return _changed(node, "submittedAt")
 
