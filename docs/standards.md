@@ -9,7 +9,7 @@ for the contributor steps.
 | When | Required evidence |
 | --- | --- |
 | Before committing or opening a PR | Focused proof for the change, applicable schema and compatibility checks, codestyle, and diff hygiene. Record the command outcomes. |
-| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, [both independent reviews](#verify-both-independent-reviews), zero unresolved findings, and an update readiness receipt. |
+| Before merging a PR | Passing hosted validation for the exact candidate or verified merge result, current CircleCI OSV audit evidence, [required reviews](#verify-required-reviews), zero unresolved findings, and an update readiness receipt. |
 | After a change lands on `main` | Full CI validation. |
 
 The OSV job verifies the lockfile audit stored by `prepare` against the PR
@@ -96,7 +96,8 @@ subject to its create receipt and explicit remote/CI authority. An unsatisfied
 publication gate still blocks that action; this document does not waive it.
 
 Before merge, require every applicable hosted phase to pass for the current
-candidate or verified base/head merge result, current Codex and CodeRabbit reviews,
+candidate or verified base/head merge result, current Codex code and security reviews,
+CodeRabbit coverage, Tessl approval,
 zero unresolved findings and the normal readiness receipt. The CI scope rules
 below still determine full versus ordinary-prose validation. Local proof does
 not replace hosted proof, and opening a PR is not stage or product acceptance.
@@ -108,17 +109,21 @@ local aggregate merely to publish a PR. Preserve failed and interrupted runs;
 focused passes cannot relabel them successful. Required full hosted gates are
 not removed to reduce latency, and no numeric speed improvement is assumed.
 
-## Verify both independent reviews
+## Verify required reviews
 
 Require Codex code and security reviews, CodeRabbit coverage and a Tessl
 approval for the current head. All three providers must pass before merge.
 This is an explicit exception to the advisory CodeRabbit baseline.
-The Skills SDK maintainer required both reviewers for
+The Skills SDK maintainer required Codex and CodeRabbit for
 [PR #244](https://github.com/jscraik/skills-sdk/pull/244) after
 [PR #234](https://github.com/jscraik/skills-sdk/pull/234) merged with
 both reviews outstanding. The evaluator checks the bot account and app
 IDs for `chatgpt-codex-connector[bot]` and `coderabbitai[bot]` in
 [`review_readiness.py`](../scripts/review_readiness.py).
+[`review_providers.py`](../scripts/review_providers.py) checks the Tessl
+reviewer (`tessl-reviewer[bot]`) and the app ID `4850038`. The
+[review workflow](../.github/workflows/review-readiness.yml) also checks
+that app ID on check events.
 Cubic is advisory. A quota notice supplies no review credit.
 
 For PRs targeting `main`, run
@@ -171,7 +176,9 @@ again. Stop if the command fails or the status names another PR or base.
 * CodeRabbit must cover this head and complete the associated review check
   successfully. A skipped review or a green check alone is insufficient.
   Read the coverage record from the authenticated CodeRabbit PR summary
-  comment. The selected paths must match GitHub's changed files. Only
+  comment. Verify when its review panel first appeared using the full edit
+  history. If the panel is absent, require one authenticated formal review
+  from the same run with the full inventory. The selected paths must match GitHub's changed files. Only
   changes consisting entirely of deletions can lack reviewable lines.
   Missing file lists or conflicting pending verdicts block the decision.
 * An unresolved thread, requested changes, ambiguous evidence or a provider
@@ -198,39 +205,39 @@ again. Stop if the command fails or the status names another PR or base.
   and issue fresh receipts. The workflow rechecks the PR and discussions
   before granting success. A base change during the check also blocks it.
 
-### Activate and verify enforcement
+### Verify hosted enforcement
 
-This source change alone does not enable a branch rule. A trusted workflow
-must be on the default branch before it can process PR events. Verify its
-publisher from a live run. A GitHub Actions source identifies the integration,
-not an individual workflow. If other workflows can issue the same status,
-use a dedicated trusted App before activation.
+On 27 December 2026 the maintainer authorised the update to the active
+[main ruleset](https://github.com/jscraik/skills-sdk/rules/21647755).
+It requires `review-readiness` from GitHub Actions (integration 15368)
+and five checks from CircleCI (integration 302869). These are
+`ci/circleci: prepare`, `ci/circleci: validate`, `ci/circleci: tests`,
+`ci/circleci: installed` and `ci/circleci: osv-audit`. The rule requires
+an up-to-date branch and has no bypass actors. Check the current settings
+with `gh api repos/jscraik/skills-sdk/rulesets/21647755`.
 
-1. After trusted deployment, pilot on a disposable PR into `main` with
-   a separate test rule in evaluation mode. Inspect rule insights for
-   expected failures. Evaluation mode cannot demonstrate a merge block.
-   If evaluation mode is unavailable, pause the pilot until a protected
-   test environment is available. Keep CircleCI and thread resolution.
-   Configure the evaluation rule as a required status
-   rule for `review-readiness` bound to the verified publisher, with no
-   bypass actors. Require an up-to-date candidate for base changes.
-2. Use an isolated PR with passing CI. Record the head, rules, status source,
-   review evidence and rule insights for each observation.
-   Test a change request when the review signal does not arrive. If stale
-   success still permits a merge, require a trusted event source or a
-   native merge rule that blocks the change request before activation.
-   Inspect the simulated results while both reviews are missing, while only
-   one has completed and after both pass. An unavailable check must block.
-3. Push a new commit. Verify that the old result cannot clear the new head.
-   Repeat with an unresolved finding. Resolve it and collect both fresh
-   reviews. Never merge the probe into the protected default branch.
-4. With separate authorisation, enforce the rule after the pilot. Read back
-   the rule and repeat steps 2 and 3 on a disposable PR. Verify in the
-   browser and API that GitHub blocks merging until all reviews pass.
-   A local test or draft status alone cannot establish enforcement.
-5. If the publisher fails, pause merges and repair it. If rollback is
-   authorised, remove only the added rule and retain existing protections.
-   Record the resulting gap before reopening merges.
+The rule was enabled against the existing publisher before the disposable
+pilot. The expanded evaluator runs only after deployment to the protected
+default branch. The Actions integration identifies the app but cannot
+distinguish workflows. If another workflow can issue the same status,
+pause merges and require a dedicated trusted app. Keep the local checks
+until the hosted pilot passes.
+
+1. Use one disposable PR into `main`. Keep CircleCI and thread resolution
+   enabled. Record the head, base, status source, rule insights and review
+   evidence at each step. Never merge the probe.
+2. With passing CI, verify in the browser and API that GitHub blocks a
+   ready PR while required reviews are absent or incomplete. Check that
+   all three providers can clear it. A draft or a local test cannot prove
+   enforcement.
+3. Push another commit and verify that earlier success cannot clear the
+   new head. Check an unresolved finding and a change request with a
+   delayed review signal. Resolve the finding after verification and
+   obtain fresh reviews. Close the probe without merging.
+4. If stale success permits merging, pause merges and require a trusted
+   event source or a native rule that blocks the change request. Record
+   any untested transitions. If rollback is authorised, retain the other
+   protections and record the gap before resuming merges.
 
 ## Validation scope and phases
 

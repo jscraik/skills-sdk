@@ -291,7 +291,7 @@ def _clean_comment(review: Row, pr: Candidate) -> bool:
     if not isinstance(body, str):
         return False
     if review["user"]["login"] == RABBIT:
-        body = _rabbit_verdict(body)
+        body = _rabbit_verdict(body.replace("\r\n", "\n"))
         if providers.clean_inventory(body, pr.base, pr.head):
             return True
     return body.strip() in ("", f"No findings for {pr.head}.", "No actionable comments were generated.")

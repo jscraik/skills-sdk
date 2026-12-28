@@ -207,15 +207,17 @@ def test_full_paginated_history_uses_comment_body(monkeypatch: pytest.MonkeyPatc
         gate._history(report)
 
 
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
 @pytest.mark.parametrize("gap", ["", "\n", "  \n\t\n", "\r\n"])
-def test_clean_commented_inventory_does_not_invalidate_own_run(evidence: gate.Row, gap: str) -> None:
+def test_clean_commented_inventory(evidence: gate.Row, gap: str, ending: str) -> None:
     review = _review(evidence)
     review["state"] = "COMMENTED"
     review["body"] = review["body"].replace("-->\n", "-->\nNo actionable comments were generated.\n")
     review["body"] = review["body"].replace("generated.\n", "generated.\n" + gap)
+    review["body"] = review["body"].replace("\r\n", "\n").replace("\n", ending)
     evidence["pulls"].append(review)
     assert not gate.reason(PR)
-    review["body"] += "\nUnresolved correctness finding"
+    review["body"] += ending + "Unresolved correctness finding"
     assert gate.reason(PR)
 
 
