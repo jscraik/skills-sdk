@@ -117,21 +117,31 @@ def test_tessl_edited_approval_is_rejected(monkeypatch: pytest.MonkeyPatch) -> N
         gate._comment_time(review)
 
 
-def test_panel_time_survives_metadata_edits(evidence: gate.Row) -> None:
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+def test_panel_time_survives_metadata_edits(evidence: gate.Row, ending: str) -> None:
     body = evidence["issues"][1]["body"]
+    raw = body.replace("\n", ending)
     check = evidence["commits"][0]
     rows = [
-        {"editedAt": "2027-01-01T00:00:00Z", "diff": body + "\nmetadata"},
-        {"editedAt": "2026-12-27T01:42:45Z", "diff": body},
+        {"editedAt": "2027-01-01T00:00:00Z", "diff": raw + ending + "metadata"},
+        {"editedAt": "2026-12-27T01:42:45Z", "diff": raw},
     ]
     rows.append({"editedAt": "2025-12-31T23:59:59Z", "diff": "Starting aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"})
-    assert gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
+    assert gate.providers.publication(rows, check, PR.base, body)
     rows[0]["diff"] = "metadata only"
     assert gate.providers.publication(rows, check, PR.base, body)
-    check.update(started_at="2026-12-28T00:00:00Z", completed_at="2027-01-01T00:01:00Z")
-    assert not gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
-    rows[0]["diff"] = body.replace("source.py", "extra.py")
-    assert not gate.providers.publication(rows, check, PR.base, rows[0]["diff"])
+    late = dict(check, started_at="2026-12-28T00:00:00Z", completed_at="2027-01-01T00:01:00Z")
+    assert not gate.providers.publication(rows, late, PR.base, body)
+
+
+def test_changed_inventory_cannot_reuse_run(evidence: gate.Row) -> None:
+    body = evidence["issues"][1]["body"]
+    check = evidence["commits"][0]
+    rows = [{"editedAt": "2026-12-27T01:42:45Z", "diff": body}]
+    assert gate.providers.publication(rows, check, PR.base, body)
+    changed = body.replace("source.py", "extra.py")
+    rows.insert(0, {"editedAt": "2026-12-27T01:42:46Z", "diff": changed})
+    assert not gate.providers.publication(rows, check, PR.base, changed)
 
 
 @pytest.mark.parametrize("change", ["inventory", "run", "empty"])

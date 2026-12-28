@@ -227,6 +227,7 @@ def _verify_editor(row: Row) -> None:
 
 
 def _panel(body: str) -> str:
+    body = body.replace("\r\n", "\n")
     return body.partition("<!-- recent_review_start -->")[2].partition("<!-- recent_review_end -->")[0]
 
 
@@ -255,7 +256,7 @@ def _panel_changed(diff: str, panel: str) -> bool:
     start, end = "<!-- recent_review_start -->", "<!-- recent_review_end -->"
     if start not in diff and end not in diff:
         return False
-    return (diff.count(start), diff.count(end)) != (1, 1) or start + panel + end not in diff
+    return (diff.count(start), diff.count(end)) != (1, 1) or _panel(diff) != panel
 
 
 def publication(rows: list[Row], run: Row, base: str, body: str) -> bool:

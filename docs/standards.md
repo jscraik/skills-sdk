@@ -109,6 +109,8 @@ local aggregate merely to publish a PR. Preserve failed and interrupted runs;
 focused passes cannot relabel them successful. Required full hosted gates are
 not removed to reduce latency, and no numeric speed improvement is assumed.
 
+<a id="verify-both-independent-reviews"></a>
+
 ## Verify required reviews
 
 Require Codex code and security reviews, CodeRabbit coverage and a Tessl
@@ -205,6 +207,8 @@ again. Stop if the command fails or the status names another PR or base.
   and issue fresh receipts. The workflow rechecks the PR and discussions
   before granting success. A base change during the check also blocks it.
 
+<a id="activate-and-verify-enforcement"></a>
+
 ### Verify hosted enforcement
 
 On 27 December 2026 the maintainer authorised the update to the active
@@ -234,10 +238,12 @@ until the hosted pilot passes.
    new head. Check an unresolved finding and a change request with a
    delayed review signal. Resolve the finding after verification and
    obtain fresh reviews. Close the probe without merging.
-4. If stale success permits merging, pause merges and require a trusted
-   event source or a native rule that blocks the change request. Record
-   any untested transitions. If rollback is authorised, retain the other
-   protections and record the gap before resuming merges.
+4. If the publisher fails or cannot post a current result, pause merges
+   and repair it before clearance. If stale success permits merging,
+   require a trusted event source or a native rule that blocks the change
+   request. Record any untested transitions.
+5. If rollback is authorised, remove only the added review requirement.
+   Retain the other protections and record the gap before resuming merges.
 
 ## Validation scope and phases
 
