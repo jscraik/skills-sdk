@@ -1,4 +1,4 @@
-"""Check both hosted reviewers for one Skills SDK candidate. Local runs only inspect."""
+"""Check required hosted reviews for one Skills SDK candidate. Local runs only inspect."""
 
 import argparse
 import json
@@ -9,9 +9,14 @@ import sys
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from pathlib import Path
 from time import monotonic
 from typing import Any
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import review_providers as providers
 
 Row = dict[str, Any]
 REPO = "jscraik/skills-sdk"
@@ -167,37 +172,11 @@ def _trusted(comment: Row, name: str, identity: int, app: int) -> bool:
     )
 
 
-def _codex(body: str, head: str) -> bool:
-    prefix = "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "
-    if not body.startswith(prefix) or body.count("codex-review-state:") != 1:
-        return False
-    line = body.removeprefix(prefix).splitlines()[0]
-    if not line.endswith(" -->"):
-        return False
-    return _clean(json.loads(line[:-4], object_pairs_hook=_unique)["code_review"], head)
-
-
-def _unique(pairs: list[tuple[str, Any]]) -> Row:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("ambiguous review state")
-    return result
-
-
-def _clean(state: Row, head: str) -> bool:
-    return (
-        state["commit_sha"] == head
-        and state["status"] == "completed"
-        and state["has_any_findings"] is False
-        and state["has_unresolved_findings"] is False
-    )
-
-
 def _rabbit(body: str, head: str) -> bool:
     records = COVERAGE.findall(body)
     if len(records) != 1 or not body.startswith("<!-- coderabbit-ai-generated:v1 -->"):
         return False
-    coverage = json.loads(records[0], object_pairs_hook=_unique)
+    coverage = json.loads(records[0], object_pairs_hook=providers.unique)
     return coverage == {"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head}
 
 
@@ -229,45 +208,41 @@ def _fresh(timestamp: str, after: str) -> bool:
     return bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", timestamp)) and timestamp > after
 
 
-def _completion_row(body: str) -> str:
-    rows = [line for line in body.splitlines() if line.startswith("| 📝 **Code Review** |")]
-    return rows[0] if len(rows) == 1 else ""
-
-
 def _completed_after(body: str, head: str, after: str) -> bool:
-    match = re.fullmatch(
-        r'\| 📝 \*\*Code Review\*\* \| ✅ \*\*Completed\*\* <relative-time datetime="'
-        r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z)">\1</relative-time> \| `([a-f0-9]{7,40})` \| [^|]+ \|',
-        _completion_row(body),
-    )
-    if not match or not head.startswith(match[2]):
-        return False
-    completed = datetime.fromisoformat(match[1])
-    # A finding reported to the second can occur anywhere within that second.
-    return completed >= datetime.fromisoformat(after) + timedelta(seconds=1)
-
-
-def _codex_passed(pr: Candidate, comments: list[Row], after: str) -> bool:
-    source = (CODEX, 199175422, 1144995)
-    reports = _reports(comments, source, "codex-review-state:")
-    if len(reports) != 1:
-        return False
-    body = reports[0]["body"].replace("\r\n", "\n")
-    if after and not _completed_after(body, pr.head, after):
-        return False
-    return _codex(body, pr.head)
+    return providers.completed(body, "📝 **Code Review**", head, after)
 
 
 class Pending(str):
     """A transient blocker. Other nonempty reasons fail closed."""
 
 
-def _summaries(pr: Candidate, comments: list[Row], after: str = "") -> str:
-    rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
-    if not _codex_passed(pr, comments, after):
+def _summaries(pr: Candidate, comments: list[Row], run: Row, after: str) -> str:
+    source = (CODEX, 199175422, 1144995)
+    reports = _reports(comments, source, "codex-review-state:")
+    if len(reports) != 1:
         return Pending("Waiting for clean Codex code review")
+    reason = providers.codex(reports[0]["body"].replace("\r\n", "\n"), pr.head, after, pr.number, REPO)
+    if reason:
+        return Pending(reason)
+    rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
     if len(rabbit) != 1 or not _rabbit(rabbit[0]["body"].replace("\r\n", "\n"), pr.head):
         return Pending("Waiting for CodeRabbit coverage")
+    return _coverage(pr, rabbit[0], run)
+
+
+def _history(report: Row) -> list[Row]:
+    result = _api("graphql", "-f", f"query={providers.EDITS}", "-f", f"id={report['node_id']}")
+    if result.get("errors"):
+        raise ValueError("missing CodeRabbit publication history")
+    return providers.history(result["data"]["node"], report)
+
+
+def _coverage(pr: Candidate, report: Row, run: Row) -> str:
+    if not providers.publication(_history(report), run, pr.base):
+        return "CodeRabbit report does not match the current check"
+    files = list(_pages(f"pulls/{pr.number}/files?per_page=100"))
+    if not providers.coverage(report["body"].replace("\r\n", "\n"), files, pr.head):
+        return "CodeRabbit coverage incomplete or contradictory"
     return ""
 
 
@@ -288,13 +263,12 @@ def _finished(run: Row, pr: Candidate) -> bool:
     )
 
 
-def _check_run(pr: Candidate, after: str = "") -> bool:
+def _check_run(pr: Candidate, after: str) -> Row | None:
     path = f"commits/{pr.head}/check-runs?check_name=CodeRabbit&app_id=347564&filter=latest&per_page=100"
     runs = list(_pages(path, "check_runs"))
-    if len(runs) != 1:
-        return False
-    run = runs[0]
-    return _valid_check(run, pr, after)
+    if len(runs) != 1 or not _valid_check(runs[0], pr, after):
+        return None
+    return runs[0]
 
 
 def _valid_check(run: Row, pr: Candidate, after: str) -> bool:
@@ -346,6 +320,12 @@ def _comment_time(review: Row) -> str:
     node = result["data"]["node"]
     if result.get("errors") or node["body"] != review["body"] or node["submittedAt"] != review["submitted_at"]:
         raise ValueError("review changed during evaluation")
+    return _verified_time(review, node)
+
+
+def _verified_time(review: Row, node: Row) -> str:
+    if (review.get("user") or {}).get("login") == providers.TESSL and node["lastEditedAt"] is not None:
+        raise ValueError("edited Tessl approval")
     return _changed(node, "submittedAt")
 
 
@@ -383,7 +363,7 @@ def _outstanding(pr: Candidate, findings: list[str]) -> bool:
 
 
 def reason(pr: Candidate) -> str:
-    if pr.draft or pr.author in (CODEX, RABBIT):
+    if pr.draft or pr.author in (CODEX, RABBIT, providers.TESSL):
         return Pending("Draft or reviewer is the author")
     findings: list[str] = []
     if _outstanding(pr, findings):
@@ -394,9 +374,24 @@ def reason(pr: Candidate) -> str:
 
 
 def _evidence(pr: Candidate, after: str) -> str:
-    if not _check_run(pr, after):
+    run = _check_run(pr, after)
+    if not run:
         return Pending("CodeRabbit check missing or incomplete")
-    return _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")), after)
+    reason = _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")), run, after)
+    if reason:
+        return reason
+    return _tessl(pr, after)
+
+
+def _tessl(pr: Candidate, after: str) -> str:
+    reviews = list(_pages(f"pulls/{pr.number}/reviews?per_page=100"))
+    path = f"commits/{pr.head}/check-runs?app_id=4850038&check_name=Tessl%20Reviewer&filter=latest&per_page=100"
+    checks = list(_pages(path, "check_runs"))
+    if len(checks) != 1 or not providers.approved(checks[0], pr.head, pr.number):
+        return Pending("Waiting for successful Tessl check")
+    if not providers.tessl(reviews, pr.head, after, checks[0], _comment_time):
+        return Pending("Waiting for current Tessl approval")
+    return ""
 
 
 def _same_status(pr: Candidate, state: str, description: str) -> bool:
@@ -444,7 +439,7 @@ def _decision(pr: Candidate) -> tuple[str, str]:
         return "failure", "Candidate changed during evaluation"
     if message:
         return _blocked_state(message), message
-    return "success", "Both reviews passed"
+    return "success", "Required reviews passed"
 
 
 def _evaluate(pr: Candidate, publish: bool) -> bool:
