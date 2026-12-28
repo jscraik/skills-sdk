@@ -2,6 +2,7 @@ name: Review changed
 run-name: >-
   ${{ (github.event.review.state == 'changes_requested' ||
        github.event.action == 'dismissed' ||
+       github.actor == 'tessl-reviewer[bot]' ||
        github.actor == 'jscraik' ||
        github.actor == 'chatgpt-codex-connector[bot]' ||
        github.actor == 'coderabbitai[bot]' ||

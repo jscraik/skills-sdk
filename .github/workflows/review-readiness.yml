@@ -23,12 +23,11 @@ jobs:
     if: >-
       github.repository == 'jscraik/skills-sdk' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base) &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.display_title == 'Refresh review evidence') &&
       (github.event_name != 'issue_comment' ||
         (github.event.issue.pull_request &&
          (github.event.comment.user.id == 199175422 || github.event.comment.user.id == 136622811))) &&
-      (github.event_name != 'check_run' || github.event.check_run.app.id == 347564)
+      (github.event_name != 'check_run' || github.event.check_run.app.id == 347564 || github.event.check_run.app.id == 4850038)
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -84,7 +83,9 @@ jobs:
         with:
           ref: refs/heads/main
           persist-credentials: false
-          sparse-checkout: scripts/review_readiness.py
+          sparse-checkout: |
+            /scripts/review_readiness.py
+            /scripts/review_providers.py
           sparse-checkout-cone-mode: false
       - name: Publish the review decision on the current PR head
         env:

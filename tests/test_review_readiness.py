@@ -1,54 +1,18 @@
 """Independent cases for the Skills SDK hosted review policy, without network access."""
 
-import json
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import yaml
+from review_fixtures import _codex, _completed, _inventory, _rabbit, _tessl
 
 from scripts import review_readiness as gate
 
 HEAD = "a" * 40
 BASE = "b" * 40
 PR = gate.Candidate(234, HEAD, BASE, False, "writer")
-
-
-def _comment(login: str, identity: int, app: int, body: str) -> gate.Row:
-    return {
-        "body": body,
-        "user": {"id": identity, "type": "Bot", "login": login},
-        "performed_via_github_app": {"id": app},
-    }
-
-
-def _codex(head: str = HEAD, findings: bool = False) -> gate.Row:
-    state = {
-        "commit_sha": head,
-        "status": "completed",
-        "has_any_findings": findings,
-        "has_unresolved_findings": findings,
-    }
-    data = json.dumps({"code_review": state})
-    body = f"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {data} -->"
-    return _comment(gate.CODEX, 199175422, 1144995, body)
-
-
-def _completed(time: str) -> gate.Row:
-    report = _codex()
-    report["updated_at"] = "2026-02-01T00:00:00Z"
-    report["body"] += (
-        f'\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="{time}">'
-        f"{time}</relative-time> | `{HEAD[:7]}` | New commits |"
-    )
-    return report
-
-
-def _rabbit(head: str = HEAD) -> gate.Row:
-    data = json.dumps({"kind": "reviewed", "sourceCommitId": head, "coveredCommitId": head})
-    body = f"<!-- coderabbit-ai-generated:v1 -->\n<!-- final_review_risk_coverage:{data} -->"
-    return _comment(gate.RABBIT, 136622811, 347564, body)
 
 
 def _check() -> gate.Row:
@@ -60,7 +24,9 @@ def _check() -> gate.Row:
         "conclusion": "success",
         "name": "CodeRabbit",
         "pull_requests": [{"number": 234}],
-        "output": {"summary": summary},
+        "started_at": "2026-01-01T00:00:00Z",
+        "completed_at": "2026-12-27T01:42:49Z",
+        "output": {"summary": summary, "annotations_count": 0},
     }
 
 
@@ -77,10 +43,16 @@ def _threads() -> gate.Row:
 
 @pytest.fixture
 def evidence(monkeypatch: pytest.MonkeyPatch) -> gate.Row:
-    data = {"issues": [_codex(), _rabbit()], "commits": [_check()], "pulls": []}
-    monkeypatch.setattr(gate, "_pages", lambda path, field="": iter(data[path.split("/")[0]]))
+    output: gate.Row = {"title": "Tessl Reviewer approved", "annotations_count": 0, "text": None}
+    output["summary"] = "Review 123 is available on this pull request."
+    check = dict(_check(), app={"id": 4850038}, name="Tessl Reviewer", output=output)
+    check["external_id"] = "tessl-code-review-run:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    data: gate.Row = {"issues": [_codex(), _rabbit()], "commits": [_check()], "pulls": []}
+    data.update(approvals=[_tessl()], tessl_checks=[check], files=[{"filename": "source.py", "additions": 1}])
+    monkeypatch.setattr(gate, "_pages", lambda path, field="": iter(_inventory(data, path)))
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: _threads())
     monkeypatch.setattr(gate, "_current", lambda pr: True)
+    monkeypatch.setattr(gate, "_history", lambda row: [{"editedAt": row["updated_at"], "diff": row["body"]}])
     monkeypatch.setattr(gate, "_editor_matches", lambda comment, identity: True)
     monkeypatch.setattr(gate, "_comment_time", lambda review: review["submitted_at"])
     return data
@@ -146,7 +118,7 @@ def _assert_refresh_routes(run_name: str, condition: str, events: list[str]) -> 
     assert "|| 'Ordinary review activity'" in run_name
     assert "display_title == 'Refresh review evidence'" in condition
     assert {"edited", "converted_to_draft", "ready_for_review"} <= set(events)
-    assert "github.event.action != 'edited' || github.event.changes.base" in condition
+    assert "github.event.action != 'edited'" not in condition
 
 
 @pytest.mark.parametrize(

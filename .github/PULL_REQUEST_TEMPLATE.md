@@ -53,11 +53,14 @@ environment, link the evidence, and label any inference. -->
 
 - Create readiness:
 - Update readiness:
+  - Tessl approval:
 - Guarded body refresh:
 <!-- Report verdicts for the current PR commit. A requested review stays
 pending until it completes. -->
 - CodeRabbit:
 - Codex:
+  - Code review:
+  - Security review:
 - Unresolved findings:
 
 - [ ] The branch is dedicated to this change and is not `main`.

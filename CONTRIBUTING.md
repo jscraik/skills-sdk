@@ -104,8 +104,9 @@ and other policy or configuration changes require full hosted validation.
 
 ### Before merge
 
-Both Codex and CodeRabbit must pass on the current head before merge.
-Follow the [independent review rules](docs/standards.md#verify-both-independent-reviews).
+Require CodeRabbit coverage, Codex code and security reviews and Tessl
+approval on the current head before merge.
+Follow the [independent review rules](docs/standards.md#verify-required-reviews).
 Require passing hosted validation on the exact candidate or verified merge
 result, zero unresolved findings, and a passing update readiness receipt. The
 [scope classifier](docs/standards.md#ordinary-prose-validation) decides
