@@ -146,6 +146,7 @@ def test_panel_time_survives_metadata_edits(evidence: gate.Row, ending: str) -> 
         {"editedAt": "2026-12-27T01:42:45Z", "diff": raw},
     ]
     rows.append({"editedAt": "2025-12-31T23:59:59Z", "diff": "Starting aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"})
+    rows = [{**_edit(i), **row} for i, row in enumerate(rows)]
     assert gate.providers.publication(rows, check, PR.base, body)
     rows[0]["diff"] = "metadata only"
     assert gate.providers.publication(rows, check, PR.base, body)
@@ -156,10 +157,10 @@ def test_panel_time_survives_metadata_edits(evidence: gate.Row, ending: str) -> 
 def test_changed_inventory_cannot_reuse_run(evidence: gate.Row) -> None:
     body = evidence["issues"][1]["body"]
     check = evidence["commits"][0]
-    rows = [{"editedAt": "2026-12-27T01:42:45Z", "diff": body}]
+    rows = [{**_edit(1), "editedAt": "2026-12-27T01:42:45Z", "diff": body}]
     assert gate.providers.publication(rows, check, PR.base, body)
     changed = body.replace("source.py", "extra.py")
-    rows.insert(0, {"editedAt": "2026-12-27T01:42:46Z", "diff": changed})
+    rows.insert(0, {**_edit(2), "editedAt": "2026-12-27T01:42:46Z", "diff": changed})
     assert not gate.providers.publication(rows, check, PR.base, changed)
 
 
@@ -176,6 +177,8 @@ def test_restored_panel_cannot_reuse_publication(evidence: gate.Row, change: str
         {"editedAt": "2027-01-01T00:00:00Z", "diff": middle[change]},
         {"editedAt": "2026-12-27T01:42:45Z", "diff": body},
     ]
+    for row in rows:
+        row["editor"] = {"databaseId": 136622811}
     assert not gate.providers.publication(rows, evidence["commits"][0], PR.base, body)
 
 
@@ -238,6 +241,59 @@ def _page(rows: list[gate.Row], more: bool) -> gate.Row:
     edits = {"totalCount": 101, "nodes": rows, "pageInfo": page}
     node = {"body": "current", "isMinimized": False, "includesCreatedEdit": True, "userContentEdits": edits}
     return {"data": {"node": node}}
+
+
+def _checkbox_history(evidence: gate.Row) -> list[gate.Row]:
+    rows = [_edit(i) for i in (4, 3, 2, 1)]
+    rows[0].update(diff=evidence["issues"][1]["body"], editedAt="2026-12-27T01:42:45Z")
+    label = "Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts"
+    before = (
+        "<!-- coderabbit-ai-generated:v1 -->\n\n"
+        '- [ ] <!-- {"checkboxId":"01234567-89ab-cdef-1234-56789abcdef0"} --> '
+        f'<strong title="{label}">Autofix</strong> · {label}\n'
+    )
+    rows[3]["diff"] = before
+    rows[2].update(editor={"userId": 42}, diff=before.replace("[ ]", "[x]").replace("\n", "\r\n"))
+    return rows
+
+
+def test_autofix_checkbox_before_run(evidence: gate.Row) -> None:
+    rows = _checkbox_history(evidence)
+    run = dict(evidence["commits"][0], started_at="2026-12-27T01:42:00Z")
+    gate.providers._check_edits(rows)
+    assert gate.providers.publication(rows, run, PR.base, rows[0]["diff"])
+    assert not gate.providers.publication(rows, {**run, "started_at": rows[2]["editedAt"]}, PR.base, rows[0]["diff"])
+    assert not gate.providers.publication(rows, evidence["commits"][0], PR.base, rows[0]["diff"])
+
+
+@pytest.mark.parametrize("case", ["extra", "missing", "unknown", "tie", "deleted", "null"])
+def test_reject_ambiguous_checkbox(evidence: gate.Row, case: str) -> None:
+    rows = _checkbox_history(evidence)
+    mutations = {
+        "extra": lambda: rows[2].update(diff=rows[2]["diff"] + "No findings"),
+        "missing": lambda: rows.pop(),
+        "unknown": lambda: rows[2].update(editor={}),
+        "tie": lambda: rows[1].update(editedAt=rows[2]["editedAt"]),
+        "deleted": lambda: rows[2].update(deletedAt=rows[2]["editedAt"]),
+        "null": lambda: rows[3].update(diff=None),
+    }
+    mutations[case]()
+    with pytest.raises(ValueError, match="untrusted"):
+        gate.providers._check_edits(rows)
+
+
+@pytest.mark.parametrize("case", ["panel", "duplicate", "label"])
+def test_reject_other_checkbox_context(evidence: gate.Row, case: str) -> None:
+    rows = _checkbox_history(evidence)
+    for row in rows[2:]:
+        if case == "panel":
+            row["diff"] += "<!-- recent_review_start -->"
+        elif case == "duplicate":
+            row["diff"] *= 2
+        else:
+            row["diff"] = row["diff"].replace("Autofix", "Approve")
+    with pytest.raises(ValueError, match="untrusted"):
+        gate.providers._check_edits(rows)
 
 
 def test_old_timestamp_tie_does_not_block_current_panel(evidence: gate.Row) -> None:
