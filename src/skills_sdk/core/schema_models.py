@@ -92,6 +92,7 @@ SCHEMA_NAMES = frozenset(
         "content-review-execution.v1",
         "selected-case-judge-evidence.v1",
         "scorer-profile.v1",
+        "skill-package-assessment.v1",
         "skill-package-validation.v1",
         "plugin-package-validation.v1",
         "managed-plugin-report.v1",
@@ -255,6 +256,7 @@ _MODEL_BINDINGS = {
     "skill-package-intake.v1": ("skills_sdk.models.intake", "SkillPackageIntakeReceipt"),
     "skill-package-intake.v2": ("skills_sdk.models.intake", "SkillPackageIntakeReceiptV2"),
     "skill-package-intake.v3": ("skills_sdk.models.intake", "SkillPackageIntakeReceiptV3"),
+    "skill-package-assessment.v1": ("skills_sdk.models.assessment", "SkillPackageAssessment"),
     "skill-package-validation.v1": ("skills_sdk.models.validation", "SkillPackageValidation"),
 }
 

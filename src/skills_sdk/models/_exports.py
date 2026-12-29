@@ -200,6 +200,7 @@ MODEL_MODULES = {
     "SecurityScreeningResult": "skills_sdk.models.risk",
     "SelectedCaseJudgeEvidence": "skills_sdk.models.selected_case",
     "SkillIdentity": "skills_sdk.models.package",
+    "SkillPackageAssessment": "skills_sdk.models.assessment",
     "SkillPackageFinding": "skills_sdk.models.validation",
     "SkillPackageIntakeContext": "skills_sdk.models.intake",
     "SkillPackageIntakeContextV2": "skills_sdk.models.intake",

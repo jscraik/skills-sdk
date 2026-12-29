@@ -8,6 +8,23 @@ contracts listed in its `__all__`. Import family-specific contracts such as
 `PackageHardeningReceipt` from
 `skills_sdk.models` or the corresponding submodule.
 
+## Keep validation and build attempts
+
+Import `assess_skill_package` and `require_assessed_build` from
+`skills_sdk.packaging`. Call `assess_skill_package(root, source_revision=revision,
+operation="build", policy=policy)` to validate once and keep the
+result with its v2 receipt. Use `operation="validate"` for validation alone.
+Store the returned `SkillPackageAssessment` by `assessment_id`. The SDK
+does not write history into the package.
+
+Before handing off a build, load the current assessment ID and candidate
+from the trusted job record. Call `require_assessed_build(result,
+expected_id=current_id, candidate=current_candidate, policy=policy)`.
+It returns the matching successful receipt or raises `ValueError`.
+Never take the expected ID from untrusted evidence. A digest checks
+consistency. It cannot authenticate the issuer or authorise installation.
+See [assessment identity](compatibility.md#assessment-identity).
+
 ## Common tasks
 
 | To do this | Use | Go deeper |

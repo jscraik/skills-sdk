@@ -63,6 +63,10 @@ def build_skill_package(
     active_clock = clock or partial(datetime.now, UTC)
     started_at = active_clock()
     validation = _validate_skill(package_root, source_revision, policy)
+    return _build_validated(validation, started_at, active_clock)
+
+
+def _build_validated(validation: SkillPackageValidation, started_at: datetime, active_clock: Clock) -> PackageReceiptV2:
     paths = _validation_paths(validation)
     if validation.status == "blocked":
         return _blocked_build_receipt(validation, paths, started_at, active_clock)
