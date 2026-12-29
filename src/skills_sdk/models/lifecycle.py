@@ -20,6 +20,12 @@ from skills_sdk.models.safety import _public_text_is_redaction_safe
 
 RuntimeIdentifier = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")]
 _RuntimePackageName = Annotated[RuntimeIdentifier, StringConstraints(strip_whitespace=False, strict=True)]
+# JSON Schema's end anchor can match before a final LF. Exclude whitespace explicitly.
+_PlanReference = Annotated[
+    ReceiptId,
+    StringConstraints(strip_whitespace=False, strict=True),
+    Field(json_schema_extra={"not": {"pattern": r"\s"}}),
+]
 
 
 def lifecycle_text_is_public_safe(value: str) -> bool:
@@ -78,8 +84,8 @@ class RuntimeLockEntry(_ContractModel):
     candidate: _BoundCandidate
     package_digest: _BoundDigest
     registry: RegistryIdentity
-    package_receipt_id: ReceiptId
-    registry_preparation_receipt_id: ReceiptId
+    package_receipt_id: _PlanReference
+    registry_preparation_receipt_id: _PlanReference
     target: RuntimeTarget
     files: tuple[RuntimeFile, ...] = Field(min_length=1)
 
@@ -123,18 +129,18 @@ class InstallPlan(_ContractModel):
 
     model_config = ConfigDict(revalidate_instances="always")
     schema_version: Literal["install-plan/v1"] = "install-plan/v1"
-    plan_id: ReceiptId
+    plan_id: _PlanReference
     candidate: _BoundCandidate | None = None
     package_name: _RuntimePackageName
     version: NonEmptyText
     package_digest: _BoundDigest | None = None
-    package_receipt_id: ReceiptId
+    package_receipt_id: _PlanReference
     status: Literal["planned", "blocked"]
     operation: Literal["install", "update", "no_change"] | None = None
     target: RuntimeTarget
     registry: RegistryIdentity
-    registry_preparation_receipt_id: ReceiptId
-    registry_input_receipt_id: ReceiptId
+    registry_preparation_receipt_id: _PlanReference
+    registry_input_receipt_id: _PlanReference
     current_lock_sha256: _BoundDigest
     rollback_lock_sha256: _BoundDigest
     proposed_lock_sha256: _BoundDigest | None = None

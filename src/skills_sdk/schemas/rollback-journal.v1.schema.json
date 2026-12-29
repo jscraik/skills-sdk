@@ -350,6 +350,9 @@
           }
         }
       ],
+      "not": {
+        "pattern": "\\s"
+      },
       "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
       "title": "Plan Id",
       "type": "string"

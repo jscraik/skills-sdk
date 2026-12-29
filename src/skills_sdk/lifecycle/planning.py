@@ -16,7 +16,7 @@ from skills_sdk.models.lifecycle import (
     RuntimeTarget,
     lifecycle_text_is_public_safe,
 )
-from skills_sdk.models.package import PackageCandidateIdentity
+from skills_sdk.models.package import PackageCandidateIdentity, _require_exact_identifiers
 from skills_sdk.models.packaging import PackageReceiptV2
 from skills_sdk.models.registry import RegistryPreparationBlocker, RegistryPreparationReceipt
 
@@ -140,6 +140,13 @@ def _built_identity_matches(package: PackageReceiptV2, registry: RegistryPrepara
     )
 
 
+def _require_plan_references(package: PackageReceiptV2, registry: RegistryPreparationReceipt) -> None:
+    if not isinstance(package, PackageReceiptV2) or not isinstance(registry, RegistryPreparationReceipt):
+        raise ValueError("planning requires typed package and registry receipts")
+    _require_exact_identifiers(vars(package), ("receipt_id",))
+    _require_exact_identifiers(vars(registry), ("receipt_id", "input_receipt_id"))
+
+
 def plan_runtime_install(
     package_receipt: PackageReceiptV2,
     registry_receipt: RegistryPreparationReceipt,
@@ -149,6 +156,7 @@ def plan_runtime_install(
     evidence: tuple[str, ...],
 ) -> InstallPlan:
     """Return an intended lock transition without inspecting or mutating a runtime."""
+    _require_plan_references(package_receipt, registry_receipt)
     inputs = _PlanningInputs._from_receipts(package_receipt, registry_receipt, current_lock, target, evidence)
     blocker = _identity_blocker(inputs.package, inputs.registry)
     if blocker is not None:

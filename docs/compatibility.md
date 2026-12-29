@@ -114,11 +114,20 @@ schema versions are unchanged.
   a boolean into an integer. A reader cannot recover discarded input.
 - Supply candidate fields without surrounding whitespace in intake receipts
   and install plans. Install plans also reject padding in package names and
-  digests. The Python models trim surrounding spaces and line feeds from
-  `version` on the plan and its proposed entry, and from plan and receipt IDs.
-  For those IDs, the SDK’s `SchemaRegistry` rejects surrounding spaces but
-  accepts a single trailing line feed (`\n`). To detect padding, check
-  `value == value.strip()` on each raw ID before constructing a Python model.
+  digests. Supply `plan_id`, `package_receipt_id`,
+  `registry_preparation_receipt_id` and `registry_input_receipt_id` exactly.
+  This includes both receipt IDs in the proposed entry and runtime lock.
+  The models and schemas reject surrounding whitespace, including a single
+  trailing line feed. Older Python readers trimmed these IDs. Recover
+  the original IDs from the issuing records before loading padded data.
+  Existing canonical plans keep their IDs. The same exact `plan_id` rule
+  applies to installation results, discovery and activation observations,
+  rollback journals and outcomes, and runtime outcomes. When planning,
+  provide the original package and registry receipt references before
+  conversion. The planner can reject padding visible on typed inputs.
+  It cannot recover text already trimmed by an earlier receipt reader.
+  The plan and entry still trim
+  surrounding whitespace from `version` before checking their agreement.
 - For saved releases and recovery archives, the selected path must be
   `skills/<package_id>` and its revision must match the root. Correct the
   source and capture it again before reusing a request.

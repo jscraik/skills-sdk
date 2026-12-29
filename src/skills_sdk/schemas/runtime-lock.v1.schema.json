@@ -163,6 +163,9 @@
               }
             }
           ],
+          "not": {
+            "pattern": "\\s"
+          },
           "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
           "title": "Package Receipt Id",
           "type": "string"
@@ -183,6 +186,9 @@
               }
             }
           ],
+          "not": {
+            "pattern": "\\s"
+          },
           "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
           "title": "Registry Preparation Receipt Id",
           "type": "string"
