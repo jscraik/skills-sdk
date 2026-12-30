@@ -96,8 +96,8 @@ subject to its create receipt and explicit remote/CI authority. An unsatisfied
 publication gate still blocks that action; this document does not waive it.
 
 Before merge, require every applicable hosted phase to pass for the current
-candidate or verified base/head merge result, current Codex code and security reviews,
-CodeRabbit coverage, Tessl approval,
+candidate or verified base/head merge result, current Codex code review,
+CodeRabbit coverage, Tessl approval, applicable trust-boundary review,
 zero unresolved findings and the normal readiness receipt. The CI scope rules
 below still determine full versus ordinary-prose validation. Local proof does
 not replace hosted proof, and opening a PR is not stage or product acceptance.
@@ -113,7 +113,7 @@ not removed to reduce latency, and no numeric speed improvement is assumed.
 
 ## Verify required reviews
 
-Require Codex code and security reviews, CodeRabbit coverage and a Tessl
+Require Codex code review, CodeRabbit coverage and a Tessl
 approval for the current head. All three providers must pass before merge.
 This is an explicit exception to the advisory CodeRabbit baseline.
 The Skills SDK maintainer required Codex and CodeRabbit for
@@ -128,6 +128,47 @@ reviewer (`tessl-reviewer[bot]`) and the app ID `4850038`. The
 that app ID on check events.
 Cubic is advisory. A quota notice supplies no review credit.
 
+### Accept an independent risk review
+
+Use the changed files from the coverage check, including both paths on
+a rename. Runtime code, policy, workflows, dependencies, shared test
+helpers and unknown paths require review. Routine exceptions cover root
+README, CHANGELOG, GLOSSARY and SUPPORT Markdown files and
+md, mdx, rst or adoc files under docs or
+gitbook. Always require review for `AGENTS.md` at any depth, the
+entire `gitbook/skills-sdk-sop-library/` tree and the policy documents
+`docs/standards.md`, `docs/compatibility.md`, `docs/workflow.md` and
+`docs/product-acceptance.md`. Check these exceptions on both sides of a rename.
+
+A reviewer independent of the writer examines the full diff. Record the
+reviewer, PR, base and head, risk, tests, results and disposition of
+findings outside Git. Give Jamie the report. Only Jamie may accept it.
+Post the following standalone comment personally after the last finding.
+Use the decimal PR number and full lowercase revisions.
+
+```text
+I reviewed the independent trust-boundary assessment for jscraik/skills-sdk#NUMBER (base BASE_SHA, head HEAD_SHA). I accept its conclusion that no findings remain unresolved.
+```
+
+The evaluator verifies Jamie’s personal account (`jscraik`, GitHub user ID
+`154467285`) and the original comment.
+It cannot verify the private report itself. Never post on Jamie’s behalf.
+Keep one matching comment. Edits, minimization, deletion, a later finding
+or a change to either revision invalidate acceptance. Recheck the risk
+and obtain fresh acceptance. This supplies no native approval vote and
+cannot clear any other gate.
+
+### Check the hosted decision
+
+Creating, editing or deleting a PR comment authored by `jscraik` triggers
+an `issue_comment` refresh. Only the original, unedited acceptance can
+satisfy the risk check. GitHub Actions (integration `15368`) publishes
+the status. The commenter cannot publish it.
+
+Keep the PR template’s `Security review` field to record the scan result
+or its absence. The template validator checks the field, while the
+review evaluator decides whether an unresolved finding blocks merge.
+
 For PRs targeting `main`, run
 `python3 -I -B scripts/review_readiness.py --pr NUMBER` with GitHub CLI
 authenticated for this repository. Exit 0 means the observed head has all
@@ -138,10 +179,16 @@ CI and an independent assessment of findings. Recheck after any push.
 The [review workflow](../.github/workflows/review-readiness.yml) reads the
 protected default branch only. It publishes `review-readiness` on each
 open PR head targeting `main`. It uses the same evaluator locally and on
-GitHub. PR events, bot comments and base pushes trigger evaluation. A
-[signal workflow](../.github/workflows/review-signal.yml) has no token
-permissions. Its run name requests a refresh for change requests and
-dismissals from any reviewer. The PR branch can affect this signal, so
+GitHub. The [signal workflow](../.github/workflows/review-signal.yml)
+uses `pull_request` for PR activity targeting `main`. It has no token
+permissions and checks out no code. The publisher avoids
+`pull_request_target`, which GitHub blocked for this public repository.
+The signal requests a refresh for PR updates, change requests and
+dismissals. The publisher waits for the signal to finish. It recognises
+PR updates by event type even when the run title is missing. Review
+events still use the signal title to filter ordinary activity.
+The publisher locates the open PR by number or head SHA
+and reads its current head from GitHub. The PR branch can affect this signal, so
 missing signals carry no readiness meaning. Verify live review state
 before merging. Ordinary external comments wait for the next sweep. Maintainer
 and provider activity can trigger immediate refreshes. The default
@@ -170,9 +217,20 @@ its description begins with
 current base SHA. Run `python3 -I -B scripts/review_readiness.py --pr NUMBER`
 again. Stop if the command fails or the status names another PR or base.
 
-* Codex must report completed code and security reviews on this head.
-  Both finding flags must be false on each result. The security metadata
-  must identify this repository, PR and head. Check both completion times.
+* Codex must complete code review on this head after the last finding.
+  Both code review finding flags must be false.
+* Codex Security is advisory for pull requests. An absent, stale or
+  inconclusive scan supplies no clearance. A reported unresolved finding
+  blocks merge, including one on an earlier revision. If findings were
+  reported and their resolution is unknown, reconcile them before merging.
+  The evaluator checks the authenticated summary history. An open finding
+  needs a later completed result for that revision confirming resolution.
+  If the finding and its resolution share a second, an identical result
+  in a later edit needs a matching Security Review completion time after
+  that second. A copied summary alone cannot establish a rerun.
+  Obtain fresh personal acceptance after that result where risk review applies.
+  Keep all existing OSV, Gitleaks and CodeQL requirements. This policy
+  leaves managed package security and release requirements unchanged.
 * Tessl must approve this commit with zero findings. Require the matching
   successful Tessl Reviewer check. A dismissed approval earns no credit.
 * CodeRabbit must cover this head and complete the associated review check
@@ -193,12 +251,14 @@ again. Stop if the command fails or the status names another PR or base.
   All reports and thread checks are still required. Treat unknown
   provider text as a finding. Edits to findings and earlier thread comments
   count toward the latest finding time. Incomplete history blocks clearance.
-  After a finding or thread reply, resolve it
-  and request fresh reviews from the required providers. Check that CodeRabbit
-  started and Codex completed both reviews after the latest comment.
-  Check both rows for this head. Ignore summary edit times. Preserve Codex's fractional completion time and
-  require it to fall after the full second in which GitHub recorded the
-  finding. Verify the latest editor of each edited summary
+  After a finding or thread reply, resolve it and obtain fresh reviews.
+  Verify that CodeRabbit started, Codex completed code review and Tessl
+  approved this head after the latest finding or thread reply. A security
+  scan is optional. Reconcile any open security findings. Count the time
+  of a summary edit that reports an open security finding, even after
+  resolution. Ignore unrelated summary edits. Preserve Codex's fractional
+  completion time and require it to fall after the full second in which
+  GitHub recorded the finding. Verify the latest editor of each edited summary
   is the provider bot and the body still matches GitHub's current copy.
   This also applies to a resolved CodeRabbit thread created during its
   own run. Request a full review if the original check predates the thread.
@@ -539,7 +599,7 @@ It rejects other targets. Review SOP changes on `main` first, then carry only
 the approved SOP changes into a pull request targeting `gitbook-sync`.
 
 The evaluator and publisher target `main` only. For the carry-over PR,
-manually verify Codex code and security reviews, CodeRabbit coverage
+manually verify Codex code review, applicable risk review, CodeRabbit coverage
 and Tessl approval against the review criteria above. Record links to all
 required reviews and the carry-over head SHA with the PR receipts.
 Check discussions, change requests, review freshness and CI again before

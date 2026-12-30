@@ -6,6 +6,10 @@ breaking contract change cannot remain compatible.
 
 ## Unreleased
 
+- Security: Require independent review and personal maintainer acceptance
+  for changes to trust boundaries. Codex Security scans are advisory.
+  Unresolved findings still block merge.
+
 - Switch the optional `images` extra from Pillow to pyvips with bundled libvips.
   Reinstall `skills-sdk[images]` to update the decoder for icons and screenshots.
 

@@ -17,6 +17,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import review_providers as providers
+from scripts import review_risk as risk
 
 Row = dict[str, Any]
 REPO = "jscraik/skills-sdk"
@@ -216,25 +217,18 @@ class Pending(str):
     """A transient blocker. Other nonempty reasons fail closed."""
 
 
-def _summaries(pr: Candidate, comments: list[Row], run: Row, after: str) -> str:
-    source = (CODEX, 199175422, 1144995)
-    reports = _reports(comments, source, "codex-review-state:")
-    if len(reports) != 1:
-        return Pending("Waiting for clean Codex code review")
-    reason = providers.codex(reports[0]["body"].replace("\r\n", "\n"), pr.head, after, pr.number, REPO)
-    if reason:
-        return Pending(reason)
+def _rabbit_summary(pr: Candidate, comments: list[Row], run: Row, acceptance: str) -> str:
     rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
     if len(rabbit) != 1 or not _rabbit(rabbit[0]["body"].replace("\r\n", "\n"), pr.head):
         return Pending("Waiting for CodeRabbit coverage")
-    return _coverage(pr, rabbit[0], run)
+    return _coverage(pr, rabbit[0], run, comments, acceptance)
 
 
 def _history(report: Row) -> list[Row]:
     return providers.fetch_history(_api, report)
 
 
-def _coverage(pr: Candidate, report: Row, run: Row) -> str:
+def _coverage(pr: Candidate, report: Row, run: Row, comments: list[Row], after: str) -> str:
     body = report["body"].replace("\r\n", "\n")
     if "<!-- recent_review_start -->" in body:
         if not providers.publication(_history(report), run, pr.base, body):
@@ -245,7 +239,7 @@ def _coverage(pr: Candidate, report: Row, run: Row) -> str:
     files = list(_pages(f"pulls/{pr.number}/files?per_page=100"))
     if not providers.coverage(body, files, pr.head):
         return "CodeRabbit coverage incomplete or contradictory"
-    return ""
+    return Pending(risk.reason(files, comments, after, pr, _api))
 
 
 def _bound(run: Row, pr: Candidate) -> bool:
@@ -301,9 +295,7 @@ def _rabbit_verdict(body: str) -> str:
     marker = "<!-- coderabbit-ai-generated:v1 -->"
     footer = "<!-- This is an auto-generated comment by CodeRabbit for review status -->"
     verdict = body.strip().removeprefix(marker).strip().removesuffix(footer).strip()
-    if not verdict:
-        return body
-    return verdict
+    return verdict or body
 
 
 def _reconcile(blockers: set[str], review: Row, pr: Candidate, login: str, findings: list[str]) -> None:
@@ -379,13 +371,17 @@ def reason(pr: Candidate) -> str:
 
 
 def _evidence(pr: Candidate, after: str) -> str:
-    run = _check_run(pr, after)
+    comments = list(_pages(f"issues/{pr.number}/comments?per_page=100"))
+    reports = _reports(comments, (CODEX, 199175422, 1144995), "codex-review-state:")
+    if len(reports) != 1:
+        return Pending("Waiting for clean Codex code review")
+    reason, finding, acceptance = risk.codex_review(reports[0], pr.head, after, _api)
+    run = _check_run(pr, finding)
     if not run:
         return Pending("CodeRabbit check missing or incomplete")
-    reason = _summaries(pr, list(_pages(f"issues/{pr.number}/comments?per_page=100")), run, after)
     if reason:
-        return reason
-    return _tessl(pr, after)
+        return Pending(reason)
+    return _rabbit_summary(pr, comments, run, acceptance) or _tessl(pr, finding)
 
 
 def _tessl(pr: Candidate, after: str) -> str:
@@ -442,9 +438,7 @@ def _decision(pr: Candidate) -> tuple[str, str]:
     message = reason(pr)
     if not _current(pr):
         return "failure", "Candidate changed during evaluation"
-    if message:
-        return _blocked_state(message), message
-    return "success", "Required reviews passed"
+    return (_blocked_state(message), message) if message else ("success", "Required reviews passed")
 
 
 def _evaluate(pr: Candidate, publish: bool) -> bool:

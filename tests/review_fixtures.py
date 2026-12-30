@@ -52,7 +52,7 @@ def _rabbit(head: str = HEAD) -> gate.Row:
         f"\n<!-- recent_review_start -->\n- **Commit**: [{head[:7]}](<https://github.com/{gate.REPO}/commit/{head}>)"
         "\n- **Run ID**: `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`"
         f"\nReviewing files that changed from the base of the PR and between {'b' * 40} and {head}."
-        "\n<summary><strong>Files selected for processing: 1</strong></summary>\n<dd>\n* `source.py`\n</dd>"
+        "\n<summary><strong>Files selected for processing: 1</strong></summary>\n<dd>\n* `docs/source.md`\n</dd>"
         "\n<!-- recent_review_end -->"
     )
     report = _comment(gate.RABBIT, 136622811, 347564, body)

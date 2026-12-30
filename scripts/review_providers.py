@@ -51,7 +51,7 @@ def _rows(body: str, prefix: str) -> list[str]:
     return [line for line in body.splitlines() if line.startswith(prefix)]
 
 
-def completed(body: str, label: str, head: str, after: str) -> bool:
+def completion_time(body: str, label: str, head: str) -> datetime | None:
     prefix = f"| {label} |"
     rows = _rows(body, prefix)
     pattern = (
@@ -59,10 +59,12 @@ def completed(body: str, label: str, head: str, after: str) -> bool:
         r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z)">\1</relative-time> \| `([a-f0-9]{7,40})` \| [^|]+ \|'
     )
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
-    if not (match and head.startswith(match[2])):
-        return False
-    completed = datetime.fromisoformat(match[1])
-    return not after or completed >= datetime.fromisoformat(after) + timedelta(seconds=1)
+    return datetime.fromisoformat(match[1]) if match and head.startswith(match[2]) else None
+
+
+def completed(body: str, label: str, head: str, after: str) -> bool:
+    stamp = completion_time(body, label, head)
+    return stamp is not None and (not after or stamp >= datetime.fromisoformat(after) + timedelta(seconds=1))
 
 
 def _marker(body: str, name: str) -> Row:
@@ -76,35 +78,39 @@ def _marker(body: str, name: str) -> Row:
     return value
 
 
-def codex(body: str, head: str, after: str, number: int, repo: str) -> str:
+def codex(body: str, head: str, after: str) -> str:
     code = "Waiting for clean Codex code review"
     if not body.startswith("<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "):
         return code
-    state = _review_state(_marker(body, "codex-review-state"), "code_review")
+    record = _marker(body, "codex-review-state")
+    state = _review_state(record, "code_review")
     if not _clean(state, head) or not completed(body, "📝 **Code Review**", head, after):
         return code
-    return _security(body, head, after, number, repo)
+    return _security(record.get("security_review"))
 
 
-def _security(body: str, head: str, after: str, number: int, repo: str) -> str:
-    security = _marker(body, "codex-security-review")
-    state = _marker(body, "codex-review-state")
-    if not _security_matches(security, number, repo, head):
-        return "Waiting for current Codex Security metadata"
-    review = _review_state(state, "security_review")
-    if not _clean(review, head) or not completed(body, "🔒 **Security Review**", head, after):
-        return "Waiting for clean Codex Security review"
+def _security(review: object) -> str:
+    """Optional evidence can raise a concern but never grants review credit."""
+    if review is None:
+        return ""
+    if not isinstance(review, dict):
+        raise ValueError("invalid security review")
+    found = review.get("has_any_findings")
+    unresolved = review.get("has_unresolved_findings")
+    if _unresolved(found, unresolved):
+        return "Unresolved Codex Security findings"
     return ""
 
 
-def _security_matches(record: Row, number: int, repo: str, head: str) -> bool:
-    return (
-        record.get("repository") == repo
-        and type(record.get("pullRequestNumber")) is int
-        and record["pullRequestNumber"] == number
-        and record.get("headSha") == head
-        and record.get("status") == "completed"
-    )
+def _unresolved(found: object, unresolved: object) -> bool:
+    _validate_flag(found)
+    _validate_flag(unresolved)
+    return unresolved is True or (found is True and unresolved is not False)
+
+
+def _validate_flag(flag: object) -> None:
+    if flag is not None and type(flag) is not bool:
+        raise ValueError("invalid security finding flag")
 
 
 def tessl(reviews: list[Row], head: str, after: str, check: Row, submitted: Callable[[Row], str]) -> bool:
@@ -161,7 +167,7 @@ def _clean_output(check: Row) -> bool:
 
 
 EDITS = """query($id:ID!, $cursor:String) {node(id:$id) {... on IssueComment {
-    body isMinimized includesCreatedEdit userContentEdits(first:100,after:$cursor) {
+    body createdAt lastEditedAt updatedAt isMinimized includesCreatedEdit userContentEdits(first:100,after:$cursor) {
       totalCount pageInfo { hasNextPage endCursor }
       nodes { id editedAt deletedAt diff editor { ... on Bot { databaseId } } }
     }
@@ -182,6 +188,49 @@ def _page(api: Callable[..., Any], report: Row, cursor: str = "") -> Row:
 
 
 def fetch_history(api: Callable[..., Any], report: Row) -> list[Row]:
+    return history(_all_edits(api, report), report)
+
+
+def codex_edits(api: Callable[..., Any], report: Row) -> list[Row]:
+    node = _all_edits(api, report)
+    edits = node["userContentEdits"]
+    rows: list[Row] = edits["nodes"]
+    _complete(node, edits, rows)
+    if (node["updatedAt"], node["body"]) != (report["updated_at"], report["body"]):
+        raise ValueError("Codex summary changed")
+    if not rows:
+        return _original_codex(node, report)
+    _check_edits(rows, 199175422)
+    if rows[0]["editedAt"] != (node["lastEditedAt"] or node["createdAt"]):
+        raise ValueError("Codex edit changed")
+    # codex() checks the current body. Only edits witness publication of a verdict.
+    return [dict(rows[0], current_body=node["body"]), *rows[1:]]
+
+
+def _original_codex(node: Row, report: Row) -> list[Row]:
+    created = node["createdAt"]
+    if node["lastEditedAt"] is not None or not (created == report["created_at"] == node["updatedAt"]):
+        raise ValueError("missing Codex history")
+    return [{"editedAt": created, "diff": node["body"]}]
+
+
+def has_security_marker(body: str) -> bool:
+    return bool(re.search(r"codex-review-state|security_review|has_(?:any|unresolved)_findings", body))
+
+
+def security_state(body: str) -> Row:
+    # An edit summary may contain no change to the review marker.
+    if not has_security_marker(body):
+        return {}
+    record = _marker(body.replace("\r\n", "\n"), "codex-review-state")
+    if not record:
+        raise ValueError("unreadable Codex history")
+    state = record.get("security_review")
+    _security(state)
+    return state or {}
+
+
+def _all_edits(api: Callable[..., Any], report: Row) -> Row:
     node = _page(api, report)
     edits = node["userContentEdits"]
     seen: set[str] = set()
@@ -192,7 +241,7 @@ def fetch_history(api: Callable[..., Any], report: Row) -> list[Row]:
         seen.add(cursor)
         page = _page(api, report, cursor)["userContentEdits"]
         _append_page(edits, page)
-    return history(node, report)
+    return node
 
 
 def _append_page(edits: Row, page: Row) -> None:
@@ -215,8 +264,8 @@ def history(node: Row, report: Row) -> list[Row]:
 
 
 def _complete(node: Row, edits: Row, rows: list[Row]) -> None:
-    if node["isMinimized"] is not False or node["includesCreatedEdit"] is not True:
-        raise ValueError("incomplete CodeRabbit history")
+    if node["isMinimized"] is not False or node["includesCreatedEdit"] is not bool(rows):
+        raise ValueError("incomplete provider history")
     if edits["pageInfo"]["hasNextPage"] is not False or len(rows) != edits["totalCount"]:
         raise ValueError("truncated CodeRabbit history")
 
@@ -227,9 +276,9 @@ def _same_source(latest: Row, node: Row, report: Row) -> bool:
     return node["body"] == report["body"] and latest["editedAt"] == report["updated_at"]
 
 
-def _check_edits(rows: list[Row]) -> None:
+def _check_edits(rows: list[Row], identity: int = 136622811) -> None:
     for row in rows:
-        _verify_editor(row)
+        _verify_editor(row, identity)
     _edit_order(rows)
 
 
@@ -241,9 +290,9 @@ def _edit_order(rows: list[Row]) -> None:
         raise ValueError("duplicate edit")
 
 
-def _verify_editor(row: Row) -> None:
-    if row["deletedAt"] is not None or row["editor"]["databaseId"] != 136622811 or not row["diff"]:
-        raise ValueError("untrusted CodeRabbit edit")
+def _verify_editor(row: Row, identity: int) -> None:
+    if row["deletedAt"] is not None or row["editor"]["databaseId"] != identity or not row["diff"]:
+        raise ValueError("untrusted provider edit")
     datetime.fromisoformat(row["editedAt"])
 
 

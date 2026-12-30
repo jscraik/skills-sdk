@@ -1,6 +1,7 @@
 name: Review changed
 run-name: >-
-  ${{ (github.event.review.state == 'changes_requested' ||
+  ${{ (github.event_name == 'pull_request' ||
+       github.event.review.state == 'changes_requested' ||
        github.event.action == 'dismissed' ||
        github.actor == 'tessl-reviewer[bot]' ||
        github.actor == 'jscraik' ||
@@ -9,6 +10,9 @@ run-name: >-
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association || github.event.comment.author_association))
       && 'Refresh review evidence' || 'Ordinary review activity' }}
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, review_requested, review_request_removed]
   pull_request_review:
     types: [submitted, edited, dismissed]
   pull_request_review_comment:
