@@ -104,8 +104,9 @@ and other policy or configuration changes require full hosted validation.
 
 ### Before merge
 
-Require CodeRabbit coverage, Codex code and security reviews and Tessl
-approval on the current head before merge.
+Require CodeRabbit coverage, Codex code review and Tessl approval on the
+current head. Obtain explicit independent risk review for changes to trust
+boundaries. Codex Security is advisory. Unresolved findings block merge.
 Follow the [independent review rules](docs/standards.md#verify-required-reviews).
 Require passing hosted validation on the exact candidate or verified merge
 result, zero unresolved findings, and a passing update readiness receipt. The

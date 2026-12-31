@@ -25,13 +25,10 @@ def test_256_check_started_before_last_edit(evidence: gate.Row, monkeypatch: pyt
     assert gate._decision(PR)[0] == "success"
 
 
-@pytest.mark.parametrize("section", ["code_review", "security_review"])
 @pytest.mark.parametrize("key", ["", "commit_sha", "status", "has_any_findings", "has_unresolved_findings"])
-def test_missing_codex_field_is_specific_error(
-    evidence: gate.Row, monkeypatch: pytest.MonkeyPatch, section: str, key: str
-) -> None:
+def test_missing_codex_field_is_specific_error(evidence: gate.Row, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
     report = evidence["issues"][0]
-    before, marker, after = report["body"].partition(f'"{section}":')
+    before, marker, after = report["body"].partition('"code_review":')
     if key:
         after = after.replace(f'"{key}"', '"private-value"', 1)
     else:
@@ -40,7 +37,7 @@ def test_missing_codex_field_is_specific_error(
     statuses: list[tuple[str, str]] = []
     monkeypatch.setattr(gate, "_publish", lambda _, state, message: statuses.append((state, message)))
     assert not gate._evaluate(PR, True)
-    field = f"{section}.{key}" if key else section
+    field = f"code_review.{key}" if key else "code_review"
     assert statuses == [("error", f"Missing Codex field {field}")]
 
 
@@ -49,7 +46,79 @@ def test_259_stale_security_with_clean_code(evidence: gate.Row) -> None:
     prefix, marker, security = report["body"].partition('"security_review":')
     previous = "67f72e11b2ea442c3571724ecfd4327ab326345c"
     report["body"] = prefix + marker + security.replace(HEAD, previous).replace("false", "null")
-    assert gate._decision(PR) == ("pending", "Waiting for current Codex Security metadata")
+    assert gate._decision(PR)[0] == "success"
+
+
+@pytest.mark.parametrize("head", [HEAD, "c" * 40], ids=["264-current", "265-previous"])
+@pytest.mark.parametrize(
+    ("found", "unresolved", "expected"),
+    [
+        ("null", "null", "success"),
+        ("true", "null", "pending"),
+        ("false", "true", "pending"),
+        ("true", "false", "success"),
+        ("true", "true", "pending"),
+        ("0", "false", "error"),
+    ],
+)
+def test_security_signals(evidence: gate.Row, head: str, found: str, unresolved: str, expected: str) -> None:
+    report = evidence["issues"][0]
+    code, marker, security = report["body"].partition('"security_review":')
+    flags = f'"has_any_findings": {found}, "has_unresolved_findings": {unresolved}'
+    old = '"has_any_findings": false, "has_unresolved_findings": false'
+    report["body"] = code + marker + security.replace(HEAD, head).replace(old, flags)
+    if expected == "error":
+        with pytest.raises(ValueError, match="invalid security finding flag"):
+            gate._decision(PR)
+    else:
+        assert gate._decision(PR)[0] == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/skills_sdk/packaging/assessment.py",
+        "src/skills_sdk/models/lifecycle.py",
+        ".github/workflows/review-readiness.yml",
+        ".circleci/config.yml",
+        "scripts/review_providers.py",
+        "uv.lock",
+        "new-directory/unknown",
+        "docs/standards.md",
+        "docs/workflow.md",
+        "docs/product-acceptance.md",
+        "gitbook/skills-sdk-sop-library/author/instructions.md",
+        "tests/conftest.py",
+        "tests/test_review_readiness.py",
+    ],
+)
+def test_risk_review_includes_renames_and_mixed_changes(path: str) -> None:
+    routine = {"filename": "docs/guide.md"}
+    assert gate.risk.risk_required([routine, {"filename": path}])
+    assert gate.risk.risk_required([dict(routine, previous_filename=path, status="renamed")])
+    assert gate.risk.risk_required([dict(routine, status="renamed")])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/skills_sdk/packaging/assessment.py",
+        "docs/workflow.md",
+        "docs/product-acceptance.md",
+        "gitbook/skills-sdk-sop-library/README.md",
+    ],
+)
+def test_clean_scans_cannot_supply_risk_review(evidence: gate.Row, path: str) -> None:
+    evidence["files"][0]["filename"] = path
+    report = evidence["issues"][1]
+    report["body"] = report["body"].replace("docs/source.md", path)
+    assert gate._decision(PR) == ("pending", "Waiting for independent trust-boundary review")
+
+
+def test_routine_changes_do_not_require_risk_review() -> None:
+    paths = ("README.md", "docs/test_api.md", "docs/api.md", "gitbook/project-handbook/help.md")
+    files = [{"filename": path} for path in paths]
+    assert not gate.risk.risk_required(files)
 
 
 def test_259_conflict_with_complete_inventory(evidence: gate.Row) -> None:
@@ -69,7 +138,7 @@ def test_security_evidence_never_borrows_code_verdict(evidence: gate.Row, change
         "stale_row": security.replace("🔒 **Security Review**", "missing"),
     }
     report["body"] = code + marker + cases[change]
-    assert gate._decision(PR)[0] != "success"
+    assert gate._decision(PR)[0] == ("pending" if change == "findings" else "success")
 
 
 @pytest.mark.parametrize("change", ["dismissed", "old", "forged", "empty", "neutral", "wrong_pr"])
@@ -97,7 +166,7 @@ def test_coverage_requires_every_path(evidence: gate.Row) -> None:
 
 def test_only_verified_deletions_may_lack_reviewable_changes(evidence: gate.Row) -> None:
     report = evidence["issues"][1]
-    extra = "<summary><strong>Files with no reviewable changes: 1</strong></summary>\n<dd>\n* source.py\n</dd>\n"
+    extra = "<summary><strong>Files with no reviewable changes: 1</strong></summary>\n<dd>\n* docs/source.md\n</dd>\n"
     report["body"] = report["body"].replace("<!-- recent_review_end", extra + "<!-- recent_review_end")
     assert gate._decision(PR)[0] == "failure"
     evidence["files"][0].update(additions=0, deletions=19)
@@ -158,7 +227,7 @@ def test_changed_inventory_cannot_reuse_run(evidence: gate.Row) -> None:
     check = evidence["commits"][0]
     rows = [{"editedAt": "2026-12-27T01:42:45Z", "diff": body}]
     assert gate.providers.publication(rows, check, PR.base, body)
-    changed = body.replace("source.py", "extra.py")
+    changed = body.replace("docs/source.md", "extra.py")
     rows.insert(0, {"editedAt": "2026-12-27T01:42:46Z", "diff": changed})
     assert not gate.providers.publication(rows, check, PR.base, changed)
 
@@ -167,7 +236,7 @@ def test_changed_inventory_cannot_reuse_run(evidence: gate.Row) -> None:
 def test_restored_panel_cannot_reuse_publication(evidence: gate.Row, change: str) -> None:
     body = evidence["issues"][1]["body"]
     middle = {
-        "inventory": body.replace("source.py", "extra.py"),
+        "inventory": body.replace("docs/source.md", "extra.py"),
         "run": body.replace("aaaaaaaa-aaaa-", "bbbbbbbb-bbbb-"),
         "empty": "<!-- recent_review_start --><!-- recent_review_end -->",
     }
@@ -282,7 +351,7 @@ def test_commented_deletion_inventory_requires_actual_deletions(evidence: gate.R
     review = _review(evidence)
     review["state"] = "COMMENTED"
     review["body"] = review["body"].replace("-->\n", "-->\nNo actionable comments were generated.\n")
-    review["body"] += "<summary>Files with no reviewable changes: 1</summary>\n<dd>\n* `source.py`\n</dd>\n"
+    review["body"] += "<summary>Files with no reviewable changes: 1</summary>\n<dd>\n* `docs/source.md`\n</dd>\n"
     evidence["pulls"].append(review)
     assert gate.reason(PR)
     evidence["files"][0].update(additions=0, deletions=19)
@@ -292,7 +361,7 @@ def test_commented_deletion_inventory_requires_actual_deletions(evidence: gate.R
 @pytest.mark.parametrize(
     "name",
     [
-        "tests/test_recent_review_history.py",
+        "docs/test_recent_review_history.md",
         "docs/review in progress.md",
         "docs/Files selected for processing: notes.md",
         "docs/Files with no reviewable changes: notes.md",
@@ -302,7 +371,7 @@ def test_formal_path_is_not_a_verdict(evidence: gate.Row, name: str) -> None:
     review = _review(evidence)
     evidence["pulls"].append(review)
     evidence["files"][0]["filename"] = name
-    review["body"] = review["body"].replace("source.py", name)
+    review["body"] = review["body"].replace("docs/source.md", name)
     assert not gate.reason(PR)
     review["body"] += "\nReview in progress"
     assert gate.reason(PR)

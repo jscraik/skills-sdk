@@ -48,7 +48,8 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> gate.Row:
     check = dict(_check(), app={"id": 4850038}, name="Tessl Reviewer", output=output)
     check["external_id"] = "tessl-code-review-run:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     data: gate.Row = {"issues": [_codex(), _rabbit()], "commits": [_check()], "pulls": []}
-    data.update(approvals=[_tessl()], tessl_checks=[check], files=[{"filename": "source.py", "additions": 1}])
+    data.update(approvals=[_tessl()], tessl_checks=[check], files=[{"filename": "docs/source.md", "additions": 1}])
+    monkeypatch.setattr(gate.providers, "codex_edits", lambda api, row: [])
     monkeypatch.setattr(gate, "_pages", lambda path, field="": iter(_inventory(data, path)))
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: _threads())
     monkeypatch.setattr(gate, "_current", lambda pr: True)
@@ -98,26 +99,58 @@ def test_clean_review_does_not_expire_its_own_check(evidence: gate.Row, body: st
     assert gate.reason(PR) == "CodeRabbit check missing or incomplete"
 
 
-def test_review_signal_only_wakes_trusted_publisher() -> None:
+def _review_workflows() -> tuple[gate.Row, gate.Row]:
     root = Path(__file__).parents[1] / ".github/workflows"
     signal = yaml.load((root / "review-signal.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     publisher = yaml.load((root / "review-readiness.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    return signal, publisher
+
+
+def test_pr_events_use_only_the_unprivileged_signal() -> None:
+    signal, publisher = _review_workflows()
+    assert "pull_request_target" not in signal["on"] and "pull_request_target" not in publisher["on"]
+    assert "pull_request" not in publisher["on"]
+    assert "github.event_name == 'pull_request' ||" in signal["run-name"]
+    assert "permissions" not in signal["jobs"]["signal"]
+    assert publisher["jobs"]["evaluate"]["steps"][0]["with"]["ref"] == "refs/heads/main"
+
+
+def test_main_pr_activity_requests_refresh() -> None:
+    signal, _ = _review_workflows()
+    assert signal["on"]["pull_request"]["branches"] == ["main"]
+    assert set(signal["on"]["pull_request"]["types"]) == {
+        "opened",
+        "reopened",
+        "synchronize",
+        "ready_for_review",
+        "converted_to_draft",
+        "edited",
+        "review_requested",
+        "review_request_removed",
+    }
+
+
+def test_review_signal_only_wakes_trusted_publisher() -> None:
+    signal, publisher = _review_workflows()
     assert signal["permissions"] == {}
-    assert set(signal["on"]) == {"pull_request_review", "pull_request_review_comment"}
+    assert set(signal["on"]) == {"pull_request", "pull_request_review", "pull_request_review_comment"}
     assert signal["jobs"]["signal"]["steps"] == [{"run": 'echo "Review activity received"'}]
-    assert publisher["on"]["workflow_run"] == {"workflows": [signal["name"]], "types": ["requested"]}
+    assert publisher["on"]["workflow_run"] == {"workflows": [signal["name"]], "types": ["completed"]}
     condition = publisher["jobs"]["inventory"]["if"]
     assert "github.ref == 'refs/heads/main'" in condition
-    for identity in (199175422, 136622811):
+    assert "/scripts/review_risk.py" in publisher["jobs"]["evaluate"]["steps"][0]["with"]["sparse-checkout"]
+    for identity in (199175422, 136622811, 154467285):
         assert f"github.event.comment.user.id == {identity}" in condition
-    _assert_refresh_routes(signal["run-name"], condition, publisher["on"]["pull_request_target"]["types"])
+    _assert_refresh_routes(signal["run-name"], condition)
 
 
-def _assert_refresh_routes(run_name: str, condition: str, events: list[str]) -> None:
+def _assert_refresh_routes(run_name: str, condition: str) -> None:
     assert "github.event.review.state == 'changes_requested'" in run_name
     assert "|| 'Ordinary review activity'" in run_name
-    assert "display_title == 'Refresh review evidence'" in condition
-    assert {"edited", "converted_to_draft", "ready_for_review"} <= set(events)
+    assert (
+        "(github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request' || "
+        "github.event.workflow_run.display_title == 'Refresh review evidence')"
+    ) in " ".join(condition.split())
     assert "github.event.action != 'edited'" not in condition
 
 
@@ -323,7 +356,7 @@ def test_shared_commit_is_ambiguous(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("failure", ["schedule", "inventory", "pending"])
 def test_inventory_failure_invalidates_status(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule" if failure == "schedule" else "pull_request_target")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule" if failure == "schedule" else "workflow_run")
     monkeypatch.setenv("EXPECTED_HEAD", HEAD)
     monkeypatch.setattr(gate, "_api", Mock(side_effect=subprocess.TimeoutExpired("gh", 1)))
     publish = Mock(side_effect=[subprocess.TimeoutExpired("gh", 1), None] if failure == "pending" else None)
