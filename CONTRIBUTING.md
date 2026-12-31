@@ -116,7 +116,10 @@ whether hosted validation uses the full or ordinary-prose route.
 
 Use Conventional Commit subjects and native Git signing. Keep hooks enabled.
 
-- For changes under `.github/workflows/`, the publisher rejects the scope.
+- For requests outside the [publisher contract](docs/circleci-publisher.md),
+  including workflow edits, targets other than `main` (such as SOP carry-over
+  to `gitbook-sync`), JSON larger than 64 KiB or more than 200 paths, stop
+  before submission. Keep the required target and all repository restrictions.
   Ask a maintainer for the signed local creation procedure and approved
   create validator. Verify its receipt binds the repository, base, branch,
   signed head, scope and template before creating the PR. If the procedure

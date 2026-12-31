@@ -36,7 +36,10 @@ repository-relative paths. The publisher rejects `.github/workflows/` paths
 at admission, including paths in nested directories. Workflow changes require
 GitHub's Workflows permission. The publisher keeps only Contents and Pull
 requests write access and rejects these submissions before minting a token.
-Use the signed local PR route for workflow changes.
+For any unsupported request, use the
+[maintainer handoff](../CONTRIBUTING.md#pull-request-receipts).
+Keep all security restrictions in force. Never split a request to bypass
+an admission check.
 
 The publisher reserves `.tmp` for publisher evidence and rejects new or modified
 symlink and submodule entries. Submit only content that can appear in a public
