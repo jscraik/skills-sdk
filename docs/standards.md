@@ -497,6 +497,8 @@ Agent-Skills rule packages, or active code dependencies on those repositories.
 Intentional migration and historical provenance terms remain reader-facing SDK
 documentation.
 
+<a id="dots-policy-baseline"></a>
+
 ## SDK policy baseline
 
 Use the checkout's AGENTS.md, CONTRIBUTING.md and these standards for SDK
