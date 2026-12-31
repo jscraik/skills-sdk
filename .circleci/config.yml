@@ -31,7 +31,7 @@ jobs:
       - when:
           condition: << parameters.apply >>
           steps:
-            - run: chmod go-w -- . && bash .tessl/install-pr-create-profile.sh
+            - run: chmod go-w -- . && bash scripts/publisher-preflight.sh
             - run: /usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved
       - store_artifacts:
           path: .tmp/publisher-cleanup.json
@@ -43,32 +43,8 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Verify protected Dots installation and checkout binding
-          command: |
-            set -euo pipefail
-            test "$(uname -m)" = x86_64
-            sudo -n /usr/bin/true
-            # The executor image creates the checkout directory group-writable.
-            chmod go-w -- .
-            stat -c 'Publisher checkout owner=%u mode=%a' .
-            bash .tessl/install-pr-create-profile.sh
-
-            helper="$HOME/.codex/scripts/pr-readiness.py"
-            /usr/bin/python3 -I -B "$helper" --check-installation
-            outside="$(mktemp -d)"
-            trap 'rmdir -- "$outside"' EXIT
-            for target in repo-root receipt; do
-              path="$outside"
-              if [[ "$target" == receipt ]]; then
-                path="$outside/receipt.json"
-              fi
-              status=0
-              output="$(/usr/bin/python3 -I -B "$helper" --phase create --check-receipt "--$target" "$path" 2>&1)" || status=$?
-              printf '%s\n' "$output"
-              test "$status" -eq 2
-              [[ "$output" == *outside*checkout* ]]
-              printf 'Rejected outside-checkout --%s (exit %s)\n' "$target" "$status"
-            done
+          name: Verify publisher tools and checkout
+          command: chmod go-w -- . && bash scripts/publisher-preflight.sh
 
   cloud-publisher:
     parameters:
@@ -90,6 +66,7 @@ jobs:
     steps:
       - checkout:
           method: full
+      - run: chmod go-w -- . && bash scripts/publisher-preflight.sh
       - run:
           name: Publish verified draft from trusted main
           command: /usr/bin/python3 -I -B scripts/circleci_publisher.py

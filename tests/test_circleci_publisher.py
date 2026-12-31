@@ -22,12 +22,11 @@ NEW_FILE = (
     b"diff --git a/note.md b/note.md\nnew file mode 100644\n"
     b"--- /dev/null\n+++ b/note.md\n@@ -0,0 +1 @@\n+Publisher test\n"
 )
-PUBLICATION_EVENTS = ["prepare", "base", "mint token", "sign", "push"]
+PUBLICATION_EVENTS = ["prepare", "base", "mint token", "sign", "verify tree", "push"]
 RECEIPT_EVENTS = [
     *PUBLICATION_EVENTS,
     "verify pushed head and signature",
-    "Write Dots create receipt",
-    "Verify Dots create receipt",
+    "verify tree",
 ]
 
 
@@ -129,12 +128,12 @@ def test_rejects_staged_symlink(
 
 
 def _fake_receipt(monkeypatch: pytest.MonkeyPatch, status: str, events: list[str]) -> None:
-    def run(_runner: publisher.Runner, label: str, *args: str, **_: Any) -> bytes:
-        assert "--phase" in args
-        events.append(label)
-        return json.dumps({"status": status, "repo": {"head_sha": HEAD, "base_sha": "a" * 40}}).encode()
+    def verify(*_: Any) -> None:
+        events.append("verify tree")
+        if status != "pass" and events.count("verify tree") == 2:
+            raise publisher.PublisherError("receipt did not admit head")
 
-    monkeypatch.setattr(publisher.Runner, "run", run)
+    monkeypatch.setattr(publisher, "_verify_receipt", verify)
 
 
 def _step[T](events: list[str], name: str, result: T) -> T:
@@ -147,7 +146,7 @@ def _fake_publication(monkeypatch: pytest.MonkeyPatch, status: str, log: list[st
     monkeypatch.setattr(publisher, "_remote_ref", lambda *_: "")
     monkeypatch.setattr(publisher, "_require_remote_base", lambda *_: log.append("base"))
     monkeypatch.setattr(publisher, "_installation_token", lambda *_: _step(log, "mint token", "fixture"))
-    monkeypatch.setattr(publisher, "_install_dots", lambda *_: Path("scope.json"))
+    monkeypatch.setattr(publisher, "_admitted_tree", lambda *_: "c" * 40)
     monkeypatch.setattr(publisher, "_sign", lambda *_: _step(log, "sign", HEAD))
     monkeypatch.setattr(publisher, "_publish_branch", lambda *_: log.append("push"))
     monkeypatch.setattr(publisher, "_verify_pushed", lambda *_: log.append("verify pushed head and signature"))
@@ -167,7 +166,7 @@ def test_creates_draft_after_verified_receipt(monkeypatch: pytest.MonkeyPatch, t
     events: list[str] = []
     _fake_publication(monkeypatch, "pass", events)
     assert _publish_fixture(tmp_path) == {"pr_url": "fixture", "head_sha": HEAD}
-    assert events == [*RECEIPT_EVENTS, "draft"]
+    assert events == [*RECEIPT_EVENTS, "base", "draft"]
 
 
 def test_failed_receipt_stops_before_draft(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -341,7 +340,8 @@ def test_publisher_binds_trigger_inputs_as_data() -> None:
         "SDK_PUBLISHER_WEBHOOK_EVENT_TRIGGER_ID": "<< parameters.webhook_trigger_id >>",
     }
     assert job["steps"][0] == {"checkout": {"method": "full"}}
-    assert job["steps"][1]["run"]["command"] == "/usr/bin/python3 -I -B scripts/circleci_publisher.py"
+    assert job["steps"][1]["run"] == "chmod go-w -- . && bash scripts/publisher-preflight.sh"
+    assert job["steps"][2]["run"]["command"] == "/usr/bin/python3 -I -B scripts/circleci_publisher.py"
 
 
 def test_publisher_routes_api_and_custom_webhook_separately() -> None:
@@ -498,3 +498,44 @@ def test_rejects_arbitrary_url_in_submission_reference() -> None:
     """Only a fixed-shape immutable GitHub reference can reach the fetcher."""
     with pytest.raises(publisher.PublisherError, match="Submission reference"):
         publisher.load_submission("https://example.org/untrusted")
+
+
+def test_real_receipt(tmp_path: Path, checkout: tuple[publisher.Runner, publisher.Runner, publisher.Request]) -> None:
+    """Bind the exact branch, parent, tree and scope to an isolated candidate."""
+    trusted, candidate, request = checkout
+    publisher.prepare(trusted, candidate, request, tmp_path)
+    tree = publisher._admitted_tree(candidate)
+    candidate.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "Test")
+    head = candidate.git("rev-parse", "HEAD").decode().strip()
+    publisher._verify_receipt(candidate, tree, request, head)
+    with pytest.raises(publisher.PublisherError, match="scope"):
+        publisher._verify_receipt(candidate, tree, replace(request, scope=("other.md",)), head)
+    with pytest.raises(publisher.PublisherError, match="admission"):
+        publisher._verify_receipt(candidate, "a" * 40, request, head)
+    candidate.git("remote", "set-url", "origin", "https://example.invalid")
+    with pytest.raises(publisher.PublisherError, match="destination"):
+        publisher._verify_receipt(candidate, tree, request, head)
+
+
+def test_api_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the fixed repository draft endpoint admits a POST."""
+    runner = publisher.Runner(ROOT)
+    with pytest.raises(publisher.PublisherError, match="target"):
+        publisher._github(runner, "fixture", f"{publisher.API}/issues", {"draft": True})
+    with pytest.raises(publisher.PublisherError, match="target"):
+        publisher._github(runner, "fixture", "repos/other/project/pulls")
+
+
+def test_git_auth_is_ephemeral(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Confine the installation token to the repository and suppress HTTP redirects."""
+
+    def capture(_runner: publisher.Runner, _label: str, *args: str, **kwargs: Any) -> bytes:
+        env = kwargs["env"]
+        assert env["GIT_CONFIG_KEY_0"] == f"http.{publisher.ORIGIN}.extraHeader"
+        assert env["GIT_CONFIG_KEY_1"] == "http.followRedirects" and env["GIT_CONFIG_VALUE_1"] == "false"
+        assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+        assert "GH_TOKEN" not in env and "fixture" not in str(args)
+        return b""
+
+    monkeypatch.setattr(publisher.Runner, "run", capture)
+    publisher.Runner(tmp_path).git("push", publisher.ORIGIN, token="fixture")

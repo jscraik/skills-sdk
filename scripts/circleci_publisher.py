@@ -34,7 +34,6 @@ SHA = re.compile(r"[a-f0-9]{40}")
 FIELDS = {"schema", "base_sha", "patch", "scope", "title", "body"}
 PYTHON = "/usr/bin/python3"
 GIT = "/usr/bin/git"
-GH = "/opt/dots-hook-tools/current/bin/gh"
 KEYGEN = "/usr/bin/ssh-keygen"
 OPENSSL = "/usr/bin/openssl"
 MAX_TOKEN_RESPONSE = 64 * 1024
@@ -189,17 +188,28 @@ class Runner:
         """Keep Git away from the worker's global settings and interactive prompts."""
         environment = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
         if token:
-            environment["GH_TOKEN"] = token
+            auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+            environment.update(
+                GIT_CONFIG_COUNT="2",
+                GIT_CONFIG_KEY_0=f"http.{ORIGIN}.extraHeader",
+                GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}",
+                GIT_CONFIG_KEY_1="http.followRedirects",
+                GIT_CONFIG_VALUE_1="false",
+            )
         return self.run(f"git {arguments[0]}", GIT, *arguments, data=data, env=environment)
 
 
-def _github(runner: Runner, token: str, endpoint: str, payload: dict[str, object] | None = None) -> Any:
-    args = [GH, "api", "--hostname", "github.com", endpoint]
-    if payload is not None:
-        args += ["--method", "POST", "--input", "-"]
+def _github(_runner: Runner, token: str, endpoint: str, payload: dict[str, object] | None = None) -> Any:
+    if not endpoint.startswith(f"{API}/") or (payload is not None and endpoint != f"{API}/pulls"):
+        raise PublisherError("Unexpected GitHub API target")
     data = json.dumps(payload).encode() if payload is not None else None
-    output = runner.run("GitHub API request", *args, data=data, env={"GH_TOKEN": token, "GH_PROMPT_DISABLED": "1"})
-    return json.loads(output)
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    request = HttpRequest(f"https://api.github.com/{endpoint}", data=data, headers=headers)
+    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=30) as response:
+        body = response.read(8_388_609)
+    if len(body) > 8_388_608:
+        raise PublisherError("Oversized GitHub response")
+    return json.loads(body, object_pairs_hook=_unique_object)
 
 
 def _checkout(trusted: Runner, candidate: Runner, request: Request) -> None:
@@ -345,15 +355,6 @@ def _sign(candidate: Runner, title: str, scratch: Path) -> str:
     return candidate.git("rev-parse", "HEAD").decode().strip()
 
 
-def _install_dots(trusted: Runner, candidate: Runner, request: Request) -> Path:
-    candidate.run(
-        "Protected Dots installation", "/usr/bin/bash", str(trusted.directory / ".tessl/install-pr-create-profile.sh")
-    )
-    path = candidate.directory / ".tmp/publisher-scope.json"
-    path.write_text(json.dumps(request.scope), encoding="utf-8")
-    return path
-
-
 def _verify_pushed(candidate: Runner, branch: str, head: str, token: str) -> None:
     ref = _github(candidate, token, f"{API}/git/ref/heads/{branch}")
     commit = _github(candidate, token, f"{API}/commits/{head}")
@@ -364,23 +365,29 @@ def _verify_pushed(candidate: Runner, branch: str, head: str, token: str) -> Non
         raise PublisherError("GitHub did not verify the pushed commit signature")
 
 
-def _receipt_args(scope: Path) -> tuple[str, ...]:
-    helper = str(Path.home() / ".codex/scripts/pr-readiness.py")
-    return PYTHON, "-I", "-B", helper, "--phase", "create", "--scope-file", str(scope), "--json"
+def _admitted_tree(candidate: Runner) -> str:
+    if candidate.git("remote", "get-url", "--push", "origin").decode().strip() != ORIGIN:
+        raise PublisherError("Unexpected publisher destination")
+    return candidate.git("write-tree").decode().strip()
 
 
-def _verify_receipt(candidate: Runner, scope: Path, request: Request, head: str, token: str) -> None:
-    args = _receipt_args(scope)
-    environment = {"GH_TOKEN": token}
-    candidate.run("Write Dots create receipt", *args, "--write-receipt", env=environment)
-    target = ("--expected-repo", REPOSITORY, "--expected-base", "main", "--expected-head", request.branch)
-    output = candidate.run("Verify Dots create receipt", *args, "--check-receipt", *target, env=environment)
-    receipt = json.loads(output)
-    if receipt["status"] != "pass" or receipt["repo"]["head_sha"] != head:
-        raise PublisherError("Dots create receipt did not admit the pushed head")
-    if receipt["repo"]["base_sha"] != request.base_sha:
-        raise PublisherError("Dots create receipt does not match the request base")
-    print(f"GitHub signature and Dots create receipt verified for {head}", flush=True)
+def _dirty(candidate: Runner, tree: str) -> bool:
+    return bool(candidate.git("status", "--porcelain", "-z")) or _admitted_tree(candidate) != tree
+
+
+def _verify_receipt(candidate: Runner, tree: str, request: Request, head: str) -> None:
+    """Recompute the create receipt in memory, without accepting paths or executing candidate code."""
+    if not SHA.fullmatch(head) or not SHA.fullmatch(tree):
+        raise PublisherError("Invalid commit or tree identity")
+    identity = candidate.git("show", "-s", "--format=%H %P %T", "HEAD").decode().strip()
+    branch = candidate.git("symbolic-ref", "HEAD").decode().strip()
+    if identity != f"{head} {request.base_sha} {tree}":
+        raise PublisherError("Signed commit differs from admission")
+    names = candidate.git("diff", "--name-only", "--no-renames", "-z", request.base_sha, head)
+    if tuple(sorted(names.decode().rstrip("\0").split("\0"))) != request.scope:
+        raise PublisherError("Signed commit differs from exact request scope")
+    if branch != f"refs/heads/{request.branch}" or _dirty(candidate, tree):
+        raise PublisherError("Candidate changed after signing")
 
 
 def _draft_header(pr: Any, request: Request, head: str, url: str) -> dict[str, str]:
@@ -411,16 +418,13 @@ def _open_draft(candidate: Runner, request: Request, head: str, token: str) -> d
     return _draft_header(pr, request, head, f"https://github.com/{REPOSITORY}/pull/{number}")
 
 
-def _publish_branch(candidate: Runner, ref: str, base: str, token: str) -> None:
+def _publish_branch(candidate: Runner, ref: str, base: str, token: str, head: str) -> None:
     _require_remote_base(candidate, base)
-    helper = f"!{GH} auth git-credential"
-    candidate.git(
-        "-c", "credential.helper=", "-c", f"credential.helper={helper}", "push", "origin", f"HEAD:{ref}", token=token
-    )
+    candidate.git("push", f"--force-with-lease={ref}:", ORIGIN, f"{head}:{ref}", token=token)
 
 
 def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path) -> dict[str, str]:
-    """Sign and publish only an admitted request with a verified Dots create receipt."""
+    """Sign and publish only an admitted request with a verified create receipt."""
     prepare(trusted, candidate, request, scratch)
     _require_remote_base(candidate, request.base_sha)
     ref = f"refs/heads/{request.branch}"
@@ -428,11 +432,13 @@ def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path)
         raise PublisherError(f"Publisher branch {request.branch} exists. Read GitHub before retrying")
     print(f"Publishing branch {request.branch}", flush=True)
     token = _installation_token(trusted, scratch)
-    scope = _install_dots(trusted, candidate, request)
+    tree = _admitted_tree(candidate)
     head = _sign(candidate, request.title, scratch)
-    _publish_branch(candidate, ref, request.base_sha, token)
+    _verify_receipt(candidate, tree, request, head)
+    _publish_branch(candidate, ref, request.base_sha, token, head)
     _verify_pushed(candidate, request.branch, head, token)
-    _verify_receipt(candidate, scope, request, head, token)
+    _verify_receipt(candidate, tree, request, head)
+    _require_remote_base(candidate, request.base_sha)
     return _open_draft(candidate, request, head, token)
 
 

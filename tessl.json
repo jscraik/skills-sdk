@@ -16,7 +16,7 @@
           "actionOnly": true
         }
       },
-      "instructions": "Branch: main. Expected SDK commit: {{ inputs.EXPECTED_HEAD }}. Require a full commit SHA and verify it before running either measured hook. Report both hook exits, AGENT, WORKDIR and pinned tool versions. After setup run only the focused smoke from the checked repository root: (umask 0077; MISE_CEILING_PATHS=\"$PWD/..\" MISE_TRUSTED_CONFIG_PATHS=\"$PWD/.mise.toml\" mise exec -- uv run --frozen --no-sync pytest tests/test_tessl_cloud_setup.py tests/test_circleci_mise_bootstrap.py). Report the exact revision, command, exit, test count and first blocker. Keep source unchanged. Return after the smoke and do not start other work."
+      "instructions": "Verify main HEAD equals the full SHA {{ inputs.EXPECTED_HEAD }} before both measured hooks. Report revision, hook exits, AGENT, WORKDIR and tool versions. From the checkout root run only (umask 0077; MISE_CEILING_PATHS=\"$PWD/..\" MISE_TRUSTED_CONFIG_PATHS=\"$PWD/.mise.toml\" mise exec -- uv run --frozen --no-sync pytest tests/test_tessl_cloud_setup.py tests/test_circleci_mise_bootstrap.py). Report command, exit, count and first blocker. Leave source unchanged and stop."
     }
   },
   "triggers": {},

@@ -116,14 +116,14 @@ whether hosted validation uses the full or ordinary-prose route.
 
 Use Conventional Commit subjects and native Git signing. Keep hooks enabled.
 
-- Before creating a PR, list its exact repository-relative paths in a scope
-  file and run
-  `python3 ~/.codex/scripts/pr-readiness.py --phase create --scope-file <scope-file> --write-receipt`.
-- Before updating a PR description or claiming merge readiness, run
-  `python3 ~/.codex/scripts/pr-readiness.py --phase update --scope-file <scope-file> --write-receipt`
-  against the current hosted head.
-- Refresh a PR description through the projected
-  `python3 ~/.codex/scripts/pr-body-refresh.py` helper. Follow the
+- Submit the exact repository-relative scope and patch through the
+  [CircleCI draft publisher](docs/circleci-publisher.md). Its create receipt
+  covers only that signed commit. Reconcile any existing branch before retrying.
+- Before updating a PR description or claiming merge readiness, require a
+  separate update receipt for the current hosted head, branch, base, scope,
+  checks, reviews and threads. Stop if that evidence is unavailable.
+- Refresh a PR description only through a receipt-bound, body-only helper.
+  Stop if no approved helper is available. Follow the
   [PR template and receipt guidance](docs/standards.md#pull-request-contract-provenance)
   for the trusted-base template check and the bounded metadata-repair route.
 
