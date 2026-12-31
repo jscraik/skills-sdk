@@ -123,7 +123,11 @@ Use Conventional Commit subjects and native Git signing. Keep hooks enabled.
   separate update receipt for the current hosted head, branch, base, scope,
   checks, reviews and threads. Stop if that evidence is unavailable.
 - Refresh a PR description only through a receipt-bound, body-only helper.
-  Stop if no approved helper is available. Follow the
+  This repository ships no general update helper. The CircleCI publisher
+  handles creation only. Ask a maintainer to identify the approved validator
+  and body writer for the specific PR. Record the tool versions and receipt
+  with the review evidence. If either tool is unavailable, leave the description
+  unchanged and keep the PR blocked. Follow the
   [PR template and receipt guidance](docs/standards.md#pull-request-contract-provenance)
   for the trusted-base template check and the bounded metadata-repair route.
 

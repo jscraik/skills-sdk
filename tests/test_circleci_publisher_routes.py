@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
+
+from scripts import circleci_publisher as publisher
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,3 +54,19 @@ def test_only_the_dedicated_publisher_webhook_skips_validation() -> None:
         {"osv-audit": {"requires": ["prepare"]}},
         {"validate": {"requires": ["tests", "installed", "osv-audit"]}},
     ]
+
+
+def test_api_deadline_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate a deadline during a request without accessing the network."""
+    alarms: list[int] = []
+    previous = publisher.signal.getsignal(publisher.signal.SIGALRM)
+
+    def expire(*_args: object) -> None:
+        publisher.signal.raise_signal(publisher.signal.SIGALRM)
+
+    monkeypatch.setattr(publisher.signal, "alarm", alarms.append)
+    monkeypatch.setattr(publisher, "build_opener", expire)
+    with pytest.raises(publisher.PublisherError, match="deadline"):
+        publisher._github(publisher.Runner(Path.cwd()), "fixture", f"{publisher.API}/pulls")
+    assert alarms == [180, 0]
+    assert publisher.signal.getsignal(publisher.signal.SIGALRM) == previous

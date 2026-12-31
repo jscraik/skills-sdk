@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,10 +33,8 @@ GIST_REF = re.compile(r"([a-f0-9]{32}):([a-f0-9]{40}):([a-f0-9]{64})")
 GIST_FILE = "request.json"
 SHA = re.compile(r"[a-f0-9]{40}")
 FIELDS = {"schema", "base_sha", "patch", "scope", "title", "body"}
-PYTHON = "/usr/bin/python3"
-GIT = "/usr/bin/git"
-KEYGEN = "/usr/bin/ssh-keygen"
-OPENSSL = "/usr/bin/openssl"
+PYTHON, GIT = "/usr/bin/python3", "/usr/bin/git"
+KEYGEN, OPENSSL = "/usr/bin/ssh-keygen", "/usr/bin/openssl"
 MAX_TOKEN_RESPONSE = 64 * 1024
 
 
@@ -173,12 +172,7 @@ class Runner:
         environment = {"HOME": str(Path.home()), "PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"}
         environment.update(env or {})
         result = subprocess.run(
-            command,
-            cwd=self.directory,
-            input=data if data is not None else b"",
-            capture_output=True,
-            timeout=180,
-            env=environment,
+            command, cwd=self.directory, input=data or b"", capture_output=True, timeout=180, env=environment
         )
         if result.returncode:
             raise PublisherError(f"{label} failed (exit {result.returncode})")
@@ -204,13 +198,26 @@ def _validate_endpoint(endpoint: str, payload: dict[str, object] | None) -> None
         raise PublisherError("Unexpected GitHub API target")
 
 
+def _encode(payload: dict[str, object] | None) -> bytes | None:
+    return json.dumps(payload).encode() if payload is not None else None
+
+
+def _deadline(_signum: int, _frame: object) -> None:
+    raise PublisherError("GitHub deadline exceeded. Read back before retrying.")
+
+
 def _github(_runner: Runner, token: str, endpoint: str, payload: dict[str, object] | None = None) -> Any:
     _validate_endpoint(endpoint, payload)
-    data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    request = HttpRequest(f"https://api.github.com/{endpoint}", data=data, headers=headers)
-    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=30) as response:
-        body = response.read(8_388_609)
+    request = HttpRequest(f"https://api.github.com/{endpoint}", _encode(payload), headers)
+    previous = signal.signal(signal.SIGALRM, _deadline)
+    try:
+        signal.alarm(180)
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=30) as response:
+            body = response.read(8_388_609)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
     if len(body) > 8_388_608:
         raise PublisherError("Oversized GitHub response")
     return json.loads(body, object_pairs_hook=_unique_object)
@@ -228,16 +235,10 @@ def _checkout(trusted: Runner, candidate: Runner, request: Request) -> None:
 
 def _validate_body(trusted: Runner, body: str, body_path: Path) -> None:
     body_path.write_text(body, encoding="utf-8")
-    trusted.run(
-        "Trusted PR template validation",
-        PYTHON,
-        "-I",
-        ".github/scripts/validate_pr_template_body.py",
-        "--template",
-        ".github/PULL_REQUEST_TEMPLATE.md",
-        "--body-file",
-        str(body_path),
-    )
+    validator = ".github/scripts/validate_pr_template_body.py"
+    template = ".github/PULL_REQUEST_TEMPLATE.md"
+    args = (PYTHON, "-I", validator, "--template", template, "--body-file", str(body_path))
+    trusted.run("Trusted PR template validation", *args)
 
 
 def _validate_staged_modes(candidate: Runner) -> None:
@@ -489,9 +490,7 @@ def main() -> int:
         print(f"Publisher stopped: {error}", file=sys.stderr)
         return 1
     except (ValueError, KeyError, TypeError, OSError, RecursionError, subprocess.SubprocessError):
-        print(
-            "Publisher stopped: invalid input or incomplete verification. Read back before retrying.", file=sys.stderr
-        )
+        print("Publisher stopped: incomplete verification. Read back before retrying.", file=sys.stderr)
         return 1
     return 0
 
