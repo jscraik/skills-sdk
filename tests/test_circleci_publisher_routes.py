@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -70,3 +72,25 @@ def test_api_deadline_restored(monkeypatch: pytest.MonkeyPatch) -> None:
         publisher._github(publisher.Runner(Path.cwd()), "fixture", f"{publisher.API}/pulls")
     assert alarms == [180, 0]
     assert publisher.signal.getsignal(publisher.signal.SIGALRM) == previous
+
+
+def _preflight(root: Path) -> subprocess.CompletedProcess[str]:
+    script = ROOT / "scripts/publisher-preflight.sh"
+    return subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True)
+
+
+def test_preflight_checkout(tmp_path: Path) -> None:
+    """Exercise the actual gate without a network connection or credentials."""
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
+    origin = ["git", "remote", "add", "origin", "https://github.com/example/other.git"]
+    subprocess.run(origin, cwd=tmp_path, check=True)
+    result = _preflight(tmp_path)
+    assert result.returncode and "unexpected repository origin" in result.stderr
+    update = ["git", "remote", "set-url", "origin", "https://github.com/jscraik/skills-sdk.git"]
+    subprocess.run(update, cwd=tmp_path, check=True)
+    result = _preflight(tmp_path)
+    if sys.platform == "linux":
+        assert result.returncode == 0, result.stderr
+    (tmp_path / ".tmp").symlink_to(tmp_path, target_is_directory=True)
+    result = _preflight(tmp_path)
+    assert result.returncode and "ownership or link" in result.stderr
