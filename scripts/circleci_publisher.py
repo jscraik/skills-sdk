@@ -199,9 +199,13 @@ class Runner:
         return self.run(f"git {arguments[0]}", GIT, *arguments, data=data, env=environment)
 
 
-def _github(_runner: Runner, token: str, endpoint: str, payload: dict[str, object] | None = None) -> Any:
+def _validate_endpoint(endpoint: str, payload: dict[str, object] | None) -> None:
     if not endpoint.startswith(f"{API}/") or (payload is not None and endpoint != f"{API}/pulls"):
         raise PublisherError("Unexpected GitHub API target")
+
+
+def _github(_runner: Runner, token: str, endpoint: str, payload: dict[str, object] | None = None) -> Any:
+    _validate_endpoint(endpoint, payload)
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     request = HttpRequest(f"https://api.github.com/{endpoint}", data=data, headers=headers)
@@ -371,22 +375,22 @@ def _admitted_tree(candidate: Runner) -> str:
     return candidate.git("write-tree").decode().strip()
 
 
-def _dirty(candidate: Runner, tree: str) -> bool:
-    return bool(candidate.git("status", "--porcelain", "-z")) or _admitted_tree(candidate) != tree
-
-
-def _verify_receipt(candidate: Runner, tree: str, request: Request, head: str) -> None:
-    """Recompute the create receipt in memory, without accepting paths or executing candidate code."""
+def _verify_identity(candidate: Runner, tree: str, request: Request, head: str) -> None:
     if not SHA.fullmatch(head) or not SHA.fullmatch(tree):
         raise PublisherError("Invalid commit or tree identity")
     identity = candidate.git("show", "-s", "--format=%H %P %T", "HEAD").decode().strip()
-    branch = candidate.git("symbolic-ref", "HEAD").decode().strip()
     if identity != f"{head} {request.base_sha} {tree}":
         raise PublisherError("Signed commit differs from admission")
+
+
+def _verify_receipt(candidate: Runner, tree: str, request: Request, head: str) -> None:
+    _verify_identity(candidate, tree, request, head)
+    branch = candidate.git("symbolic-ref", "HEAD").decode().strip()
     names = candidate.git("diff", "--name-only", "--no-renames", "-z", request.base_sha, head)
     if tuple(sorted(names.decode().rstrip("\0").split("\0"))) != request.scope:
         raise PublisherError("Signed commit differs from exact request scope")
-    if branch != f"refs/heads/{request.branch}" or _dirty(candidate, tree):
+    status = candidate.git("status", "--porcelain", "-z")
+    if (branch, status, _admitted_tree(candidate)) != (f"refs/heads/{request.branch}", b"", tree):
         raise PublisherError("Candidate changed after signing")
 
 
@@ -403,13 +407,8 @@ def _draft_header(pr: Any, request: Request, head: str, url: str) -> dict[str, s
 
 
 def _open_draft(candidate: Runner, request: Request, head: str, token: str) -> dict[str, str]:
-    payload: dict[str, object] = {
-        "title": request.title,
-        "body": request.body,
-        "base": "main",
-        "head": request.branch,
-        "draft": True,
-    }
+    payload: dict[str, object] = {"title": request.title, "body": request.body, "base": "main"}
+    payload.update(head=request.branch, draft=True)
     created = _github(candidate, token, f"{API}/pulls", payload)
     number = created["number"]
     if type(number) is not int or number <= 0:
@@ -423,14 +422,18 @@ def _publish_branch(candidate: Runner, ref: str, base: str, token: str, head: st
     candidate.git("push", f"--force-with-lease={ref}:", ORIGIN, f"{head}:{ref}", token=token)
 
 
-def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path) -> dict[str, str]:
-    """Sign and publish only an admitted request with a verified create receipt."""
-    prepare(trusted, candidate, request, scratch)
+def _available_ref(candidate: Runner, request: Request) -> str:
     _require_remote_base(candidate, request.base_sha)
     ref = f"refs/heads/{request.branch}"
     if _remote_ref(candidate, ref):
         raise PublisherError(f"Publisher branch {request.branch} exists. Read GitHub before retrying")
-    print(f"Publishing branch {request.branch}", flush=True)
+    return ref
+
+
+def publish(trusted: Runner, candidate: Runner, request: Request, scratch: Path) -> dict[str, str]:
+    """Sign and publish only an admitted request with a verified create receipt."""
+    prepare(trusted, candidate, request, scratch)
+    ref = _available_ref(candidate, request)
     token = _installation_token(trusted, scratch)
     tree = _admitted_tree(candidate)
     head = _sign(candidate, request.title, scratch)
