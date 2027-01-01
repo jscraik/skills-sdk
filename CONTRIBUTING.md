@@ -11,8 +11,8 @@
 4. Run the [required local checks](#before-commit-and-pr) and record each
    command and outcome.
 5. Sign the commit using the configured Git signer. Fill in the
-   [PR template](.github/PULL_REQUEST_TEMPLATE.md) and run the
-   [create readiness gate](#pull-request-receipts).
+   [PR template](.github/PULL_REQUEST_TEMPLATE.md) and complete the
+   [creation checks](#pull-request-receipts).
 6. Check [the merge requirements](#before-merge) for the exact candidate.
 
 Follow the [verification guide](CODESTYLE.md#verification-for-maintainers-and-agents)
@@ -27,7 +27,7 @@ on the first line. For example, `- Reject empty evaluation evidence.`
 Keep historical entries intact. Moving an old bullet, adding a link or
 writing a placeholder does not count.
 
-Use the existing **Compatibility impact** field in the PR description.
+Use the **Compatibility** field in the shared PR description.
 
 - Start with `Breaking:` for a breaking change. Include a new bullet such as
   `- Migration: Replace the old option with the new name.`
@@ -40,12 +40,14 @@ Use the existing **Compatibility impact** field in the PR description.
   Reviewers check the reason and the accuracy of release notes.
 
 Documentation, tests and routine maintenance alone normally need no entry.
-Before publication, check the committed branch against its common ancestor
-with current `origin/main`. Replace `pr-body.md` with your local draft path.
+Before publication, use a clean, trusted checkout of the current base.
+Set `candidate` to the fetched branch's full commit ID and `body` to the
+draft file outside the checkout. Validate the proposed description against
+the base's template and validator.
 
 ```bash
-base="$(git merge-base origin/main HEAD)" &&
-  python3 .github/scripts/validate_pr_template_body.py --base "$base" --head HEAD --body-file pr-body.md
+base="$(git merge-base HEAD "$candidate")" &&
+  python3 .github/scripts/validate_pr_template_body.py --base "$base" --head "$candidate" --body-file "$body"
 ```
 
 Without a revision pair the validator checks the description alone.
@@ -85,6 +87,21 @@ and review still apply.
 ## Validation and delivery
 
 ### Before commit and PR
+
+Run commands from the repository checkout root. For example, to check
+Python structure without loading a parent project's mise configuration, run
+
+```bash
+MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen pytest tests/test_python_shape.py -q
+```
+
+Use the [shared template](.github/PULL_REQUEST_TEMPLATE.md) unchanged.
+For a template migration, write the transition PR against the trusted
+base and test the replacement separately. Include one Command line for
+`bash scripts/validate-repository.sh` and explain any blocked or skipped
+check. Use `- [ ] **(Pending)**` before the exact text of an open item.
+Record Tessl under **Independent review and approvals** and give both
+code and security results under **Codex**.
 
 - Run focused checks for the affected behaviour, including relevant rejected
   and boundary cases. Public contract changes need schema, behaviour and

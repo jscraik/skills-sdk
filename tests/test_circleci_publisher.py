@@ -36,8 +36,8 @@ def _template_body() -> str:
     completed = [f"{line} Fixture evidence." if line.endswith(":") else line for line in template.splitlines()]
     body = "\n".join(completed).replace("- [ ] ", "- [x] ")
     return body.replace(
-        "Regression coverage: Fixture evidence.",
-        "Regression coverage: Fixture evidence.\n- Command: `bash scripts/validate-repository.sh` -> pass",
+        "- Command: Fixture evidence.",
+        "- Command: `bash scripts/validate-repository.sh` -> pass",
     )
 
 

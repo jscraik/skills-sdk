@@ -12,10 +12,11 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+ADVISORY_EVIDENCE = frozenset({"PR structure", "Evidence categories", "PR artifacts"})
 SECTION_RE = re.compile(r"^## (?P<title>.+?)\s*$", re.MULTILINE)
 CHECKBOX_RE = re.compile(r"^- \[(?P<state>[ xX])\] (?P<label>.+?)\s*$", re.MULTILINE)
 FIELD_LINE_RE = re.compile(
-    r"^(?:  (?=- (?:Tessl approval|Code review|Security review):))?- (?P<label>[^:\n]+):(?P<value>.*)$",
+    r"^- (?P<label>[^:\n]+):(?P<value>.*)$",
     re.MULTILINE,
 )
 STATUS_RE = re.compile(r"^\*\*\((?:pending|n\.a\.|n/a|not applicable)\)\*\*\s*", re.IGNORECASE)
@@ -31,7 +32,7 @@ LOCAL_ABSOLUTE_PATH_RE = re.compile(
 )
 COMMAND_RE = re.compile(
     r"^-\s*Command:\s*(?:`[^\n`]+`|(?=\S).*?\S)\s*->\s*"
-    r"(?:(?:pass|fail)(?:\s*\([^)]+\)\.?)?|blocked\s*\([^)]+\))\s*$",
+    r"(?:(?:pass|fail)(?:\s*\([^)]+\)\.?)?|(?:blocked|not run)\s*\([^)]+\))\s*$",
     re.IGNORECASE,
 )
 PASS_DETAIL_RE = re.compile(r"->\s*pass\s*\((?P<detail>[^)]*)\)\.?\s*$", re.IGNORECASE)
@@ -171,12 +172,19 @@ def _structure_errors(contract: TemplateContract, body: str) -> list[str]:
 
 def _section_field_errors(section: str, expected: tuple[str, ...], block: str) -> list[str]:
     values, counts = _field_values(block)
+    if section == "Evidence":
+        expected = _evidence_labels(expected, values)
     return [
         *_field_count_errors(section, expected, counts),
         *_empty_field_errors(section, expected, values),
         *_unexplained_field_errors(section, expected, values),
         *(f"Unexpected field in ## {section}: {field}:" for field in values if field not in expected),
     ]
+
+
+def _evidence_labels(expected: tuple[str, ...], values: dict[str, str]) -> tuple[str, ...]:
+    omitted = ADVISORY_EVIDENCE.difference(values)
+    return tuple(field for field in expected if field not in omitted)
 
 
 def _field_count_errors(section: str, expected: tuple[str, ...], counts: Counter[str]) -> list[str]:
@@ -374,7 +382,7 @@ def _internal_path(path: str) -> bool:
 def _changelog_result(base: str, head: str, body: str) -> str:
     paths = _affected(base, head)
     fields, _ = _field_values(_section_blocks(_visible(body)).get("Impact and risk", ""))
-    impact = fields.get("Compatibility impact", "")
+    impact = fields.get("Compatibility", "")
     if not paths and not impact.casefold().startswith(("breaking:", "security:")):
         _check_preservation(_changelog(base), _changelog(head))
         return "no package or dependency changes"
@@ -382,7 +390,7 @@ def _changelog_result(base: str, head: str, body: str) -> str:
     if entries:
         return _check_migration(entries, impact)
     if _internal_only(paths, impact):
-        return "internal exemption declared in Compatibility impact, verify during review"
+        return "internal exemption declared in Compatibility, verify during review"
     raise ValueError("Add a new descriptive '- ' bullet to ## Unreleased in CHANGELOG.md. See CONTRIBUTING.md.")
 
 

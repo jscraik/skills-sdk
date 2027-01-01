@@ -199,8 +199,8 @@ def _review_body() -> str:
     body = (ROOT / ".github/PULL_REQUEST_TEMPLATE.md").read_text().replace("- [ ]", "- [x]")
     body = validator["FIELD_LINE_RE"].sub(_complete_template_field, body)
     return body.replace(
-        "- Regression coverage: repo-relative evidence",
-        "- Regression coverage: focused proof\n- Command: `bash scripts/validate-repository.sh` -> pass",
+        "- Command:\n",
+        "- Command: `bash scripts/validate-repository.sh` -> pass\n",
     )
 
 
