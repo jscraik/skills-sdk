@@ -32,10 +32,7 @@ THREADS = """query($number:Int!, $cursor:String) {
     pullRequest(number:$number) {
       headRefOid baseRefOid isDraft state reviewDecision
       reviewThreads(first:100, after:$cursor) {
-        nodes { isResolved comments(first:100) {
-          nodes { createdAt lastEditedAt }
-          pageInfo { hasNextPage }
-        } }
+        nodes { isResolved comments(first:100) { nodes { createdAt lastEditedAt } pageInfo { hasNextPage } } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -53,8 +50,12 @@ class Candidate:
     fork: bool = False
 
 
+def _targets_main(row: Row) -> bool:
+    return (row["base"]["repo"]["full_name"], row["base"]["ref"]) == (REPO, "main")
+
+
 def candidate(row: Row) -> Candidate:
-    if row["base"]["repo"]["full_name"] != REPO or row["base"]["ref"] != "main":
+    if not _targets_main(row):
         raise ValueError("unexpected target")
     if row["state"] != "open" or type(row["draft"]) is not bool:
         raise ValueError("expected open PR")
@@ -413,21 +414,12 @@ def _publish(pr: Candidate, state: str, description: str) -> None:
     description = f"PR #{pr.number} on {pr.base[:12]}: {description}"
     if _same_status(pr, state, description):
         return
-    _api(
-        f"repos/{REPO}/statuses/{pr.head}",
-        "-f",
-        f"state={state}",
-        "-f",
-        f"context={CONTEXT}",
-        "-f",
-        f"description={description}",
-    )
+    fields = ("-f", f"state={state}", "-f", f"context={CONTEXT}", "-f", f"description={description}")
+    _api(f"repos/{REPO}/statuses/{pr.head}", *fields)
 
 
 def _blocked_state(message: str) -> str:
-    if isinstance(message, Pending):
-        return "pending"
-    return "failure"
+    return "pending" if isinstance(message, Pending) else "failure"
 
 
 def _decision(pr: Candidate) -> tuple[str, str]:
@@ -464,17 +456,24 @@ def _publisher() -> bool:
     return os.getenv("GITHUB_WORKFLOW_REF") == expected and os.getenv("GITHUB_REPOSITORY") == REPO
 
 
-def _load(number: int, publish: bool) -> Candidate:
+def _inventory_candidate(number: int, head: str) -> Candidate | None:
+    row = _api(f"repos/{REPO}/pulls/{number}")
+    if row["number"] != number or _sha(row["head"]) != head:
+        raise ValueError("PR or head moved since inventory")
+    if row["state"] == "closed" and _targets_main(row):
+        return None
+    return candidate(row)
+
+
+def _load(number: int, publish: bool) -> Candidate | None:
     if not publish:
         return candidate(_api(f"repos/{REPO}/pulls/{number}"))
     head = _sha({"sha": os.environ["EXPECTED_HEAD"]})
     inventory = Candidate(number, head, "unknown", True, "")
     try:
-        if os.getenv("GITHUB_EVENT_NAME") != "schedule":
+        pr = _inventory_candidate(number, head)
+        if pr is not None and os.getenv("GITHUB_EVENT_NAME") != "schedule":
             _publish(inventory, "pending", "Refreshing review evidence")
-        pr = candidate(_api(f"repos/{REPO}/pulls/{number}"))
-        if pr.head != head:
-            raise ValueError("head moved since inventory")
         return pr
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
         _publish(inventory, "error", "Refresh PR inventory")
@@ -489,8 +488,11 @@ def main() -> int:
     if args.publish and not _publisher():
         parser.error("publication requires the trusted main workflow")
     pr = _load(args.pr, args.publish)
+    if pr is None:
+        print(f"Skipping closed PR #{args.pr}")
+        return 0
     passed = _evaluate(pr, args.publish)
-    return 0 if passed or args.publish else 1
+    return int(not any((passed, args.publish)))
 
 
 if __name__ == "__main__":
