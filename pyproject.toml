@@ -30,7 +30,7 @@ dev = [
   "pytest-xdist==3.9.0",
   "ruff==0.17.7",
   "types-jsonschema==4.26.0.20261006",
-  "types-pyyaml==6.0.12.20261206",
+  "types-pyyaml==6.0.12.20261220",
 ]
 readiness-integration = ["markdown-it-py==4.3.0"]
 
