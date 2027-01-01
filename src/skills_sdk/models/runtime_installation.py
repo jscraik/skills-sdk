@@ -15,6 +15,7 @@ from skills_sdk.models.lifecycle import (
     InstallPlan,
     RuntimeIdentifier,
     RuntimeTarget,
+    _PlanReference,
     lifecycle_text_is_public_safe,
 )
 from skills_sdk.models.package import PackageCandidateIdentity
@@ -121,7 +122,7 @@ class _CandidateBoundRuntimeEvidence(_RuntimeEvidenceContractModel):
     package_name: RuntimeIdentifier
     version: NonEmptyText
     package_digest: Sha256
-    plan_id: ReceiptId
+    plan_id: _PlanReference
     plan_sha256: Sha256
     target: RuntimeTarget
     adapter: RuntimeAdapterIdentity

@@ -28,6 +28,13 @@ breaking contract change cannot remain compatible.
   for expanded permissions. Each attempt runs the checklist once and checks
   for changes to the source, including empty directories and permissions,
   after review. Safety and scan evidence must stay current until handoff.
+
+- Breaking: Install plans now reject surrounding whitespace in plan and
+  receipt IDs. The same rule applies to receipt IDs in runtime locks and
+  plan IDs in execution evidence. Versions still allow surrounding whitespace.
+- Migration: Recover each ID from the plan or receipt that issued it and
+  pass it unchanged. Avoid trimming or reconstructing IDs.
+
 - Block a skill `name` over 64 characters and a `description` over 1,024
   characters in `validate` and `build`, as `name_too_long` and
   `description_too_long`, matching the portable Agent Skills specification. A
