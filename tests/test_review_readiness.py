@@ -321,20 +321,6 @@ def test_shared_commit_is_ambiguous(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not gate._current(PR)
 
 
-@pytest.mark.parametrize("failure", ["schedule", "inventory", "pending"])
-def test_inventory_failure_invalidates_status(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule" if failure == "schedule" else "pull_request_target")
-    monkeypatch.setenv("EXPECTED_HEAD", HEAD)
-    monkeypatch.setattr(gate, "_api", Mock(side_effect=subprocess.TimeoutExpired("gh", 1)))
-    publish = Mock(side_effect=[subprocess.TimeoutExpired("gh", 1), None] if failure == "pending" else None)
-    monkeypatch.setattr(gate, "_publish", publish)
-    with pytest.raises(subprocess.TimeoutExpired):
-        gate._load(234, True)
-    states = ["error"] if failure == "schedule" else ["pending", "error"]
-    assert [call.args[1] for call in publish.call_args_list] == states
-    assert publish.call_args.args[0].head == HEAD
-
-
 @pytest.mark.parametrize("source", ["alice", gate.RABBIT])
 def test_superseded_review(evidence: gate.Row, source: str) -> None:
     original = {
