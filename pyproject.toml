@@ -25,7 +25,7 @@ skills-sdk = "skills_sdk.cli.main:main"
 [dependency-groups]
 dev = [
   "markdown-it-py==4.3.0",
-  "mypy==2.4.1",
+  "mypy==2.5.0",
   "pytest==9.2.0",
   "pytest-xdist==3.9.0",
   "ruff==0.17.7",
