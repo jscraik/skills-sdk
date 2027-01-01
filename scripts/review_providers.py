@@ -205,7 +205,7 @@ def _clean_output(check: Row) -> bool:
 EDITS = """query($id:ID!, $cursor:String) {node(id:$id) {... on IssueComment {
     body isMinimized includesCreatedEdit userContentEdits(first:100,after:$cursor) {
       totalCount pageInfo { hasNextPage endCursor }
-      nodes { id editedAt deletedAt diff editor { ... on Bot { databaseId } } }
+      nodes { id editedAt deletedAt diff editor { ... on Bot { databaseId } ... on User { userId: databaseId } } }
     }
 }}}"""
 
@@ -270,9 +270,18 @@ def _same_source(latest: Row, node: Row, report: Row) -> bool:
 
 
 def _check_edits(rows: list[Row]) -> None:
-    for row in rows:
-        _verify_editor(row)
     _edit_order(rows)
+    for row in rows:
+        if row["deletedAt"] is not None or not row["diff"]:
+            raise ValueError("untrusted CodeRabbit edit")
+        datetime.fromisoformat(row["editedAt"])
+    _check_editors(rows)
+
+
+def _check_editors(rows: list[Row]) -> None:
+    for index, row in enumerate(rows):
+        if not _bot_edit(row) and not _autofix_toggle(rows, index):
+            raise ValueError("untrusted CodeRabbit edit")
 
 
 def _edit_order(rows: list[Row]) -> None:
@@ -283,10 +292,42 @@ def _edit_order(rows: list[Row]) -> None:
         raise ValueError("duplicate edit")
 
 
-def _verify_editor(row: Row) -> None:
-    if row["deletedAt"] is not None or row["editor"]["databaseId"] != 136622811 or not row["diff"]:
-        raise ValueError("untrusted CodeRabbit edit")
-    datetime.fromisoformat(row["editedAt"])
+def _bot_edit(row: Row) -> bool:
+    return row["editor"] == {"databaseId": 136622811}
+
+
+_LABEL = "Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts"
+_AUTOFIX = re.compile(
+    r'^- \[ \] <!-- \{"checkboxId":"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"\} --> '
+    rf'<strong title="{_LABEL}">Autofix</strong> · {_LABEL}$',
+    re.MULTILINE,
+)
+
+
+def _autofix_toggle(rows: list[Row], index: int) -> bool:
+    if not 0 < index < len(rows) - 1:
+        return False
+    newer, edit, older = rows[index - 1 : index + 2]
+    user = edit["editor"].get("userId") if isinstance(edit["editor"], dict) else None
+    if not _valid_user(user):
+        return False
+    return _between_bot_edits(older, edit, newer) and _only_checkbox(older, edit)
+
+
+def _valid_user(user: object) -> bool:
+    return type(user) is int and user > 0
+
+
+def _between_bot_edits(older: Row, edit: Row, newer: Row) -> bool:
+    return _bot_edit(older) and _bot_edit(newer) and older["editedAt"] < edit["editedAt"] < newer["editedAt"]
+
+
+def _only_checkbox(older: Row, edit: Row) -> bool:
+    before = older["diff"].replace("\r\n", "\n")
+    if not before.startswith("<!-- coderabbit-ai-generated:v1 -->\n") or "recent_review_" in before:
+        return False
+    expected, count = _AUTOFIX.subn(lambda match: match[0].replace("[ ]", "[x]"), before)
+    return count == 1 and edit["diff"].replace("\r\n", "\n") == expected
 
 
 def _panel(body: str) -> str:
@@ -323,6 +364,12 @@ def _panel_changed(diff: str, panel: str) -> bool:
 
 
 def publication(rows: list[Row], run: Row, base: str, body: str) -> bool:
+    if any(not _bot_edit(row) and row["editedAt"] >= run["started_at"] for row in rows):
+        return False
+    return _published_panel(rows, run, base, body)
+
+
+def _published_panel(rows: list[Row], run: Row, base: str, body: str) -> bool:
     # The check and review panel have different identifiers. Time the
     # introduction of this run, never a metadata refresh of the comment.
     head = run["head_sha"]
@@ -400,7 +447,7 @@ def _formal_body(report: Row, run: Row, base: str, verify: Callable[[Row], str])
         return ""
     wrapped = f"<!-- recent_review_start -->{body}<!-- recent_review_end -->"
     rows = [{"editedAt": report["submitted_at"], "diff": wrapped}]
-    return wrapped if publication(rows, run, base, wrapped) else ""
+    return wrapped if _published_panel(rows, run, base, wrapped) else ""
 
 
 def _unwrapped(body: str) -> bool:

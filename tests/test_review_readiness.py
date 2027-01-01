@@ -52,7 +52,8 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> gate.Row:
     monkeypatch.setattr(gate, "_pages", lambda path, field="": iter(_inventory(data, path)))
     monkeypatch.setattr(gate, "_discussion", lambda pr, cursor: _threads())
     monkeypatch.setattr(gate, "_current", lambda pr: True)
-    monkeypatch.setattr(gate, "_history", lambda row: [{"editedAt": row["updated_at"], "diff": row["body"]}])
+    edit = {"editor": {"databaseId": 136622811}}
+    monkeypatch.setattr(gate, "_history", lambda row: [{**edit, "editedAt": row["updated_at"], "diff": row["body"]}])
     monkeypatch.setattr(gate, "_editor_matches", lambda comment, identity: True)
     monkeypatch.setattr(gate, "_comment_time", lambda review: review["submitted_at"])
     return data
