@@ -33,10 +33,9 @@ def _filled_body() -> str:
     body = _template().replace("- [ ]", "- [x]")
     body = validator.FIELD_LINE_RE.sub(_fill_field, body)
     return body.replace(
-        "- Regression coverage: repo-relative evidence",
-        "- Regression coverage: focused contract proof\n"
+        "- Command:\n",
         "- Command: `mise exec -- uv run --frozen pytest tests/test_pr_template_contract.py -q` -> pass\n"
-        "- Command: `bash scripts/validate-repository.sh` -> pass",
+        "- Command: `bash scripts/validate-repository.sh` -> pass\n",
         1,
     )
 
@@ -75,7 +74,7 @@ def _range_check(root: Path, path: str, change: str, impact: str) -> subprocess.
 def _validate_range(root: Path, base: str, head: str, impact: str) -> subprocess.CompletedProcess[str]:
     script = REPOSITORY_ROOT / ".github/scripts/validate_pr_template_body.py"
     template = REPOSITORY_ROOT / ".github/PULL_REQUEST_TEMPLATE.md"
-    body = _filled_body().replace("Compatibility impact: repo-relative evidence", f"Compatibility impact: {impact}")
+    body = _filled_body().replace("Compatibility: repo-relative evidence", f"Compatibility: {impact}")
     return subprocess.run(
         [sys.executable, str(script), "--template", str(template), "--base", base, "--head", head],
         cwd=root,
@@ -182,14 +181,16 @@ def test_rejects_stale_body_missing_current_section() -> None:
 
 def test_rejects_missing_required_field() -> None:
     validator = _load_validator()
-    body = _filled_body().replace("- Update readiness: repo-relative evidence\n", "", 1)
+    body = _filled_body().replace("- Creation and update checks: repo-relative evidence\n", "", 1)
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Missing required field in ## Readiness: Update readiness:" in errors
+    assert "Missing required field in ## Readiness: Creation and update checks:" in errors
 
 
-@pytest.mark.parametrize("label", ["Unresolved findings", "Tessl approval", "Code review", "Security review"])
+@pytest.mark.parametrize(
+    "label", ["Hosted checks and CircleCI", "Independent review and approvals", "CodeRabbit", "Codex"]
+)
 def test_rejects_empty_readiness_field(label: str) -> None:
     validator = _load_validator()
     body = _filled_body().replace(f"- {label}: repo-relative evidence", f"- {label}:", 1)
@@ -209,24 +210,25 @@ def test_commands_in_other_sections_do_not_satisfy_evidence() -> None:
 
 def test_rejects_empty_required_field() -> None:
     validator = _load_validator()
-    body = _filled_body().replace("- Problem: repo-relative evidence", "- Problem:", 1)
+    field = "- Problem and who it affects:"
+    body = _filled_body().replace(f"{field} repo-relative evidence", field, 1)
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Required field in ## Summary is empty: Problem:" in errors
+    assert "Required field in ## Summary is empty: Problem and who it affects:" in errors
 
 
 def test_rejects_duplicate_required_field() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- Problem: repo-relative evidence",
-        "- Problem: repo-relative evidence\n- Problem: duplicate",
+        "- Problem and who it affects: repo-relative evidence",
+        "- Problem and who it affects: repo-relative evidence\n- Problem and who it affects: duplicate",
         1,
     )
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Duplicate field in ## Summary: Problem:" in errors
+    assert "Duplicate field in ## Summary: Problem and who it affects:" in errors
 
 
 def test_rejects_changed_checklist_text() -> None:
@@ -241,8 +243,8 @@ def test_rejects_changed_checklist_text() -> None:
 def test_allows_explicit_pending_checklist_state() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- [x] The branch will be removed after merge.",
-        "- [ ] **(Pending)** The branch will be removed after merge.",
+        "- [x] Required validation passed without a waiver or suppression.",
+        "- [ ] **(Pending)** Required validation passed without a waiver or suppression.",
         1,
     )
 
@@ -252,8 +254,8 @@ def test_allows_explicit_pending_checklist_state() -> None:
 def test_allows_indented_pending_checklist_state() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- [x] The branch will be removed after merge.",
-        "- [ ]   **(Pending)** The branch will be removed after merge.",
+        "- [x] Required validation passed without a waiver or suppression.",
+        "- [ ]   **(Pending)** Required validation passed without a waiver or suppression.",
         1,
     )
 
@@ -263,8 +265,8 @@ def test_allows_indented_pending_checklist_state() -> None:
 def test_allows_documented_dotted_not_applicable_checklist_state() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- [x] The branch will be removed after merge.",
-        "- [ ] **(n.a.)** The branch will be removed after merge.",
+        "- [x] Required validation passed without a waiver or suppression.",
+        "- [ ] **(n.a.)** Required validation passed without a waiver or suppression.",
         1,
     )
 
@@ -273,7 +275,7 @@ def test_allows_documented_dotted_not_applicable_checklist_state() -> None:
 
 def test_rejects_unclassified_unchecked_checklist_item() -> None:
     validator = _load_validator()
-    body = _filled_body().replace("- [x] The branch will", "- [ ] The branch will", 1)
+    body = _filled_body().replace("- [x] Required validation", "- [ ] Required validation", 1)
 
     errors = validator.validate_pr_body(_template(), body)
 
@@ -284,8 +286,8 @@ def test_rejects_unclassified_unchecked_checklist_item() -> None:
 def test_rejects_status_marker_on_checked_checklist_item(status: str) -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- [x] The branch will be removed after merge.",
-        f"- [x] **({status})** The branch will be removed after merge.",
+        "- [x] Required validation passed without a waiver or suppression.",
+        f"- [x] **({status})** Required validation passed without a waiver or suppression.",
         1,
     )
 
@@ -377,15 +379,11 @@ def test_allows_passing_command_with_negated_error_detail() -> None:
 
 def test_command_line_does_not_fill_empty_required_field() -> None:
     validator = _load_validator()
-    body = _filled_body().replace(
-        "- Regression coverage: focused contract proof\n",
-        "- Regression coverage:\n",
-        1,
-    )
+    body = _filled_body().replace("- After: repo-relative evidence\n", "- After:\n", 1)
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Required field in ## Evidence is empty: Regression coverage:" in errors
+    assert "Required field in ## Evidence is empty: After:" in errors
 
 
 def test_indented_code_does_not_satisfy_command_evidence() -> None:
@@ -404,18 +402,19 @@ def test_indented_code_does_not_satisfy_command_evidence() -> None:
 @pytest.mark.parametrize("marker", ["n.a.", "N/A", "not applicable"])
 def test_rejects_bare_not_applicable_field(marker: str) -> None:
     validator = _load_validator()
-    body = _filled_body().replace("- Public API impact: repo-relative evidence", f"- Public API impact: {marker}", 1)
+    field = "- Public API and schema:"
+    body = _filled_body().replace(f"{field} repo-relative evidence", f"{field} {marker}", 1)
 
     errors = validator.validate_pr_body(_template(), body)
 
-    assert "Not-applicable field in ## Impact and risk requires a concrete reason: Public API impact:" in errors
+    assert "Not-applicable field in ## Impact and risk requires a concrete reason: Public API and schema:" in errors
 
 
 def test_allows_not_applicable_field_with_reason() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- Public API impact: repo-relative evidence",
-        "- Public API impact: n.a. because no public model changes.",
+        "- Public API and schema: repo-relative evidence",
+        "- Public API and schema: n.a. because no public model changes.",
         1,
     )
 
@@ -425,7 +424,8 @@ def test_allows_not_applicable_field_with_reason() -> None:
 def test_rejects_local_absolute_path() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- Problem: repo-relative evidence", "- Problem: observed at /" + "private/tmp/sdk-fixture"
+        "- Problem and who it affects: repo-relative evidence",
+        "- Problem and who it affects: observed at /" + "private/tmp/sdk-fixture",
     )
 
     errors = validator.validate_pr_body(_template(), body)
@@ -436,8 +436,8 @@ def test_rejects_local_absolute_path() -> None:
 def test_allows_web_urls_and_repository_relative_paths() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- Problem: repo-relative evidence",
-        "- Problem: see https://example.test/evidence and docs/standards.md",
+        "- Problem and who it affects: repo-relative evidence",
+        "- Problem and who it affects: see https://example.test/evidence and docs/standards.md",
     )
 
     assert validator.validate_pr_body(_template(), body) == []
@@ -446,8 +446,8 @@ def test_allows_web_urls_and_repository_relative_paths() -> None:
 def test_allows_html_details_and_markdown_autolinks() -> None:
     validator = _load_validator()
     body = _filled_body().replace(
-        "- Problem: repo-relative evidence",
-        "- Problem: <details><summary>Evidence</summary><https://example.test/evidence></details>",
+        "- Problem and who it affects: repo-relative evidence",
+        "- Problem and who it affects: <details><summary>Evidence</summary><https://example.test/evidence></details>",
     )
 
     assert validator.validate_pr_body(_template(), body) == []
@@ -455,7 +455,8 @@ def test_allows_html_details_and_markdown_autolinks() -> None:
 
 def test_rejects_genuine_placeholder_tokens() -> None:
     validator = _load_validator()
-    body = _filled_body().replace("- Problem: repo-relative evidence", "- Problem: <describe the problem>")
+    field = "- Problem and who it affects:"
+    body = _filled_body().replace(f"{field} repo-relative evidence", f"{field} <describe the problem>")
 
     errors = validator.validate_pr_body(_template(), body)
 

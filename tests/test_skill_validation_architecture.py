@@ -108,18 +108,18 @@ def test_packaging_public_import_does_not_depend_on_validation_import_order() ->
     assert result.returncode == 0, result.stderr
 
 
-def test_pull_request_template_scopes_mise_to_the_checkout() -> None:
+def test_pull_request_guidance_scopes_mise_to_the_checkout() -> None:
     """Require pull-request guidance to scope mise to the checkout."""
-    template = (REPOSITORY_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+    guide = (REPOSITORY_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
     cli = (REPOSITORY_ROOT / "docs/cli.md").read_text(encoding="utf-8")
     assert "From the checkout root:" in readme
-    assert "Run commands from the repository checkout root" in template
+    assert "Run commands from the repository checkout root" in guide
     assert "Run the checkout-scoped commands below from the repository checkout root" in cli
     assert (
         'MISE_CEILING_PATHS="$PWD/.." MISE_TRUSTED_CONFIG_PATHS="$PWD/.mise.toml" mise exec -- uv run --frozen '
         "pytest tests/test_python_shape.py -q"
-    ) in template
+    ) in guide
 
 
 def test_checkout_scoped_documented_commands_use_the_trusted_config_and_execute() -> None:

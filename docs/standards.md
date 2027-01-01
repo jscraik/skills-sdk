@@ -519,7 +519,7 @@ The SDK owns the destination contract and its portable controls:
 
 | Source control | SDK disposition | SDK mechanism |
 | --- | --- | --- |
-| `.github/PULL_REQUEST_TEMPLATE.md` | adapted for this repository | Preserve SDK contract, schema, provider, runtime, distribution, and compatibility boundaries; add exact readiness and guarded-refresh evidence fields. |
+| `.github/PULL_REQUEST_TEMPLATE.md` | exact [shared copy](https://github.com/jscraik/.github/blob/bb984918a5e54af2698bdc7797b228ab998eba1c/.github/PULL_REQUEST_TEMPLATE.md) | Compare the current master, update the mirror and its digest in `tests/test_shared_pr_template.py` together and test the transition. PR structure, Evidence categories and PR artifacts are optional. |
 | PR-body contract validator and focused tests | portable and required | Validate exact section/field/checklist order, non-empty required values, replayable command outcomes, explicit pending checklist states, and stale-template rejection. |
 | Create/update readiness receipts | already equivalent external control | Use the projected receipt gate bound to branch, head, base, scope digest, hosted checks, reviews, and threads; do not duplicate that state machine in SDK core. |
 | Guarded PR-body refresh | already equivalent external control | Normally use the projected body-only helper after update readiness. When invalid metadata prevents that receipt, use its bounded `--repair --dry-run` preflight and apply only the verified body through the same helper. Raw broader PR editing is outside the SDK workflow. |

@@ -111,7 +111,7 @@ operate the Tessl registry, or claim an installed runtime from local receipts.
 Use the shared conduct policy linked above. Review these exceptions when
 the SDK's submission checks or evidence requirements change.
 
-GitHub override: .github/PULL_REQUEST_TEMPLATE.md | The SDK validator reads local impact fields and readiness checkboxes | Skills SDK maintainers | Retire when the validator and PR Shepherd fixtures accept the shared template directly.
+GitHub override: .github/PULL_REQUEST_TEMPLATE.md | Trusted-base checks need a byte-for-byte copy from jscraik/.github | Skills SDK maintainers | Retire this entry when the validator can verify the master directly and repository policy allows inheritance.
 
 GitHub override: CONTRIBUTING.md | Contributors need schema compatibility tests and revision-bound readiness receipts | Skills SDK maintainers | Retire when the shared contributor route directs SDK changes to these checks.
 
