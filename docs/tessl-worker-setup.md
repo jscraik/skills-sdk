@@ -98,11 +98,13 @@ configuration include and the temporary key. Limit this environment to approved
 project work. A worker with the key can sign commits as that identity.
 
 For a rollout check, use this signed environment and the same repository,
-project, checkout and agent family as the publication loop. Verify the setup
-log reports a successful native signer probe and checkout preflight.
-Record the SDK revision. Verify that `bash scripts/publisher-preflight.sh`
-succeeds from the checkout root and rejects extra path arguments. Keep
-publisher credentials on CircleCI.
+project, checkout and agent family as the publication loop. Record the SDK
+revision. Check the setup log for `SDK Tessl native signing probe passed.`
+and confirm the setup hook exits with status 0. The checkout preflight runs
+after the signer probe and is silent on success. From the checkout root,
+verify that `bash scripts/publisher-preflight.sh` exits with status 0 and
+that adding a path argument returns a nonzero status. Keep publisher
+credentials on CircleCI.
 
 Only enable intake after the exact trusted revision passes setup and the
 credit preflight. Retain image dependencies. For a resync use checkout-scoped
