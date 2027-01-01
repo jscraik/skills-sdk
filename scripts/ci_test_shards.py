@@ -292,24 +292,33 @@ def _write_receipt(path: Path, index: int, first: list[str] | None, collection: 
 _RERUN_HINT = "a rerun that reuses earlier shard results can cause this, so start a new pipeline with a new commit"
 
 
+class IncompleteShardCoverage(ValueError):
+    """The current attempt alone cannot supply the complete shard allocation."""
+
+
 def _read_receipt(output: Path, index: int) -> dict[str, Any]:
     """Read one shard record, naming the likely cause when it is absent."""
     path = output / f"shard-{index}.json"
     if not path.is_file():
-        raise ValueError(f"shard {index} left no record for this run; {_RERUN_HINT}")
+        raise IncompleteShardCoverage(f"shard {index} left no record for this run; {_RERUN_HINT}")
     receipt: dict[str, Any] = json.loads(path.read_text())
     return receipt
 
 
-def verify(output: Path, expected_revision: str) -> None:
+def verify(output: Path, expected_revision: str, catalog_path: Path | None = None) -> None:
     """Require both current-source shards and the exact complete collection."""
     receipts = [_read_receipt(output, index) for index in range(2)]
-    catalog = read_catalog(output / "collection.json", expected_revision)
+    catalog = read_catalog(catalog_path or output / "collection.json", expected_revision)
     if receipts[0].get("first_files") != receipts[1].get("first_files"):
-        raise ValueError(f"shards disagree on timing allocation; {_RERUN_HINT}")
+        raise IncompleteShardCoverage(f"shards disagree on timing allocation; {_RERUN_HINT}")
     for index, receipt in enumerate(receipts):
-        _check_receipt(receipt, expected_revision, index, catalog)
-        check_results(_ShardFiles(output, index).junit, receipt["selected"], idle_node=not receipt["selected"])
+        _verify_shard(output, expected_revision, index, catalog, receipt)
+
+
+def _verify_shard(output: Path, revision_id: str, index: int, catalog: list[str], receipt: dict[str, Any]) -> None:
+    _check_receipt(receipt, revision_id, index, catalog)
+    selected = receipt["selected"]
+    check_results(_ShardFiles(output, index).junit, selected, idle_node=not selected)
 
 
 def _check_receipt(receipt: dict[str, Any], revision_id: str, index: int, catalog: list[str]) -> None:

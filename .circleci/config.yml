@@ -172,6 +172,7 @@ jobs:
             touch /tmp/sdk-ci/wheel.sha256
             git bundle create /tmp/sdk-ci/source.bundle HEAD
             git rev-parse HEAD > /tmp/sdk-ci/revision
+            printf '%s\n' "$CIRCLE_WORKFLOW_JOB_ID" > /tmp/sdk-ci/prepare-job
             printf '%s\n' "$SDK_CI_SCOPE" > /tmp/sdk-ci/scope
             if [[ "$SDK_CI_SCOPE" != docs ]]; then
               test -s /tmp/sdk-ci/test-results/collection.json
@@ -180,7 +181,7 @@ jobs:
             fi
       - persist_to_workspace:
           root: /tmp/sdk-ci
-          paths: [source.bundle, revision, scope, dist, wheel.sha256, test-results, osv-audit]
+          paths: [source.bundle, revision, prepare-job, scope, dist, wheel.sha256, test-results, osv-audit]
 
   osv-audit:
     docker:
@@ -277,7 +278,7 @@ jobs:
           name: Verify complete test coverage for the prepared revision
           command: |
             if [[ "$SDK_CI_SCOPE" != docs ]]; then
-              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv run --frozen python scripts/ci_test_shards.py verify --output /tmp/sdk-ci/test-results
+              env -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_PERSONAL_ACCESS_TOKEN mise exec -- uv run --frozen python -m scripts.ci_rerun /tmp/sdk-ci
             fi
 
 workflows:

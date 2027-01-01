@@ -40,8 +40,9 @@ def _prepare(root: Path) -> dict[str, str]:
     return env
 
 
-def test_dynamic_join(tmp_path: Path) -> None:
+def test_dynamic_join(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A repeated JUnit destination must retain both batches and all IDs."""
+    monkeypatch.setenv("CIRCLE_WORKFLOW_ID", "00000000-0000-0000-0000-000000000001")
     env = _prepare(tmp_path)
     for index in ("0", "1"):
         env["CIRCLE_NODE_INDEX"] = index
