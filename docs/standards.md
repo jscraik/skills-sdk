@@ -171,7 +171,13 @@ current base SHA. Run `python3 -I -B scripts/review_readiness.py --pr NUMBER`
 again. Stop if the command fails or the status names another PR or base.
 
 * Codex must report completed code and security reviews on this head.
-  Both finding flags must be false on each result. The security metadata
+  Both finding flags must be false for code review. Security review also
+  requires two false flags unless both are null. In that case, verify one
+  clean, unedited security receipt from the Codex app and bot on this PR.
+  Its commit must resolve to the head. It must follow the latest finding
+  and fall within five seconds of the recorded security completion time.
+  Reject competing receipts for that run and any unexpected text.
+  The security metadata
   must identify this repository, PR and head. Check both completion times.
 * Tessl must approve this commit with zero findings. Require the matching
   successful Tessl Reviewer check. A dismissed approval earns no credit.

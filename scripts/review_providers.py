@@ -1,5 +1,6 @@
 """Validate provider evidence for the trusted SDK review publisher."""
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -76,25 +77,66 @@ def _marker(body: str, name: str) -> Row:
     return value
 
 
-def codex(body: str, head: str, after: str, number: int, repo: str) -> str:
+def codex(body: str, head: str, after: str, target: tuple[int, str], receipt: Callable[[], bool]) -> str:
     code = "Waiting for clean Codex code review"
     if not body.startswith("<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "):
         return code
     state = _review_state(_marker(body, "codex-review-state"), "code_review")
     if not _clean(state, head) or not completed(body, "📝 **Code Review**", head, after):
         return code
-    return _security(body, head, after, number, repo)
+    return _security(body, head, after, target, receipt)
 
 
-def _security(body: str, head: str, after: str, number: int, repo: str) -> str:
+def _security(body: str, head: str, after: str, target: tuple[int, str], receipt: Callable[[], bool]) -> str:
     security = _marker(body, "codex-security-review")
     state = _marker(body, "codex-review-state")
-    if not _security_matches(security, number, repo, head):
+    if not _security_matches(security, *target, head):
         return "Waiting for current Codex Security metadata"
     review = _review_state(state, "security_review")
-    if not _clean(review, head) or not completed(body, "🔒 **Security Review**", head, after):
+    done = completed(body, "🔒 **Security Review**", head, after)
+    if not done or not (_clean(review, head) or _confirmed(review, head, receipt)):
         return "Waiting for clean Codex Security review"
     return ""
+
+
+def _confirmed(review: Row, head: str, receipt: Callable[[], bool]) -> bool:
+    return (
+        review["commit_sha"] == head
+        and review["status"] == "completed"
+        and review["has_any_findings"] is None
+        and review["has_unresolved_findings"] is None
+        and receipt()
+    )
+
+
+def security_receipt(rows: list[Row], head: str, after: str, summary: str) -> Row | None:
+    commit = f"**Reviewed commit:** `{head[:10]}`"
+    candidates = _candidates(rows, commit, after)
+    current = [r for r in candidates if _same_run(summary, r["created_at"])]
+    return current[0] if len(current) == 1 and _clean_receipt(current[0], commit) else None
+
+
+def _candidates(rows: list[Row], commit: str, after: str) -> list[Row]:
+    return [r for r in rows if "Codex Security Review" in r["body"] and commit in r["body"] and r["created_at"] > after]
+
+
+def _clean_receipt(row: Row, commit: str) -> bool:
+    verdict, _, footer = row["body"].replace("\r\n", "\n").partition("\n\n<details> ")
+    expected = (
+        "<!-- codex-review-receipt:v1 -->\n\n### 🛡️ Codex Security Review\n\n"
+        "Security review completed. No security issues were found in this pull request.\n\n"
+        f"{commit}\n\n[View security finding report](https://chatgpt.com/codex/cloud/tasks/"
+    )
+    suffix = r"task_e_[0-9a-f]{32}\)\n\n_Only the user who started this review can view the report in Codex\._"
+    clean = row["updated_at"] == row["created_at"] and re.fullmatch(re.escape(expected) + suffix, verdict)
+    footer_hash = "401cdb5a0d323b5f6795de27df942eaa2756579044f5354e81b1ee785376d86d"
+    return bool(clean) and hashlib.sha256(footer.encode()).hexdigest() == footer_hash
+
+
+def _same_run(body: str, stamp: str) -> bool:
+    (line,) = _rows(body, "| 🔒 **Security Review** |")
+    finished = datetime.fromisoformat(line.split('datetime="')[1].split('"')[0])
+    return abs(finished - datetime.fromisoformat(stamp)) <= timedelta(seconds=5)
 
 
 def _security_matches(record: Row, number: int, repo: str, head: str) -> bool:
@@ -449,3 +491,9 @@ def conflict(body: str) -> bool:
         r"actionable comments (?:posted|generated):\s*[1-9]"
     )
     return re.search(pattern, body, re.IGNORECASE) is not None
+
+
+def trusted(comment: Row, name: str, identity: int, app: int) -> bool:
+    user = comment["user"]
+    actor = (user["login"], user["type"], user["id"])
+    return actor == (name, "Bot", identity) and (comment.get("performed_via_github_app") or {}).get("id") == app
