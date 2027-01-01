@@ -17,6 +17,9 @@ breaking contract change cannot remain compatible.
 
 ### For SDK callers
 
+- Keep each standalone skill assessment under its own ID with
+  `assess_skill_package`. Validation and build receipts stay compatible.
+
 - Run `skills-sdk check-managed-plugin` to check a plugin and its skills
   together. Use `--skill-category` for different approved categories and
   `--delivered-root` to compare a supplied copy, including permissions.

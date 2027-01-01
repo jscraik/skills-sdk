@@ -127,6 +127,21 @@ The [cross-format tests](../tests/test_package_identity.py) exercise the
 models, schema registry and services. Structural JSON Schema alone cannot
 recompute a content digest or check a tree for restore collisions.
 
+### Assessment identity
+
+Use `skill-package-assessment/v1` for a history of validation and build
+attempts. An unchanged skill can pass one policy and fail another while
+both build receipts share a receipt ID. Keep both results by assessment ID.
+Retries receive a new attempt ID even when every input is unchanged.
+The candidate tuple and package receipts v1 and v2 remain unchanged.
+An old receipt alone cannot establish the policy or attempt.
+
+The schema checks structure. The model and `SchemaRegistry` also check
+the assessment digest, the required and completed checks, the remaining
+obligations and agreement between validation and build. The validation
+holds the candidate and all findings. A blocked attempt can have no
+candidate. A completed validation can still require correction.
+
 ### Contract family details
 
 `package-archive-verification/v1` is an additive, read-only verification

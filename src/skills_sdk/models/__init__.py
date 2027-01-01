@@ -7,6 +7,7 @@ from skills_sdk.models._exports import MODEL_MODULES as _MODULES
 
 if TYPE_CHECKING:
     from skills_sdk.models.advisory import AdvisoryDocument, AdvisoryEvidence, FMAdvisoryRequest, FMAdvisoryResult
+    from skills_sdk.models.assessment import SkillPackageAssessment
     from skills_sdk.models.content_review import (
         ContentReviewAssessment,
         ContentReviewExecutionResult,
@@ -466,6 +467,7 @@ __all__ = [
     "SecurityScreeningResult",
     "SelectedCaseJudgeEvidence",
     "SkillIdentity",
+    "SkillPackageAssessment",
     "SkillPackageFinding",
     "SkillPackageIntakeContext",
     "SkillPackageIntakeContextV2",

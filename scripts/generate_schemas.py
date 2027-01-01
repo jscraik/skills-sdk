@@ -45,6 +45,7 @@ from scripts.screening_schema import (
     append_skill_validation_constraints,
 )
 from scripts.selected_case_schema import append_selected_case_constraints
+from skills_sdk.models.assessment import SkillPackageAssessment
 from skills_sdk.models.inventory import (
     PackageInventory,
     PackageInventoryRecord,
@@ -231,6 +232,7 @@ _SCHEMA_MODELS: tuple[tuple[type[package_safety_schema.SchemaModel], str], ...] 
     *PROVIDER_EXECUTION_SCHEMA_MODELS,
     *PROVIDER_CALL_SCHEMA_MODELS,
     *RUNTIME_LIFECYCLE_SCHEMA_MODELS,
+    (SkillPackageAssessment, "skill-package-assessment.v1.schema.json"),
     (SkillPackageValidation, "skill-package-validation.v1.schema.json"),
 )
 
