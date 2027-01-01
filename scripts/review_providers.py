@@ -7,6 +7,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from scripts import review_controls
+
 Row = dict[str, Any]
 TESSL = "tessl-reviewer[bot]"
 RESULT = "<!-- tessl-code-review:result:v1 approved=true findings-total=0 findings-unplaced=0 -->"
@@ -205,7 +207,7 @@ def _clean_output(check: Row) -> bool:
 EDITS = """query($id:ID!, $cursor:String) {node(id:$id) {... on IssueComment {
     body isMinimized includesCreatedEdit userContentEdits(first:100,after:$cursor) {
       totalCount pageInfo { hasNextPage endCursor }
-      nodes { id editedAt deletedAt diff editor { ... on Bot { databaseId } } }
+      nodes { id editedAt deletedAt diff editor { ... on Bot { databaseId } ... on User { userId: databaseId } } }
     }
 }}}"""
 
@@ -270,9 +272,12 @@ def _same_source(latest: Row, node: Row, report: Row) -> bool:
 
 
 def _check_edits(rows: list[Row]) -> None:
-    for row in rows:
-        _verify_editor(row)
     _edit_order(rows)
+    for row in rows:
+        if row["deletedAt"] is not None or not row["diff"]:
+            raise ValueError("untrusted CodeRabbit edit")
+        datetime.fromisoformat(row["editedAt"])
+    review_controls.verify_editors(rows)
 
 
 def _edit_order(rows: list[Row]) -> None:
@@ -281,12 +286,6 @@ def _edit_order(rows: list[Row]) -> None:
         raise ValueError("ambiguous edit order")
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("duplicate edit")
-
-
-def _verify_editor(row: Row) -> None:
-    if row["deletedAt"] is not None or row["editor"]["databaseId"] != 136622811 or not row["diff"]:
-        raise ValueError("untrusted CodeRabbit edit")
-    datetime.fromisoformat(row["editedAt"])
 
 
 def _panel(body: str) -> str:
@@ -323,6 +322,12 @@ def _panel_changed(diff: str, panel: str) -> bool:
 
 
 def publication(rows: list[Row], run: Row, base: str, body: str) -> bool:
+    if any(not review_controls.bot_edit(row) and row["editedAt"] >= run["started_at"] for row in rows):
+        return False
+    return _published_panel(rows, run, base, body)
+
+
+def _published_panel(rows: list[Row], run: Row, base: str, body: str) -> bool:
     # The check and review panel have different identifiers. Time the
     # introduction of this run, never a metadata refresh of the comment.
     head = run["head_sha"]
@@ -400,7 +405,7 @@ def _formal_body(report: Row, run: Row, base: str, verify: Callable[[Row], str])
         return ""
     wrapped = f"<!-- recent_review_start -->{body}<!-- recent_review_end -->"
     rows = [{"editedAt": report["submitted_at"], "diff": wrapped}]
-    return wrapped if publication(rows, run, base, wrapped) else ""
+    return wrapped if _published_panel(rows, run, base, wrapped) else ""
 
 
 def _unwrapped(body: str) -> bool:
