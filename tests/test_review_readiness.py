@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from review_fixtures import _codex, _completed, _inventory, _rabbit, _tessl
+from review_fixtures import _codex, _completed, _inventory, _rabbit, _receipt, _tessl
 
 from scripts import review_readiness as gate
 
@@ -464,3 +464,22 @@ def test_dismissed_comment_preserves_original_finding(evidence: gate.Row, monkey
     review = {"id": 7, "state": "DISMISSED", "user": {"login": gate.RABBIT}, "commit_id": HEAD}
     evidence["pulls"] = [dict(review, submitted_at="2026-01-02T00:00:00Z", body="finding")]
     _assert_freshness_required(evidence)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["clean", "app", "bot", "edited", "old", "duplicate", "head", "flag", "mixed", "dirty", "ambiguous", "editor"],
+)
+def test_null_security_flags_need_independent_receipt(
+    evidence: gate.Row, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    report = evidence["issues"][0]
+    left, right = report["body"].split('"security_review":')
+    flags = {"flag": "true", "mixed": "false"}
+    right = right.replace("false", "null").replace("null", flags.get(case, "null"), 1)
+    report["body"] = left + '"security_review":' + right
+    receipt = _receipt(case)
+    evidence["issues"].extend([receipt] * (2 if case == "duplicate" else 1))
+    monkeypatch.setattr(gate, "_api", lambda path: {"sha": BASE if case == "ambiguous" else HEAD})
+    monkeypatch.setattr(gate, "_editor_matches", lambda row, uid: row is not receipt or case != "editor")
+    assert bool(gate.reason(PR)) == (case != "clean")

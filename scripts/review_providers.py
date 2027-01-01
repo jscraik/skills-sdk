@@ -76,25 +76,67 @@ def _marker(body: str, name: str) -> Row:
     return value
 
 
-def codex(body: str, head: str, after: str, number: int, repo: str) -> str:
+def codex(body: str, head: str, after: str, target: tuple[int, str], receipt: Callable[[], bool]) -> str:
     code = "Waiting for clean Codex code review"
     if not body.startswith("<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "):
         return code
     state = _review_state(_marker(body, "codex-review-state"), "code_review")
     if not _clean(state, head) or not completed(body, "📝 **Code Review**", head, after):
         return code
-    return _security(body, head, after, number, repo)
+    return _security(body, head, after, target, receipt)
 
 
-def _security(body: str, head: str, after: str, number: int, repo: str) -> str:
+def _security(body: str, head: str, after: str, target: tuple[int, str], receipt: Callable[[], bool]) -> str:
     security = _marker(body, "codex-security-review")
     state = _marker(body, "codex-review-state")
-    if not _security_matches(security, number, repo, head):
+    if not _security_matches(security, *target, head):
         return "Waiting for current Codex Security metadata"
     review = _review_state(state, "security_review")
-    if not _clean(review, head) or not completed(body, "🔒 **Security Review**", head, after):
+    done = completed(body, "🔒 **Security Review**", head, after)
+    if not done or not (_clean(review, head) or _confirmed(review, head, receipt)):
         return "Waiting for clean Codex Security review"
     return ""
+
+
+def _confirmed(review: Row, head: str, receipt: Callable[[], bool]) -> bool:
+    return (
+        review["commit_sha"] == head
+        and review["status"] == "completed"
+        and review["has_any_findings"] is None
+        and review["has_unresolved_findings"] is None
+        and receipt()
+    )
+
+
+def security_receipt(rows: list[Row], head: str, after: str, summary: str) -> Row | None:
+    commit = f"**Reviewed commit:** `{head[:10]}`"
+    matches = [r for r in rows if "Codex Security Review" in r["body"] and commit in r["body"]]
+    return _current_receipt(matches[0], commit, after, summary) if len(matches) == 1 else None
+
+
+def _current_receipt(row: Row, commit: str, after: str, summary: str) -> Row | None:
+    stamp = row["created_at"]
+    if row["updated_at"] != stamp or stamp <= after or not _same_run(summary, stamp):
+        return None
+    return row if _clean_receipt(row["body"], commit) else None
+
+
+def _clean_receipt(body: str, commit: str) -> bool:
+    verdict, _, footer = body.replace("\r\n", "\n").partition("\n\n<details> ")
+    expected = (
+        "<!-- codex-review-receipt:v1 -->\n\n### 🛡️ Codex Security Review\n\n"
+        "Security review completed. No security issues were found in this pull request.\n\n"
+        f"{commit}\n\n[View security finding report](https://chatgpt.com/codex/cloud/tasks/"
+    )
+    suffix = r"task_e_[0-9a-f]{32}\)\n\n_Only the user who started this review can view the report in Codex\._"
+    clean = re.fullmatch(re.escape(expected) + suffix, verdict)
+    return clean is not None and footer.startswith("<summary>\u2139️ About Codex security reviews in GitHub</summary>")
+
+
+def _same_run(body: str, stamp: str) -> bool:
+    (line,) = _rows(body, "| 🔒 **Security Review** |")
+    finished = datetime.fromisoformat(line.split('datetime="')[1].split('"')[0])
+    return abs(finished - datetime.fromisoformat(stamp)) <= timedelta(seconds=5)
 
 
 def _security_matches(record: Row, number: int, repo: str, head: str) -> bool:
@@ -449,3 +491,9 @@ def conflict(body: str) -> bool:
         r"actionable comments (?:posted|generated):\s*[1-9]"
     )
     return re.search(pattern, body, re.IGNORECASE) is not None
+
+
+def trusted(comment: Row, name: str, identity: int, app: int) -> bool:
+    user = comment["user"]
+    actor = (user["login"], user["type"], user["id"])
+    return actor == (name, "Bot", identity) and (comment.get("performed_via_github_app") or {}).get("id") == app
