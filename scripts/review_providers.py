@@ -1,5 +1,6 @@
 """Validate provider evidence for the trusted SDK review publisher."""
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -110,27 +111,26 @@ def _confirmed(review: Row, head: str, receipt: Callable[[], bool]) -> bool:
 
 def security_receipt(rows: list[Row], head: str, after: str, summary: str) -> Row | None:
     commit = f"**Reviewed commit:** `{head[:10]}`"
-    matches = [r for r in rows if "Codex Security Review" in r["body"] and commit in r["body"]]
-    return _current_receipt(matches[0], commit, after, summary) if len(matches) == 1 else None
+    candidates = _candidates(rows, commit, after)
+    current = [r for r in candidates if _same_run(summary, r["created_at"])]
+    return current[0] if len(current) == 1 and _clean_receipt(current[0], commit) else None
 
 
-def _current_receipt(row: Row, commit: str, after: str, summary: str) -> Row | None:
-    stamp = row["created_at"]
-    if row["updated_at"] != stamp or stamp <= after or not _same_run(summary, stamp):
-        return None
-    return row if _clean_receipt(row["body"], commit) else None
+def _candidates(rows: list[Row], commit: str, after: str) -> list[Row]:
+    return [r for r in rows if "Codex Security Review" in r["body"] and commit in r["body"] and r["created_at"] > after]
 
 
-def _clean_receipt(body: str, commit: str) -> bool:
-    verdict, _, footer = body.replace("\r\n", "\n").partition("\n\n<details> ")
+def _clean_receipt(row: Row, commit: str) -> bool:
+    verdict, _, footer = row["body"].replace("\r\n", "\n").partition("\n\n<details> ")
     expected = (
         "<!-- codex-review-receipt:v1 -->\n\n### 🛡️ Codex Security Review\n\n"
         "Security review completed. No security issues were found in this pull request.\n\n"
         f"{commit}\n\n[View security finding report](https://chatgpt.com/codex/cloud/tasks/"
     )
     suffix = r"task_e_[0-9a-f]{32}\)\n\n_Only the user who started this review can view the report in Codex\._"
-    clean = re.fullmatch(re.escape(expected) + suffix, verdict)
-    return clean is not None and footer.startswith("<summary>\u2139️ About Codex security reviews in GitHub</summary>")
+    clean = row["updated_at"] == row["created_at"] and re.fullmatch(re.escape(expected) + suffix, verdict)
+    footer_hash = "401cdb5a0d323b5f6795de27df942eaa2756579044f5354e81b1ee785376d86d"
+    return bool(clean) and hashlib.sha256(footer.encode()).hexdigest() == footer_hash
 
 
 def _same_run(body: str, stamp: str) -> bool:
