@@ -1,60 +1,40 @@
 # Tessl worker setup
 
-Tessl runs `.tessl/cloud-launch-setup.sh` from the selected repository checkout
-before starting a Factory agent. The hook prepares SDK dependencies; it does
-not run validation, start another agent, publish packages or grant task authority.
+Use `skills-sdk-lab/skills-sdk` for `jscraik/skills-sdk`. Confirm both the
+workspace and project IDs. A matching repository name alone is ambiguous.
 
-The hook supports Linux x86_64, matching the SDK's CI bootstrap archive.
-It reuses `scripts/circleci-mise-bootstrap.sh` to fetch and verify the pinned
-mise archive, installs mise into `~/.local/bin`, and installs the tools declared
-in `.mise.toml`. Frozen dependency setup includes the `images` extra used by
-the full validation route. Tool preparation does not require GitHub credentials;
-the hook removes those variables from its child environment. The later agent's
-permissions remain controlled by its selected Tessl environment.
-
-Trust is scoped to the checkout through environment variables. Global and system
-configuration are excluded from preparation without changing worker-owned files.
-Preparation state, including mise trust records, is kept in a temporary
-directory and removed whether setup succeeds or fails. Installed tools
-remain available to the agent;
-existing worker trust records are unchanged. Repeated execution refreshes the
-same tools and dependency environment. A failed bootstrap or dependency sync
-stops preparation; it does not establish validation success. Installed tools
-can remain after a later failure in the disposable worker.
+The Linux x86_64 hook `.tessl/cloud-launch-setup.sh` verifies the pinned mise
+archive through `scripts/circleci-mise-bootstrap.sh`. It installs mise in
+`~/.local/bin`, prepares pinned tools and syncs frozen dependencies with
+`images`. The worker must expose that directory on PATH. Setup strips GitHub
+credentials from child processes, isolates machine configuration and clears
+temporary trust state on exit. Reruns refresh dependencies. Discard a failed
+worker even if some tools remain. Setup grants no publishing authority.
 
 ## GitHub issue intake preflight
 
-Before applying the `tessl` label, identify the active issue loop ID in Tessl
-and fetch the source branch the loop uses. Compare the loop's live project
-with the manifest at the exact source revision:
+Before enabling issue intake or applying the `tessl` label, fetch the exact
+source revision and check the committed manifest against the live loop.
 
 ```bash
 python3 scripts/check_tessl_loop_project.py --revision "$source_revision" --loop "$loop_id"
 ```
 
-The command uses the signed-in Tessl CLI and starts no cloud run. If the
-command fails, resolve the project mismatch or lookup failure before labeling
-the issue. The command reads the committed manifest, so local edits to
-`tessl.json` do not affect the result.
+This check starts no worker. Stop on a mismatch. Check the event, environment
+and destination branch separately. Keep duplicate project loops paused.
 
 ## Paid task preflight
 
-Run these checks from the repository root before submitting a paid task:
+Obtain separate approval and preserve 20,000 credits after the run. Check
+the current balance, repository access, worker access to any private skills,
+plugin availability and model support before submitting. Specify the workspace.
 
 ```bash
+tessl org usage --org jscraik --json
 tessl doctor --automations --json
 tessl project list --workspace skills-sdk-lab --json
 tessl launch models --workspace skills-sdk-lab --json
 ```
-
-The linked project is `skills-sdk-lab/skills-sdk`. Confirm that its source is
-`jscraik/skills-sdk` and that the Tessl App can reach it. Review the live
-loops and archived-plugin checks as well as the local manifest verdict.
-Use an explicit workspace for direct cloud launches. A private skill must
-be installable by the worker in the linked workspace. A successful
-`tessl plugin info` lookup under your own account establishes package
-visibility for that account. Review the worker's workspace separately.
-Keep the project link tied to this repository when selecting a skill.
 
 ## Verify the worker
 
@@ -85,24 +65,11 @@ tessl launch progress "$run_id" --filename prepare-subphases.json
 tessl launch view "$run_id" --json
 ```
 
-The checker must report both hook runs passing, `AGENT=codex`, an empty
-`WORKDIR`, the pinned tool versions, and the focused setup and bootstrap tests
-passing. Retain the exact revision and command exit. Run the task's own
-validation separately using the SDK's maintained entrypoints. Full repository
-validation uses `bash scripts/validate-repository.sh` from the checkout root.
-The hook's child-process PATH does not configure the agent. The agent must
-find mise through Tessl's `~/.local/bin` path.
-
-Local regression tests use disposable directories and stand-in tools to check
-repeated execution, scoped trust, credential removal and early failures.
-The cloud checker is the proof for actual Tessl worker preparation. A
-successful smoke does not exercise an issue-to-PR loop, signing or PR
-readiness.
-
-The checker requires separate paid-run approval. Preserve the owner's
-20,000-credit reserve and check the current allowance, revision and
-environment before launch. The action's 15-minute timeout includes setup.
-Keep scheduled and event starts disabled for this check.
+Require both hooks to pass, `AGENT=codex`, empty `WORKDIR`, the pinned tools
+and passing setup and bootstrap tests. Record revision, command, count and
+exit. The 15-minute timeout includes setup. Keep this check manual. Local
+fixtures cannot establish cloud readiness. Verify signing, issue delivery
+and `bash scripts/validate-repository.sh` separately.
 
 ## Issue-to-PR delivery
 
@@ -117,10 +84,9 @@ in that environment after the signer is available to the setup hook. The hook
 requires `commit.gpgsign=true` and performs a signing probe in a disposable
 object directory before dependency preparation. The probe does not write to
 the checkout index, create a branch, or verify GitHub's recognition of the
-signature. The signed worker then installs the pinned Dots Linux PR-create
-profile in the same checkout. Its preflight verifies the protected tools,
-the GitHub origin, the worker-owned checkout and the ignored receipt path.
-Leave the signing setting unset for checks that do not need this profile.
+signature. The signed worker checks the SDK origin, checkout ownership,
+permissions and system tools. Signing alone does not authorise publication.
+Use the [CircleCI publisher](circleci-publisher.md) for verified drafts.
 
 To configure native SSH signing through the hook, supply the dedicated key
 as the sealed `SDK_TESSL_SIGNING_KEY_B64` environment value. Bind the configured
@@ -132,48 +98,21 @@ configuration include and the temporary key. Limit this environment to approved
 project work. A worker with the key can sign commits as that identity.
 
 For a rollout check, use this signed environment and the same repository,
-project, checkout and agent family as the publication loop. Verify the setup
-log reports a successful native signer probe and profile admission. From the
-root of the admitted checkout, use the installed launcher to check both
-boundaries:
+project, checkout and agent family as the publication loop. Record the SDK
+revision. Check the setup log for `SDK Tessl native signing probe passed.`
+and confirm the setup hook exits with status 0. The checkout preflight runs
+after the signer probe and is silent on success. From the checkout root,
+verify that `bash scripts/publisher-preflight.sh` exits with status 0 and
+that adding a path argument returns a nonzero status. Keep publisher
+credentials on CircleCI.
 
-```bash
-helper="$HOME/.codex/scripts/pr-readiness.py"
-outside="$(mktemp -d "${TMPDIR:-/tmp}/sdk-unbound.XXXXXXXX")"
+Only enable intake after the exact trusted revision passes setup and the
+credit preflight. Retain image dependencies. For a resync use checkout-scoped
+trust and `mise exec -- uv sync --frozen --extra images`.
 
-/usr/bin/python3 -I -B "$helper" --check-installation
-/usr/bin/python3 -I -B "$helper" --phase create --check-receipt --repo-root "$outside"
-/usr/bin/python3 -I -B "$helper" --phase create --check-receipt --receipt "$outside/receipt.json"
-rmdir "$outside"
-```
-
-The first command should exit 0 and report that the checkout, receipt path,
-and protected tools were admitted. The next two commands should each exit 2
-and report that the path is outside the bound checkout. The third command
-checks a receipt path and does not write a receipt. Record each outcome as
-`pass`, `fail`, or `blocked` against the exact SDK and Dots revisions.
-
-For local containment proof, run
-`python3 -m unittest discover -s tests -p test_worker_readiness.py` from a
-Dots checkout at the revision pinned in the installer. Record that result
-separately from the installed Linux worker checks.
-
-A live setup check requires its own paid-run approval. Preserve the
-20,000-credit reserve and apply the issue label only after setup is verified.
-
-After preparation, retain the image dependencies. If a sync is necessary,
-run `mise exec -- uv sync --frozen --extra images` with checkout-scoped trust.
-Use focused proof before PR creation and the hosted aggregate before merge.
-
-Prepare the PR body from the target base template. Copy both
-`.github/PULL_REQUEST_TEMPLATE.md` and `.github/scripts/validate_pr_template_body.py`
-from the verified base commit with `git show`. Run
-`python3 "$validator" --template "$template" --body-file "$body"` before publishing.
-Use the same body file to create the PR. Pass the repository, base and head
-explicitly to `gh pr create` for the signed worker. Preserve the normal create-readiness
-receipt and independent review requirements in
-[CONTRIBUTING.md](../CONTRIBUTING.md). Count delivery only when GitHub shows
-the linked PR, the exact candidate head and a verified signature. If any
-publishing prerequisite is missing, report the blocker and verify that the
-proposed patch is retrievable through an authorised handoff. A file that only
-exists on the worker does not establish retrieval.
+Use the verified base template and validator. Submit the reviewed patch and
+exact scope through the [CircleCI draft publisher](circleci-publisher.md).
+Keep its App credentials in CircleCI. Follow [Contributing](../CONTRIBUTING.md)
+for review and update evidence. Confirm the draft, exact head and verified
+signature on GitHub. If blocked, provide a retrievable authorised handoff.
+A file left only on a disposable worker cannot be recovered by the reviewer.

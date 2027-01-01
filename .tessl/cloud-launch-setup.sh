@@ -82,7 +82,7 @@ if [[ "$require_signed_pr" == 1 ]]; then
     exit 1
   fi
   printf '%s\n' 'SDK Tessl native signing probe passed.'
-  bash .tessl/install-pr-create-profile.sh
+  bash scripts/publisher-preflight.sh
 fi
 
 bash scripts/circleci-mise-bootstrap.sh

@@ -129,12 +129,7 @@ def _inspect(branch: str, sha: str, receipt: dict[str, Any]) -> None:
 
 
 def _push_deletion(worker: publisher.Runner, ref: str, sha: str, token: str) -> None:
-    helper = f"!{publisher.GH} auth git-credential"
     worker.git(
-        "-c",
-        "credential.helper=",
-        "-c",
-        f"credential.helper={helper}",
         "push",
         f"--force-with-lease={ref}:{sha}",
         publisher.ORIGIN,

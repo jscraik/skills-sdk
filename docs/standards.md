@@ -503,18 +503,13 @@ Agent-Skills rule packages, or active code dependencies on those repositories.
 Intentional migration and historical provenance terms remain reader-facing SDK
 documentation.
 
-## Dots policy baseline
+<a id="dots-policy-baseline"></a>
 
-Skills SDK adopts the [Dots instruction front door at `9d1fc0002133cc7bab3d5287526e15aec71b6b45`](https://github.com/jscraik/dots/blob/9d1fc0002133cc7bab3d5287526e15aec71b6b45/codex/instructions/README.md)
-as the shared developer policy reference for all SDK assessment contexts,
-including Cloud Setup Companion. SDK repository policy and validation remain
-authoritative for the SDK workflow.
+## SDK policy baseline
 
-This adoption records a policy reference only. It does not install or project
-Dots, change SDK dependencies or provider permissions, repin either worker's
-installer, or establish that update readiness has been deployed. Before
-adopting a new revision, review the guidance changes and refresh the Cloud
-assessment for the new baseline.
+Use the checkout's AGENTS.md, CONTRIBUTING.md and these standards for SDK
+assessment. Record the exact trusted revision and repeat the assessment
+after a policy change. A draft publisher does not grant update or merge authority.
 
 ## Pull-request contract provenance
 
@@ -527,8 +522,8 @@ The SDK owns the destination contract and its portable controls:
 | --- | --- | --- |
 | `.github/PULL_REQUEST_TEMPLATE.md` | adapted for this repository | Preserve SDK contract, schema, provider, runtime, distribution, and compatibility boundaries; add exact readiness and guarded-refresh evidence fields. |
 | PR-body contract validator and focused tests | portable and required | Validate exact section/field/checklist order, non-empty required values, replayable command outcomes, explicit pending checklist states, and stale-template rejection. |
-| Create/update readiness receipts | already equivalent external control | Use the projected receipt gate bound to branch, head, base, scope digest, hosted checks, reviews, and threads; do not duplicate that state machine in SDK core. |
-| Guarded PR-body refresh | already equivalent external control | Normally use the projected body-only helper after update readiness. When invalid metadata prevents that receipt, use its bounded `--repair --dry-run` preflight and apply only the verified body through the same helper. Raw broader PR editing is outside the SDK workflow. |
+| Draft creation and update readiness | separate controls | CircleCI checks the signed tree for creation. For updates require a separate receipt bound to branch, head, base, scope digest, hosted checks, reviews, and threads; do not duplicate that state machine in SDK core. |
+| Guarded PR-body refresh | already equivalent external control | Use an approved receipt-bound body-only helper after update readiness. When invalid metadata prevents that receipt, use its bounded `--repair --dry-run` preflight and apply only the verified body through the same helper. Raw broader PR editing is outside the SDK workflow. |
 | Hosted template gate | adapted for this repository | CircleCI `prepare` validates the live PR body using the validator and template from the trusted base. |
 | Agent-Skills release modes, Linear fields, Node/harness gates, and package commands | not migrated by this PR-control extraction | Move lifecycle behavior that belongs to the canonical workflow into SDK-owned contracts and entrypoints; retire repository-specific policy instead of importing it as a dependency. |
 

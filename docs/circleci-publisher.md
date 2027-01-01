@@ -36,9 +36,12 @@ repository-relative paths. The publisher rejects `.github/workflows/` paths
 at admission, including paths in nested directories. Workflow changes require
 GitHub's Workflows permission. The publisher keeps only Contents and Pull
 requests write access and rejects these submissions before minting a token.
-Use the signed local PR route for workflow changes.
+For any unsupported request, use the
+[maintainer handoff](../CONTRIBUTING.md#pull-request-receipts).
+Keep all security restrictions in force. Never split a request to bypass
+an admission check.
 
-The publisher reserves `.tmp` for Dots evidence and rejects new or modified
+The publisher reserves `.tmp` for publisher evidence and rejects new or modified
 symlink and submodule entries. Submit only content that can appear in a public
 PR. Keep credentials and private source out of the request.
 
@@ -66,7 +69,7 @@ advanced, prepare a fresh patch against the new base.
 
 ## Take a draft through review
 
-The protected Dots worker issues a **create** receipt only. If the draft needs
+The trusted CircleCI job issues a **create** receipt only. If the draft needs
 changes, hand it to a maintainer with the
 [update tooling](../CONTRIBUTING.md#pull-request-receipts). A second submission
 cannot update the existing branch. Keep the draft open if the maintainer cannot
@@ -205,7 +208,13 @@ signing key in the restricted CircleCI context.
 
 The worker applies the patch in a disposable checkout and validates the body
 using the trusted template. It checks the base again before pushing, verifies
-the new GitHub ref and signature, then writes and checks the protected Dots
-create receipt before requesting a draft. The result records the draft and head
+the new GitHub ref and signature, then repeats the in-memory create
+receipt check before requesting a draft. Before and after a create-only push,
+the signed head must have the requested parent, branch, exact staged tree,
+paths and a clean checkout. No caller can supply a receipt or checkout path.
+The job uses system Git with a repository-scoped HTTP header and redirects
+disabled for authenticated pushes. Python calls GitHub directly. The
+preflight checks the checkout and system tools without installing packages.
+The result records the draft and head
 returned by GitHub. Verify rejected scope and receipt cases and one authorized
 draft on CircleCI before enabling Cloud's end-to-end route.

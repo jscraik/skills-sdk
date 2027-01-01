@@ -209,6 +209,6 @@ def test_cleanup_prepares_checkout_before_protected_install() -> None:
     apply = next(step["when"] for step in steps if "when" in step)
     assert apply["condition"] == "<< parameters.apply >>"
     assert apply["steps"] == [
-        {"run": "chmod go-w -- . && bash .tessl/install-pr-create-profile.sh"},
+        {"run": "chmod go-w -- . && bash scripts/publisher-preflight.sh"},
         {"run": "/usr/bin/python3 -I -B scripts/publisher_cleanup.py --approved"},
     ]
