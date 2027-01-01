@@ -18,4 +18,4 @@ from scripts import review_readiness as gate
 )
 def test_completion_follows_the_full_reported_finding_second(completion: str, passes: bool) -> None:
     body = _completed(completion)["body"]
-    assert gate._completed_after(body, HEAD, "2026-01-02T00:00:00Z") is passes
+    assert gate.providers.completed(body, "📝 **Code Review**", HEAD, "2026-01-02T00:00:00Z") is passes

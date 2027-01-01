@@ -5,6 +5,36 @@ import json
 from scripts import review_readiness as gate
 
 HEAD = "a" * 40
+RECEIPT_FOOTER = (
+    "<details> <summary>\u2139️ About Codex security reviews in GitHub</summary>\n"
+    "<br/>\n"
+    "\n"
+    "This is an experimental Codex feature. Security reviews are triggered when:\n"
+    '- You comment "@codex security review"\n'
+    '- A regular code review gets triggered (for example, "@codex review" or when a PR is opened), '
+    "and you\u2019re opted in so security review runs alongside code review\n"
+    "\n"
+    "Once complete, Codex will leave suggestions, or a comment if no findings are found.\n"
+    "\n"
+    "\n"
+    "</details>"
+)
+RECEIPT_CASES = [
+    "rerun",
+    "clean",
+    "app",
+    "bot",
+    "edited",
+    "old",
+    "duplicate",
+    "head",
+    "flag",
+    "mixed",
+    "dirty",
+    "suffix",
+    "sha",
+    "editor",
+]
 
 
 def _comment(login: str, identity: int, app: int, body: str) -> gate.Row:
@@ -89,3 +119,39 @@ def _inventory(data: gate.Row, path: str) -> list[gate.Row]:
 
 def _events(data: gate.Row) -> list[gate.Row]:
     return list(data["events"] if "events" in data else data["issues"])
+
+
+def _receipt(case: str) -> gate.Row:
+    receipt = _codex()
+    stamp = "2026-02-01T00:00:00Z"
+    receipt.update(created_at=stamp, updated_at=stamp)
+    receipt["body"] = (
+        "<!-- codex-review-receipt:v1 -->\n\n### 🛡️ Codex Security Review\n\n"
+        "Security review completed. No security issues were found in this pull request.\n\n"
+        f"**Reviewed commit:** `{HEAD[:10]}`\n\n[View security finding report](https://chatgpt.com/codex/cloud/tasks/"
+        f"task_e_{'a' * 32})\n\n_Only the user who started this review can view the report in Codex._\n\n"
+        + RECEIPT_FOOTER
+    )
+    _alter_receipt(receipt, case)
+    return receipt
+
+
+def _alter_receipt(row: gate.Row, case: str) -> None:
+    if case == "app":
+        row["performed_via_github_app"] = None
+    if case == "bot":
+        row["user"]["id"] = 1
+    if case == "edited":
+        row["updated_at"] = "2026-02-01T00:00:01Z"
+    if case == "old":
+        row["created_at"] = row["updated_at"] = "2026-01-01T00:00:00Z"
+    _alter_verdict(row, case)
+
+
+def _alter_verdict(row: gate.Row, case: str) -> None:
+    if case == "head":
+        row["body"] = row["body"].replace(HEAD[:10], "b" * 10)
+    if case == "dirty":
+        row["body"] = row["body"].replace("No security", "Some security")
+    if case == "suffix":
+        row["body"] += "\nSecurity findings remain unresolved."

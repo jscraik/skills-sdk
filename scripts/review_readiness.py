@@ -162,16 +162,6 @@ def _threads_clear(pr: Candidate, findings: list[str]) -> bool:
         cursor = page["endCursor"]
 
 
-def _trusted(comment: Row, name: str, identity: int, app: int) -> bool:
-    user = comment["user"]
-    return (
-        user["login"] == name
-        and user["type"] == "Bot"
-        and user["id"] == identity
-        and (comment.get("performed_via_github_app") or {}).get("id") == app
-    )
-
-
 def _rabbit(body: str, head: str) -> bool:
     records = COVERAGE.findall(body)
     if len(records) != 1 or not body.startswith("<!-- coderabbit-ai-generated:v1 -->"):
@@ -194,34 +184,41 @@ def _editor_matches(comment: Row, identity: int) -> bool:
 
 
 def _reports(comments: list[Row], source: tuple[str, int, int], marker: str) -> list[Row]:
-    rows = [c for c in comments if _trusted(c, *source) and marker in c["body"]]
+    rows = [c for c in comments if providers.trusted(c, *source) and marker in c["body"]]
     return _verified_report(rows, source[1])
 
 
 def _verified_report(rows: list[Row], identity: int) -> list[Row]:
-    if len(rows) != 1 or not _editor_matches(rows[0], identity):
-        return []
-    return rows
+    return rows if len(rows) == 1 and _editor_matches(rows[0], identity) else []
 
 
 def _fresh(timestamp: str, after: str) -> bool:
     return bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", timestamp)) and timestamp > after
 
 
-def _completed_after(body: str, head: str, after: str) -> bool:
-    return providers.completed(body, "📝 **Code Review**", head, after)
-
-
 class Pending(str):
     """A transient blocker. Other nonempty reasons fail closed."""
 
 
-def _summaries(pr: Candidate, comments: list[Row], run: Row, after: str) -> str:
+def _codex(pr: Candidate, comments: list[Row], after: str) -> str:
     source = (CODEX, 199175422, 1144995)
     reports = _reports(comments, source, "codex-review-state:")
     if len(reports) != 1:
         return Pending("Waiting for clean Codex code review")
-    reason = providers.codex(reports[0]["body"].replace("\r\n", "\n"), pr.head, after, pr.number, REPO)
+
+    def receipt() -> bool:
+        trusted = [c for c in comments if providers.trusted(c, *source)]
+        row = providers.security_receipt(trusted, pr.head, after, reports[0]["body"])
+        if not row or not _editor_matches(row, source[1]):
+            return False
+        return bool(_api(f"repos/{REPO}/commits/{pr.head[:10]}")["sha"] == pr.head)
+
+    body = reports[0]["body"].replace("\r\n", "\n")
+    return providers.codex(body, pr.head, after, (pr.number, REPO), receipt)
+
+
+def _summaries(pr: Candidate, comments: list[Row], run: Row, after: str) -> str:
+    reason = _codex(pr, comments, after)
     if reason:
         return Pending(reason)
     rabbit = _reports(comments, (RABBIT, 136622811, 347564), "final_review_risk_coverage:")
